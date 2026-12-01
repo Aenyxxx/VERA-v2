@@ -310,7 +310,7 @@ describe("POST /api/applicant/offers/:id/accept | /decline for a job invitation 
     expect(txSql("update public.talent_pool set removed_at = now(), availability")[0].params).toEqual(["tp1", "reapplied"]);
     expect(refreshShortlist).toHaveBeenCalledWith(txClient, VACANCY, "experienced");
     // notify: [user, application, type, …]; notifyStaff: [roles, status, application, type, …]
-    const typeOf = (n) => (n.sql.includes("from public.user_account") ? n.params[3] : n.params[2]);
+    const typeOf = (n) => (n.sql.includes("role = any(") ? n.params[3] : n.params[2]); // notifyStaff vs notify (decision 55)
     expect(notices().map(typeOf)).toEqual(["application_submitted", "hr_invitation_accepted"]);
     expect(matchResume).not.toHaveBeenCalled(); // answer 7: no svc on accept
     expect(txSql("update public.job_vacancy set status")).toEqual([]); // cap not reached

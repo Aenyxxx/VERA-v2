@@ -1,6 +1,7 @@
 // In-app notifications (docs/TRD.md §9). Written inside the business transaction so they commit with the
-// status change. Emails are deferred (ROADMAP §6), so email_status keeps its default 'not_required'.
-// Messages never name the client company (CLAUDE.md rule 4).
+// status change. Decision 55 (v2): an applicant notice whose type has an active email_template is also queued for
+// email (email_status 'pending', same insert, same transaction); the email worker (src/jobs/emailWorker.js) sends it.
+// Staff notices stay in-app only ('not_required'). Messages never name the client company (CLAUDE.md rule 4).
 import { ACCOUNT_STATUS, NOTIFICATION_TYPE as N, STAFF_ROLES } from "@vera/shared";
 
 const manila = new Intl.DateTimeFormat("en-US", {
@@ -254,13 +255,50 @@ const TEMPLATES = {
   }),
 };
 
+/**
+ * Decision 55: the applicant notice types that `notify()` sends today, i.e. the 27 rows seeded into email_template by
+ * migration #18 (20261204010000_v2_foundation.sql; a test keeps both lists equal). Staff (hr_*) types and types that
+ * are no longer sent (endorsed, passed_confirm_endorsement, for_hiring) have no template, so they are never emailed.
+ */
+export const APPLICANT_EMAIL_TYPES = Object.freeze([
+  N.APPLICATION_SUBMITTED,
+  N.PRESCREEN_FAILED,
+  N.BELOW_THRESHOLD,
+  N.SHORTLISTED,
+  N.SHORTLIST_DISPLACED,
+  N.DOCUMENT_REQUESTED,
+  N.APPLICATION_DROPPED,
+  N.INTERVIEW_SCHEDULED,
+  N.INTERVIEW_RESCHEDULED,
+  N.RESCHEDULE_DECLINED,
+  N.EVALUATION_DID_NOT_PASS,
+  N.ENDORSEMENT_NOTICE,
+  N.ENDORSEMENT_REMOVED,
+  N.MOVED_TO_STANDBY,
+  N.NOT_SELECTED,
+  N.FINAL_INTERVIEW_SCHEDULED,
+  N.FINAL_INTERVIEW_RESCHEDULED,
+  N.FOR_TRAINING,
+  N.FOR_REQUIREMENTS,
+  N.FOR_ORIENTATION,
+  N.HIRED,
+  N.NOT_HIRED,
+  N.TRAINING_FAILED,
+  N.REMATCH_OFFER,
+  N.REMATCH_OFFER_EXPIRED,
+  N.JOB_INVITATION,
+  N.JOB_INVITATION_EXPIRED,
+]);
+
 /** Title and message for a notification type (also returned to the applicant right after applying). */
 export function messageFor(type, vars) {
   return TEMPLATES[type](vars);
 }
 
 /**
- * Inserts one notification for a user.
+ * Inserts one notification for a user. Decision 55: email_status is 'pending' (the email worker sends it) only when
+ * the user is an applicant and the type has an active email_template; otherwise 'not_required'. Decided in the same
+ * insert, so the email is queued in the same transaction as the status change.
  * @param {import("pg").PoolClient} client inside withTransaction
  * @param {{ userId: string, type: string, applicationId?: string|null, vars: object, linkPath?: string }} input
  */
@@ -271,8 +309,14 @@ export async function notify(
   const { title, message } = messageFor(type, vars);
   await client.query(
     `insert into public.notification
-       (user_account_id, application_id, notification_type, title, message, link_path, requires_action)
-     values ($1, $2, $3, $4, $5, $6, $7)`,
+       (user_account_id, application_id, notification_type, title, message, link_path, requires_action, email_status)
+     values ($1, $2, $3, $4, $5, $6, $7,
+       case
+         when exists (select 1 from public.user_account u where u.user_account_id = $1 and u.role = 'applicant')
+          and exists (select 1 from public.email_template t where t.template_key = $3 and t.is_active)
+         then 'pending'::public.email_status
+         else 'not_required'::public.email_status
+       end)`,
     [userId, applicationId, type, title, message, linkPath, requiresAction],
   );
   return { title, message };

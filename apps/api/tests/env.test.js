@@ -23,6 +23,19 @@ describe("parseEnv", () => {
     expect(() => parseEnv(rest)).toThrow(/DATABASE_URL/);
   });
 
+  it("decision 55: email keys are optional; JOBS_ENABLED is off unless exactly 'true'; SMTP_PORT defaults to 465", () => {
+    const env = parseEnv(valid);
+    expect(env.JOBS_ENABLED).toBe(false);
+    expect(env.SMTP_PORT).toBe(465);
+    expect(env.SMTP_HOST).toBeUndefined();
+    expect(env.SMTP_USER).toBeUndefined();
+    expect(env.SMTP_PASS).toBeUndefined();
+    expect(env.MAIL_FROM).toBeUndefined();
+    expect(parseEnv({ ...valid, JOBS_ENABLED: "true", SMTP_PORT: "587" })).toMatchObject({ JOBS_ENABLED: true, SMTP_PORT: 587 });
+    expect(parseEnv({ ...valid, JOBS_ENABLED: "false" }).JOBS_ENABLED).toBe(false);
+    expect(() => parseEnv({ ...valid, JOBS_ENABLED: "yes" })).toThrow(/JOBS_ENABLED/);
+  });
+
   it("rejects a short svc key without echoing it", () => {
     const run = () => parseEnv({ ...valid, SVC_INTERNAL_KEY: "short-secret-value" });
     expect(run).toThrow(/SVC_INTERNAL_KEY: must be at least 32 characters/);

@@ -523,8 +523,10 @@ describe("reschedule requests (decision 20)", () => {
     return call("post", `/api/admin/interviews/${INTERVIEW_ID}/reschedule/approve`).send(body);
   };
   const decline = () => call("post", `/api/admin/interviews/${INTERVIEW_ID}/reschedule/decline`);
-  const staffNotices = () => txSql("insert into public.notification").filter((c) => c.sql.includes("from public.user_account"));
-  const applicantNotices = () => txSql("insert into public.notification").filter((c) => !c.sql.includes("from public.user_account"));
+  // notifyStaff selects every active staff account ("role = any(…)"); notify() inserts one applicant row (decision 55:
+  // it also reads user_account, for the email check, so "from public.user_account" no longer tells them apart)
+  const staffNotices = () => txSql("insert into public.notification").filter((c) => c.sql.includes("role = any("));
+  const applicantNotices = () => txSql("insert into public.notification").filter((c) => !c.sql.includes("role = any("));
   let setting;
 
   beforeEach(() => {

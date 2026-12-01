@@ -15,7 +15,22 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`f119a32` in this repository's history, Oct 27, 2026). Everything from **[Unreleased]** below downward is v1; v2 changes go in this section.
 
+### Database
+- Decision 55 core (v2, Dec 2, 2026; owner yes): migration #18 `20261204010000_v2_foundation.sql`.
+  - New table `email_template` (`template_key` pk = notification type, subject 1–200, body 1–5000, `is_active`, `updated_by` → `user_account` on delete set null, `updated_at`; `{client_name}` refused by a check; RLS on, no policies).
+  - 27 seed rows, one per applicant notice type: subject `{title}`, body greeting + `{message}` + link.
+  - `notification.email_attempts smallint not null default 0` (0–10).
+  - **Not yet applied:** the owner runs it in the SQL Editor before starting the new API code.
+  - ERD: entity `email_template`, attribute `notification.email_attempts`.
+
 ### Added
+- Decision 55 core (v2, Dec 2, 2026): **applicant emails** over Gmail SMTP (nodemailer **10.6.2**, new api dependency, A7).
+  - `notify()` queues an email in the same insert for applicant notices with an active template; staff notices stay in-app.
+  - `jobs/emailWorker.js` sends them every 15 s, one short transaction per email (20 per run).
+    - It runs only with `JOBS_ENABLED=true` and the `SMTP_*` / `MAIL_FROM` keys set.
+    - Failed after 3 attempts; not sent after 24 h; `email_error` is a short code, no PII.
+  - Plain text with the fixed footer ("This is an automated message. Please do not reply to this email." / "Confiable Manpower Solutions Inc."); never the company.
+  - `config/env.js` validates the new optional keys.
 - Decision 61 shell part (v2, Dec 2, 2026; web only): **phone bottom tab bar** below `md`.
   - Applicant Profile · Jobs · Applications · Documents; staff Home · Screening · Reports. Board comes with 58.
   - Active tab highlighted, 56px tabs, safe-area inset, content padded above the bar. The drawer keeps every item.

@@ -60,7 +60,9 @@ erDiagram
   job_vacancy ||--o{ pool_invitation : "invites to"
 
   user_account ||--o{ notification : receives
+  user_account |o--o{ email_template : "last edited"
 ```
+*`email_template` (v2, decision 55, migration #18) is keyed by `template_key` = `notification.notification_type`; it has no foreign key to `notification`.*
 
 ---
 
@@ -169,6 +171,26 @@ erDiagram
 ### 3.6 Notifications and settings
 
 **`notification`** — in-app feed + email outbox (`email_status` ∈ `not_required | pending | sent | failed`). Types are catalogued in TRD §9.
+- *Decision 55 core (v2, migration #18 `20261204010000_v2_foundation.sql`):*
+  - `notify()` sets `email_status = 'pending'` in the same insert when the user is an applicant and the type has an active `email_template`; staff notices stay `not_required`.
+  - **`email_attempts smallint not null default 0`** (check 0–10): the email worker's send attempts. After 3 the row is `failed`.
+  - `email_error` holds only a short code (e.g. `EAUTH 535`, or "expired before sending" for a row pending more than 24 h), never the SMTP message.
+  - `email_sent_at` is set when the email is sent. The existing partial index `notification_email_pending_idx` serves the worker.
+
+**`email_template`** (v2, decision 55, migration #18) — the applicant email for one notification type.
+- **Columns:**
+  - `template_key text` **pk** = `notification.notification_type`;
+  - `subject text` (1–200);
+  - `body text` (1–5000);
+  - `is_active boolean default true`;
+  - `updated_by uuid` → `user_account` **on delete set null**;
+  - `updated_at` (trigger `set_updated_at`).
+- **Checks:** check `email_template_no_client_name` refuses `{client_name}` in the subject or body (rule 4, answer A2).
+- **Seed:** 27 rows (every applicant notice `notify()` sends; no staff `hr_*` type).
+  - Subject `{title}`.
+  - Body `Hello {first_name},\n\n{message}\n\nSee it in VERA: {link}`: the email repeats the in-app notice.
+  - The API always appends the footer ("This is an automated message. Please do not reply to this email." / "Confiable Manpower Solutions Inc.").
+- RLS on, no policies.
 
 **`system_setting`** — key/value (jsonb): `response_deadline_days` (3), `max_reschedules` (2), `interview_reminder_hours` (24), `default_matching_threshold` (40), `default_cap_multiplier` (8). Editable by HR/admin in Settings.
 
@@ -667,6 +689,17 @@ select count(*) as remarks_left
  where u.account_status = 'inactive' and tp.remarks is not null;
 ```
 Results on Oct 25, 2026: 1) one row `text`, `YES`, null; 2) admin 1, hr 1, applicant 6, all active, `with_reason` 0 everywhere (no inactive applicants, so nothing was backfilled); 3) no rows; 4) `remarks_left` 0.
+
+**Verifying migration #18 `v2_foundation`** (v2, decision 55 core: applicant email outbox; approved by the owner Dec 2, 2026). Run `20261204010000_v2_foundation.sql` in the SQL Editor **before** starting the new API code: `notify()` reads `email_template`, so without it every notice insert fails. Then run:
+```sql
+select (select count(*) from public.email_template)                                        as templates,        -- 27
+       (select count(*) from public.email_template where template_key like 'hr\_%')         as staff_templates,  -- 0
+       (select relrowsecurity from pg_class where oid = 'public.email_template'::regclass)  as rls_on,           -- true
+       (select data_type || '/' || is_nullable || '/' || column_default
+          from information_schema.columns
+         where table_schema = 'public' and table_name = 'notification' and column_name = 'email_attempts') as attempts_col; -- smallint/NO/0
+```
+Expected: `27`, `0`, `true`, `smallint/NO/0`. After a test application with `JOBS_ENABLED=true` and SMTP set, `select email_status, email_attempts, email_error from public.notification order by created_at desc limit 5` shows `sent` (applicant) and `not_required` (staff).
 
 **Checking the document types (decision 29; no migration, read-only)** — run once before the final test:
 ```sql

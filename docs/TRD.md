@@ -35,7 +35,7 @@ flowchart LR
 |---|---|---|
 | Monorepo | pnpm workspaces + Turborepo 2 | `packages/shared` |
 | Frontend | React 19, Vite 7, React Router 7, Tailwind 4, shadcn/ui (base-ui, `base-vega` style), lucide-react | Roboto (`@fontsource-variable/roboto`, replaces Inter), `@supabase/supabase-js`, `@tanstack/react-query`, `react-hook-form`, `zod`, `@hookform/resolvers`, `sonner`, `date-fns`, `clsx` + `tailwind-merge` (replace the `cn` npm package) |
-| Backend | Node (ESM), Express 5, `pg`, `@supabase/supabase-js`, `multer`, `cors`, `dotenv` | `zod`, `helmet`, `express-rate-limit`, `pino` + `pino-http`, `node-cron`, `nodemailer`, `pdfkit`, `exceljs`, `archiver` *(these five are unused / deferred: not installed in `apps/api`, no scheduled jobs, emails, PDF-kit documents, Excel exports or ZIPs in the build)*; dev: `vitest`, `supertest`. **Added (Phase 2): `pdf-lib` 1.17.1** for the per-applicant endorsement packet (draws the cover and copies the resume pages into one PDF; pdfkit cannot merge) |
+| Backend | Node (ESM), Express 5, `pg`, `@supabase/supabase-js`, `multer`, `cors`, `dotenv` | `zod`, `helmet`, `express-rate-limit`, `pino` + `pino-http`, `node-cron`, `nodemailer`, `pdfkit`, `exceljs`, `archiver` *(these five are unused / deferred: not installed in `apps/api`, no scheduled jobs, emails, PDF-kit documents, Excel exports or ZIPs in the build)*; dev: `vitest`, `supertest`. **Added (Phase 2): `pdf-lib` 1.17.1** for the per-applicant endorsement packet (draws the cover and copies the resume pages into one PDF; pdfkit cannot merge). **Added (v2, decision 55): `nodemailer` 10.6.2** (exact pin; engines node ≥ 20) for applicant emails over Gmail SMTP; the worker uses `setInterval`, not `node-cron` |
 | Microservice | Python 3.13, FastAPI, PyMuPDF (`fitz`), sentence-transformers (`all-MiniLM-L6-v2`), numpy | `requirements.txt`, `uvicorn[standard]`, `python-multipart`, internal-key dependency |
 | Database / Auth / Files | Supabase (Postgres 15+, Auth, Storage) | migrations in `supabase/migrations` |
 
@@ -390,6 +390,18 @@ Implemented in S5 as `app/api/extract.py` and `app/api/match.py`; the prototype 
 
 Emails are queued (`notification.email_status = 'pending'`) inside the business transaction and sent by the `send-pending-emails` job, so a mail outage never rolls back a status change. Templates live in `apps/api/src/lib/emailTemplates/`.
 
+**Built in v2 (decision 55 core, Dec 2, 2026; supersedes the paragraph above and the "Email" column below):**
+- **Queueing:** `notify()` queues an email (`email_status = 'pending'`, same insert) for an **applicant** notice whose type has an active row in `email_template` (migration #18). The 27 types are `APPLICANT_EMAIL_TYPES` in `domain/notify.js`, i.e. every applicant row of this table that is still sent. Staff notices (`notifyStaff`) are never emailed.
+- **Sending:** `src/jobs/emailWorker.js` runs every 15 s when `JOBS_ENABLED=true` and `SMTP_*` / `MAIL_FROM` are set.
+  - Each email is its own short transaction: lock one pending row `for update of n skip locked`, send, mark, commit. Up to 20 per run.
+  - A send error retries; the third failure becomes `failed`. Rows pending for more than 24 h become `failed` ("expired before sending").
+  - `email_error` holds a short code only.
+- **Content (`src/lib/mailer.js`, nodemailer over Gmail SMTP, answer A7):** plain text.
+  - Subject = the notice title. Body = "Hello {first name}," + the notice message + "See it in VERA: {WEB_ORIGIN}{link_path}".
+  - The fixed footer is always appended: "This is an automated message. Please do not reply to this email." / "Confiable Manpower Solutions Inc.".
+  - Never the company: `{client_name}` is refused by the DB check and by the renderer.
+- **Not yet:** the Settings templates tab, the email log, the `.ics` invite (53).
+
 | Type | Recipient | Email | Action |
 |---|---|---|---|
 | `application_submitted` | applicant | — | — |
@@ -490,6 +502,11 @@ HR_EMAIL=
 HR_PASSWORD=
 HR_FULL_NAME=VERA HR
 ```
+*Email keys (v2, decision 55):*
+- `SMTP_HOST` / `SMTP_USER` / `SMTP_PASS` (a Gmail **App Password**, 2-step verification on) / `MAIL_FROM` (the agency Gmail with the display name) are optional. Without them the API runs and the email worker stays off; the warning names the missing keys.
+- `SMTP_PORT` defaults to 465 (implicit TLS); 587 uses STARTTLS.
+- `JOBS_ENABLED` must be exactly `true` or `false` (default `false`); `true` starts the email worker.
+- `src/config/env.js` validates them; values are never logged.
 
 `apps/web/.env.example`
 ```

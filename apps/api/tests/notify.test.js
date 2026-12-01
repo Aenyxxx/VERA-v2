@@ -1,9 +1,22 @@
 // Notification templates (docs/TRD.md §9): no company names, neutral shortlist wording.
 import { describe, expect, it, vi } from "vitest";
 
-import { finalInterviewLine, messageFor, notify } from "../src/domain/notify.js";
+import { APPLICANT_EMAIL_TYPES, finalInterviewLine, messageFor, notify } from "../src/domain/notify.js";
 
 const vars = { jobTitle: "Cashier", conditions: ["Age must be between 18 and 35 (you are 40)."] };
+// Enough values for every applicant template (decision 55 test).
+const SAMPLE_VARS = {
+  ...vars,
+  documentLabel: "Diploma",
+  reason: "The copy is blurred.",
+  dueAt: "2026-10-11T04:00:00.000Z",
+  scheduledAt: "2026-10-12T02:00:00.000Z",
+  durationMinutes: 30,
+  message: "You passed the agency assessment.",
+  finalInterviewAt: "2026-10-20T02:00:00.000Z",
+  finalInterviewDetails: "Bring a valid ID.",
+  details: "Bring a valid ID.",
+};
 
 describe("notification templates", () => {
   it("keeps shortlisted and shortlist_displaced neutral: a shortlist place can be lost again", () => {
@@ -25,6 +38,27 @@ describe("notification templates", () => {
     const [sql, params] = client.query.mock.calls[0];
     expect(sql).toMatch(/insert into public\.notification/);
     expect(params).toEqual(["u1", "a1", "application_submitted", "Application received", expect.stringContaining("Cashier"), "/applicant", false]);
+  });
+
+  it("decision 55: the insert queues an email only for an applicant whose notice type has an active email template", async () => {
+    const client = { query: vi.fn().mockResolvedValue({ rowCount: 1 }) };
+    await notify(client, { userId: "u1", type: "application_submitted", applicationId: "a1", vars });
+    const [sql, params] = client.query.mock.calls[0];
+    expect(sql).toMatch(/\(user_account_id, application_id, notification_type, title, message, link_path, requires_action, email_status\)/);
+    expect(sql).toMatch(/exists \(select 1 from public\.user_account u where u\.user_account_id = \$1 and u\.role = 'applicant'\)/);
+    expect(sql).toMatch(/exists \(select 1 from public\.email_template t where t\.template_key = \$3 and t\.is_active\)/);
+    expect(sql).toMatch(/then 'pending'::public\.email_status\s+else 'not_required'::public\.email_status/);
+    expect(client.query).toHaveBeenCalledOnce(); // one statement: queued in the same transaction as the notice
+    expect(params).toHaveLength(7);
+  });
+
+  it("decision 55: APPLICANT_EMAIL_TYPES = the applicant notices notify() sends (no staff hr_* types, no retired types)", () => {
+    expect(APPLICANT_EMAIL_TYPES).toHaveLength(27);
+    expect(new Set(APPLICANT_EMAIL_TYPES).size).toBe(27);
+    expect(APPLICANT_EMAIL_TYPES.filter((type) => type.startsWith("hr_"))).toEqual([]);
+    for (const retired of ["endorsed", "passed_confirm_endorsement", "for_hiring"]) expect(APPLICANT_EMAIL_TYPES).not.toContain(retired);
+    // every one has an in-app text in TEMPLATES (the email wraps it)
+    for (const type of APPLICANT_EMAIL_TYPES) expect(() => messageFor(type, SAMPLE_VARS)).not.toThrow();
   });
 
   it("document requested: type, reason, and the deadline with date, time, and time zone (UI_GUIDELINES §7)", () => {

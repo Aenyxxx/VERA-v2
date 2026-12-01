@@ -89,7 +89,9 @@ const runCall = async () => {
 };
 const answer = (verb) => call("post", `/api/applicant/offers/${OFFER_ID}/${verb}`).send({});
 const txSql = (needle) => txCalls.filter((c) => c.sql.includes(needle));
-const notices = () => txSql("insert into public.notification (user_account_id, application_id, notification_type, title, message, link_path, requires_action)");
+// applicant notices (notify): decision 55 adds email_status to the column list; staff notices (notifyStaff) differ
+const notices = () =>
+  txSql("insert into public.notification (user_account_id, application_id, notification_type, title, message, link_path, requires_action, email_status)");
 const staffNotices = () => txSql("select user_account_id, $3, $4, $5, $6, $7");
 const writes = () => txCalls.filter((c) => /^(insert|update)/.test(c.sql));
 const lockSequence = () => txCalls.filter((c) => /for update$/.test(c.sql)).map((c) => [...c.sql.matchAll(/ from public\.(\w+)/g)].at(-1)[1]);

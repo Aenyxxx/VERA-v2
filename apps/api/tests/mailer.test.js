@@ -1,0 +1,91 @@
+// Decision 55 core: the Gmail SMTP mailer. Mocked transport: the payload, the fixed footer always last, never the
+// client company ({client_name}, answer A2), and the nodemailer options from env.
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("nodemailer", () => ({ createTransport: vi.fn(() => ({ sendMail: vi.fn() })) }));
+
+const { createTransport } = await import("nodemailer");
+const { EMAIL_FOOTER, createMailer, missingSmtpKeys, renderEmail, smtpConfigured } = await import("../src/lib/mailer.js");
+
+const TEMPLATE = { subject: "{title}", body: "Hello {first_name},\n\n{message}\n\nSee it in VERA: {link}" };
+const FIELDS = {
+  title: "Application received",
+  message: "Your application for Cashier was received. You are in line for document review.",
+  firstName: "Ana",
+  link: "https://vera.example/applicant",
+};
+const ENV = {
+  SMTP_HOST: "smtp.gmail.com",
+  SMTP_PORT: 465,
+  SMTP_USER: "agency@gmail.com",
+  SMTP_PASS: "app-password",
+  MAIL_FROM: "VERA <agency@gmail.com>",
+};
+
+describe("renderEmail", () => {
+  it("fills the merge fields and ends with the fixed footer", () => {
+    const { subject, text } = renderEmail(TEMPLATE, FIELDS);
+    expect(subject).toBe("Application received");
+    expect(text).toBe(
+      "Hello Ana,\n\nYour application for Cashier was received. You are in line for document review.\n\n" +
+        "See it in VERA: https://vera.example/applicant\n\n--\n" +
+        "This is an automated message. Please do not reply to this email.\nConfiable Manpower Solutions Inc.\n",
+    );
+    expect(text.trimEnd().endsWith(EMAIL_FOOTER)).toBe(true);
+  });
+
+  it("the footer is there even when a template has no text of its own", () => {
+    const { text } = renderEmail({ subject: "{title}", body: " " }, FIELDS);
+    expect(text).toContain("This is an automated message. Please do not reply to this email.");
+    expect(text).toContain("Confiable Manpower Solutions Inc.");
+  });
+
+  it("greets without a name when the first name is unknown", () => {
+    expect(renderEmail(TEMPLATE, { ...FIELDS, firstName: null }).text.startsWith("Hello,\n\n")).toBe(true);
+  });
+
+  it("fills in one pass: text inside a value is never treated as a merge field", () => {
+    const { text } = renderEmail(TEMPLATE, { ...FIELDS, message: "Bring {link} and {title} as written." });
+    expect(text).toContain("Bring {link} and {title} as written.");
+  });
+
+  it("refuses a template that names the client company ({client_name}, A2)", () => {
+    expect(() => renderEmail({ subject: "{title}", body: "At {client_name}" }, FIELDS)).toThrow(/client company/);
+    expect(() => renderEmail({ subject: "{client_name}", body: "x" }, FIELDS)).toThrow(/client company/);
+  });
+});
+
+describe("createMailer", () => {
+  it("sends plain text from MAIL_FROM to the applicant (mocked transport)", async () => {
+    const transport = { sendMail: vi.fn().mockResolvedValue({ messageId: "m1" }) };
+    const mailer = createMailer(ENV, transport);
+    const email = renderEmail(TEMPLATE, FIELDS);
+    await mailer.send({ to: "ana@example.com", ...email });
+    expect(transport.sendMail).toHaveBeenCalledOnce();
+    const payload = transport.sendMail.mock.calls[0][0];
+    expect(payload).toEqual({ from: "VERA <agency@gmail.com>", to: "ana@example.com", subject: "Application received", text: email.text });
+    expect(payload.text).toContain(EMAIL_FOOTER);
+    expect(payload).not.toHaveProperty("html");
+    expect(JSON.stringify(payload)).not.toMatch(/client_name|kabayan|claygo/i);
+  });
+
+  it("builds the Gmail SMTP transport from env: 465 = implicit TLS, other ports STARTTLS", () => {
+    createMailer(ENV);
+    expect(createTransport).toHaveBeenLastCalledWith({
+      host: "smtp.gmail.com",
+      port: 465,
+      secure: true,
+      auth: { user: "agency@gmail.com", pass: "app-password" },
+    });
+    createMailer({ ...ENV, SMTP_PORT: 587 });
+    expect(createTransport.mock.lastCall[0]).toMatchObject({ port: 587, secure: false });
+  });
+});
+
+describe("smtpConfigured", () => {
+  it("needs host, user, password and from; names what is missing", () => {
+    expect(smtpConfigured(ENV)).toBe(true);
+    expect(missingSmtpKeys({ ...ENV, SMTP_PASS: undefined, MAIL_FROM: "" })).toEqual(["SMTP_PASS", "MAIL_FROM"]);
+    expect(smtpConfigured({ SMTP_PORT: 465 })).toBe(false);
+  });
+});

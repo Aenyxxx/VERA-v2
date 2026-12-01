@@ -81,7 +81,7 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 **Changes**
 - Web: new `features/auth/VerifyCodeStep.jsx` — 6 boxes, `supabase.auth.verifyOtp({ email, token, type: 'signup' })`, **Resend code** (`supabase.auth.resend({ type: 'signup', email })`, 60 s cooldown), errors for wrong/expired code. `SignUpForm` drops `emailRedirectTo`. `AuthCallback` stays for old links.
 - No API or DB change for the code itself (the existing trigger still creates `user_account` once the email is confirmed — a verified OTP sets `email_confirmed_at`).
-- Logo for emails: public URL of `public-assets/vera-logo.png` (bucket in §A #18).
+- Logo for emails: public URL of `public-assets/vera-logo.png` (the bucket is created with this decision's migration, no longer in #18; decision 55 core).
 
 **Supabase Auth settings (dashboard, owner)**: Authentication → SMTP: enable custom SMTP, host `smtp-relay.brevo.com`, port 587, user + Brevo SMTP key, sender email = **the agency Gmail address** (Brevo-verified single sender, A7), **sender name "VERA"**. Email templates → *Confirm signup*: body uses `{{ .Token }}` (6-digit code), VERA logo `<img src>` = the public asset URL, footer "This is an automated message. Please do not reply to this email." Email OTP length 6, expiry 3600 s (or shorter, owner). Rate limits → emails per hour raised from the custom-SMTP default.
 
@@ -393,19 +393,45 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 
 ### 55 — Applicant email on every application update; editable templates; fixed footer; email log (Sent / Failed)
 
+**Status: Core built (Dec 2, 2026); templates tab, email log and .ics open.**
+- **Built (core):**
+  - The outbox in `notify()`: `pending` in the same insert, only for applicants and only for types with an active template.
+  - `lib/mailer.js` (nodemailer 10.6.2 over Gmail SMTP, plain text, fixed footer, `{client_name}` refused).
+  - `jobs/emailWorker.js`: one short transaction per email (owner), 20 per run every 15 s, only with `JOBS_ENABLED=true` + SMTP set; failed after 3 attempts.
+  - Migration #18 (below).
+- **Owner answers this session:**
+  - Templates **wrap the in-app notice** (subject `{title}`, body `Hello {first_name},` + `{message}` + link). No vars column; today's JS `TEMPLATES` stay the one source of wording.
+  - Pending rows older than **24 h** are not sent (`failed`, "expired before sending").
+- **Not yet:** the Settings → Email templates tab (+ `audit_log`), the email log page, the `.ics` attachment (53), the logo / HTML email (`public-assets`).
+
 **Current state**: in-app notices only: `apps/api/src/domain/notify.js:24` (`TEMPLATES`), `messageFor` :258, `notify()` :267, `notifyStaff()` :282; types `packages/shared/src/notifications.js:3-54`; `notification` table (`initial_schema.sql:598`) already has `email_status` (`not_required | pending | sent | failed`), `email_sent_at`, `email_error`; `JOBS_ENABLED` env exists. No email code.
 
 **Changes**
 - Outbox: `notify()` sets `email_status = 'pending'` for **applicant** notices whose type has an active email template (staff notices stay in-app; only notices VERA already shows the applicant, so silent system moves such as the shortlist refresh send nothing, A20); written in the same transaction as the status change.
 - Sender worker `apps/api/src/jobs/emailWorker.js` (runs when `JOBS_ENABLED=true`, every 15 s): `select … for update skip locked` pending rows (limit 20) → render the template (merge fields `{applicant_name} {job_title} {date} {time} {interviewer} {meeting_link} {details}`; **no `{client_name}`**, A2) → **Gmail SMTP via `nodemailer`** (`lib/mailer.js`, A7: one transport to `SMTP_HOST` / `SMTP_PORT` (`smtp.gmail.com`, 587 STARTTLS), `SMTP_USER` = the agency Gmail, `SMTP_PASS` = its App Password, From = `MAIL_FROM`; no Brevo) → `sent` + `email_sent_at`, or `failed` + `email_error` (short, no PII) after 3 attempts. Attachments: `.ics` for interview notices (53).
-- Footer appended by the code (not editable): "This is an automated message. Please do not reply to this email." + "Confiable Manpower Solutions Inc."; logo from `public-assets`.
+- Footer appended by the code (not editable): "This is an automated message. Please do not reply to this email." + "Confiable Manpower Solutions Inc."; logo from `public-assets` (later part: the core sends plain text without a logo).
 - Settings → **Email templates** tab (HR and admin, A14): list per notification type, subject + body editor with merge-field help, preview with sample data, Save (confirm, audit_log), Reset to default. Templates seeded from today's `TEMPLATES` texts.
 - **Email log** (schedule-interview.png bottom; also Settings): Sent · Applicant · Update · Delivery (Sent / Failed + error tooltip), filter by vacancy/applicant/date, **Export** (CSV).
 
-**DB (proposed, #18 `v2_foundation`)**
-- `email_template`: `template_key text primary key` (= notification type), `subject text not null check (char_length(subject) between 1 and 200)`, `body text not null check (char_length(body) between 1 and 5000)`, `is_active boolean not null default true`, `updated_by uuid references user_account on delete set null`, `updated_at`; seeded rows for every applicant notification type.
-- `notification.email_attempts smallint not null default 0`, `notification.email_template_key text null` (the template used); index `notification(email_status) where email_status = 'pending'`.
-- Storage bucket **`public-assets`**: public, 1 MB, `image/png, image/svg+xml` (the VERA logo for emails; nothing personal ever goes here).
+**DB (#18 `v2_foundation`, approved by the owner Dec 2, 2026; file `supabase/migrations/20261204010000_v2_foundation.sql`)**
+- `email_template`:
+  - `template_key text primary key` (= notification type);
+  - `subject text not null check (char_length(subject) between 1 and 200)`;
+  - `body text not null check (char_length(body) between 1 and 5000)`;
+  - `is_active boolean not null default true`;
+  - `updated_by uuid references user_account on delete set null`;
+  - `updated_at` (trigger `set_updated_at`);
+  - check `email_template_no_client_name`;
+  - RLS on, no policies.
+- **Seed:** 27 rows, one per applicant notice type sent today (`APPLICANT_EMAIL_TYPES`).
+- `notification.email_attempts smallint not null default 0`, check 0–10.
+- **Dropped from the plan (smaller option, owner yes):**
+  - `notification.email_template_key`: the key is `notification_type`.
+  - The pending index: `notification_email_pending_idx` already exists.
+- **Moved to their first user:**
+  - `audit_log` → #20 with 54, or the templates tab.
+  - Bucket **`public-assets`** → with 41 or the HTML-email part of 55.
+  - `system_setting` rows → #20 (`default_reapply_rule`, 52) and #21 (`calendar_settings`, `interview_default_reminders`, 53).
 
 **ERD**: new entity `email_template`; 2 attributes on `notification`. **DFD**: every process that notifies the Applicant now also sends "Email" (label change on the existing notice flows: "Notice + Email"); 1.5 Manage System Settings writes "Email Template" to D12; HR reads "Email Log" from D12/notifications. **Algorithm**: none.
 **External setup**: **no Brevo here** (Brevo is only the Supabase Auth SMTP of 41, A7). The agency Gmail account with 2-Step Verification on and an **App Password** for VERA; env `SMTP_HOST` (`smtp.gmail.com`), `SMTP_PORT` (587), `SMTP_USER` (the agency Gmail), `SMTP_PASS` (the App Password), `MAIL_FROM` (`VERA <agency Gmail>`), all already in `apps/api/.env.example`, plus `JOBS_ENABLED=true` in `apps/api/.env`; no `BREVO_API_KEY`, `MAIL_FROM_NAME` or `MAIL_NOREPLY_FROM`. Gmail sends about 500 messages a day per account (§4 Risk 4). **New dependency**: `nodemailer` (api), §3.
@@ -566,7 +592,7 @@ New dependencies to approve: `pytesseract`, `Pillow`, `python-docx` (svc) · `@d
 | 52 Reapply rules | M | yes | 51 |
 | 53 Google Calendar + Meet + settings | L | yes | 55, 49 |
 | 54 Editable competency profile | M | yes | 49 |
-| 55 Applicant emails, templates, log | L | yes | — |
+| 55 Applicant emails, templates, log — **core built (Dec 2, 2026)**; templates tab / log open | L | yes (#18 written) | — |
 | 56 Score sheet PDF/print | M | no | 44, 45, 48, 54 |
 | 57 Reports builder + CSV export (A24) | L | no (`saved_report` cut, A24) | 47, 51 |
 | 58 Application board | L | no | 49, 53, 55 |
@@ -583,10 +609,10 @@ Each file needs the owner's yes before it is written; the owner applies it in th
 | # | File (proposed) | Contents | Used from |
 |---|---|---|---|
 | 17 | `20261204000000_v2_enum_values.sql` | `alter type user_role add value 'client'` (alone; Postgres needs it committed before use) | Day 8 (59) |
-| 18 | `20261204010000_v2_foundation.sql` | `email_template` (+ seed rows); `notification.email_attempts`, `notification.email_template_key`, pending index; `audit_log`; `system_setting` rows `calendar_settings`, `interview_default_reminders`, `default_reapply_rule`; storage bucket `public-assets` (public, 1 MB, png/svg) | Day 1 |
+| 18 | `20261204010000_v2_foundation.sql` (**written Dec 2, 2026; owner yes**) | `email_template` (+ 27 seed rows, RLS, `{client_name}` check); `notification.email_attempts`. *(Smaller than first planned: `email_template_key` and the pending index dropped; `audit_log`, the `system_setting` rows and `public-assets` moved to their first user, see below and decision 55)* | Day 1 |
 | 19 | `20261205000000_v2_applicant_data.sql` | enums `consent_kind`, `data_version_kind`; `consent_record`; `user_account.talent_pool_opt_in`; replace `handle_confirmed_auth_user()` (consent copy); `applicant.province_code, city_code, barangay_code, barangay, zip_code, photo_path, photo_updated_at, current_data_version_id`; `employment_history`; `employment_gap_note`; `applicant_data_version` (+ v1 backfill); `application.data_version_id`; `resume_extraction.extraction_source, ocr_confidence`; bucket `resumes` mime types + new bucket `photos` (private, 2 MB, jpeg/png) | Days 2–5 |
-| 20 | `20261206000000_v2_vacancy_catalog.sql` | `skill_category`, `skill`, `skill_alias`, `job_vacancy_skill`, `applicant_skill`, `unmapped_skill_term`; `job_role`, `vacancy_template`, `vacancy_template_skill`; `job_vacancy.job_role_id, created_from_template_id`; `job_vacancy_city`; enums `reapply_wait_unit`, `reapply_scope`, `reapply_counts_from`; `company_reapply_rule`; `job_vacancy.reapply_*` (6 columns, defaults = today's rule); `reapply_exception`; `competency_section.default_weight` (+ backfill A 30 / B 30 / C 40, A32); `competency_rating.competency_label` (+ backfill, then not null) | Days 3–6 |
-| 21 | `20261208000000_v2_interviews.sql` | `google_calendar_connection`; `interview_schedule.calendar_event_id, meeting_link_source, calendar_synced_at, reminders_minutes` (`saved_report` removed by the cut line, A24) | Day 7 |
+| 20 | `20261206000000_v2_vacancy_catalog.sql` | `skill_category`, `skill`, `skill_alias`, `job_vacancy_skill`, `applicant_skill`, `unmapped_skill_term`; `job_role`, `vacancy_template`, `vacancy_template_skill`; `job_vacancy.job_role_id, created_from_template_id`; `job_vacancy_city`; enums `reapply_wait_unit`, `reapply_scope`, `reapply_counts_from`; `company_reapply_rule`; `job_vacancy.reapply_*` (6 columns, defaults = today's rule); `reapply_exception`; `competency_section.default_weight` (+ backfill A 30 / B 30 / C 40, A32); `competency_rating.competency_label` (+ backfill, then not null); `audit_log` (moved from #18); `system_setting` row `default_reapply_rule` (moved from #18) | Days 3–6 |
+| 21 | `20261208000000_v2_interviews.sql` | `google_calendar_connection`; `interview_schedule.calendar_event_id, meeting_link_source, calendar_synced_at, reminders_minutes`; `system_setting` rows `calendar_settings`, `interview_default_reminders` (moved from #18) (`saved_report` removed by the cut line, A24) | Day 7 |
 | 22 | `20261208010000_v2_client_accounts.sql` | `company_user`; `company.requires_client_approval`; enum `client_approval_status`; `job_vacancy.client_approval_status, client_approval_requested_at, client_approved_at, client_approved_by, client_rejection_reason` (needs #17 committed) | Day 8 |
 
 All new tables: RLS on, no policies (rule 6); `updated_at` trigger where mutable; DATABASE_SCHEMA §2–§4 and the ERD updated in the same change.
