@@ -476,6 +476,8 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 
 ### 60 — Full-width layout, no empty areas
 
+**Status: Built (Dec 2, 2026).** As planned, with two choices: Setup keeps `max-w-4xl` until 42 / 43 / 46 / 48 rebuild it, and the applicant job description gets `max-w-prose`. The `--container-content` token is removed. The rules are in UI_REDESIGN §6; FINAL_DESIGN_DECISIONS row 60.
+
 **Current state**: `apps/web/src/layouts/AppShell.jsx:31` `<main className="mx-auto w-full max-w-content flex-1 p-4 md:p-6">` and footer :34 (`--container-content: 1440px`, `index.css:92`); page caps `VacancyEdit.jsx:85` (max-w-5xl), `Setup.jsx:65` (max-w-4xl), auth pages 440 px; most pages single column; UI_REDESIGN §2.3 "content max-w-content 1440px".
 
 **Changes**: remove the 1440 px cap from `main` and the footer; pages use the v2 mockup grids (main column + right side panel from `xl`, e.g. Skills Bank, Resume history, Capture check, Settings, Score sheet, Reports); forms use 2–3 column field grids from `lg`; tables stretch; long text keeps a readable measure inside its card (`max-w-prose` on paragraphs only). Print pages and the auth card keep their widths. UI_REDESIGN §2.3 / §3.1 updated (v2 rules section), its "visual only / no new dependency" rule replaced by the v2 rules for the v2 build.
@@ -544,7 +546,7 @@ New dependencies to approve: `pytesseract`, `Pillow`, `python-docx` (svc) · `@d
 | 57 Reports builder + CSV export (A24) | L | no (`saved_report` cut, A24) | 47, 51 |
 | 58 Application board | L | no | 49, 53, 55 |
 | 59 Client accounts (data only) | M | yes | — |
-| 60 Full width | S | no | — |
+| 60 Full width — **Built (Dec 2, 2026)** | S | no | — |
 | 61 Mobile | M | no | 60, 58, 47 |
 
 Total ≈ 3 S + 10 M + 8 L ≈ **27.5 developer-days** against **8 build days** (§B): see §4 Risk 1. The estimate is from before the cut line (A24), which trims 57, 58 and 59.
