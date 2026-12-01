@@ -1,5 +1,5 @@
 // Vacancy form (FR-VAC-01, BR-01..03; TC-23, TC-24) with Competency Profile section weights (S9b).
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -26,6 +26,12 @@ function renderForm(props = {}) {
   const user = userEvent.setup({ delay: null });
   render(<VacancyForm mode="new" defaults={DEFAULTS} rubric={RUBRIC} companies={COMPANIES} onSubmit={onSubmit} {...props} />);
   return { user, onSubmit };
+}
+
+// Decision 49: Save and publish / published Save changes ask first; confirm with the dialog's button.
+async function confirmIn(user, title, label) {
+  const dialog = await screen.findByRole("dialog", { name: title });
+  await user.click(within(dialog).getByRole("button", { name: label }));
 }
 
 async function set(user, label, value) {
@@ -121,6 +127,7 @@ describe("VacancyForm", () => {
     expect(screen.getByRole("status", { name: "Total 100%" })).toHaveClass("text-success");
 
     await user.click(screen.getByRole("button", { name: "Save and publish" }));
+    await confirmIn(user, "Publish Cashier?", "Save and publish");
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
     const [payload, options] = onSubmit.mock.calls[0];
@@ -154,6 +161,7 @@ describe("VacancyForm", () => {
     await set(user, B, "");
     expect(screen.getByRole("status", { name: "Total 100%" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Save and publish" }));
+    await confirmIn(user, "Publish Cashier?", "Save and publish");
     await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
     expect(onSubmit.mock.calls[0][0].sectionWeights).toEqual([
       { sectionCode: "A", weight: 60 },
@@ -171,6 +179,44 @@ describe("VacancyForm", () => {
     await user.click(screen.getByRole("button", { name: "Save draft" }));
     await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
     expect(onSubmit.mock.calls[0][0].sectionWeights).toEqual([]);
+  });
+
+  it("decision 49: Save draft saves at once, with no confirm (answer A30)", async () => {
+    const { user, onSubmit } = renderForm();
+    await fillCashier(user);
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+    expect(onSubmit.mock.calls[0][1]).toEqual({ publish: false });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("decision 49: Save and publish asks first; Cancel sends nothing; confirming sends exactly once", async () => {
+    const { user, onSubmit } = renderForm();
+    await fillCashier(user);
+    await user.click(screen.getByRole("button", { name: "Save and publish" }));
+    const dialog = await screen.findByRole("dialog", { name: "Publish Cashier?" });
+    expect(dialog).toHaveTextContent("applicants can see it and apply, and VERA invites fitting applicants from the applicant pool");
+    expect(dialog).toHaveTextContent("After publishing, only the posting text and a higher application cap can change.");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Job title")).toHaveValue("Cashier");
+
+    await user.click(screen.getByRole("button", { name: "Save and publish" }));
+    await user.dblClick(within(await screen.findByRole("dialog", { name: "Publish Cashier?" })).getByRole("button", { name: "Save and publish" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+    expect(onSubmit.mock.calls[0][1]).toEqual({ publish: true });
+  });
+
+  it("decision 49: an invalid form opens no confirm", async () => {
+    const { user, onSubmit } = renderForm();
+    await set(user, A, "30");
+    await set(user, B, "30");
+    await set(user, C, "40");
+    await user.click(screen.getByRole("button", { name: "Save and publish" }));
+    await waitFor(() => expect(screen.getByLabelText("Job title")).toHaveAttribute("aria-invalid", "true"));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(onSubmit).not.toHaveBeenCalled();
   });
 
   it("locks everything but posting text and the cap after publishing (PRD FR-VAC-03)", async () => {
@@ -207,10 +253,19 @@ describe("VacancyForm", () => {
     await set(user, "Application cap", "12");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     expect(await screen.findByText("The cap can only be raised (now 16)")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument(); // decision 49: no confirm for an invalid form
 
     await set(user, "Application cap", "20");
     await set(user, "Job title", "Cashier (Baliuag)");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
+    // decision 49: Cancel first sends nothing, then confirm
+    const confirm = await screen.findByRole("dialog", { name: "Save the changes to Cashier (Baliuag)?" });
+    expect(confirm).toHaveTextContent("Applicants see the new posting text right away.");
+    await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(onSubmit).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await confirmIn(user, "Save the changes to Cashier (Baliuag)?", "Save changes");
     await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
     expect(onSubmit.mock.calls[0][0]).toEqual({
       jobTitle: "Cashier (Baliuag)",

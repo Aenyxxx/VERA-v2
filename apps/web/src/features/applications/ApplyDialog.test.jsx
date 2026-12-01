@@ -1,6 +1,6 @@
 // Apply dialog (PRD FR-APP-02; TC-29, TC-30/32 UI side).
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,18 +14,27 @@ vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 const { api, ApiError } = await import("@/lib/apiClient");
 const { toast } = await import("sonner");
 const { ApplyDialog } = await import("./ApplyDialog");
+const { DECLARATION_AGREE, DECLARATION_TEXT } = await import("@/components/shared/DeclarationDialog");
 
 const JOB = { vacancyId: "v1", jobTitle: "Cashier" };
+const RESUME = { resumeId: "r1", fileName: "resume.pdf", uploadedAt: "2026-11-30T01:14:00.000Z", verificationStatus: "pending" };
+
+// Decision 49: Submit application opens "Submit your application?"; tick the declaration and confirm.
+async function confirmApplication(user) {
+  const confirm = await screen.findByRole("dialog", { name: "Submit your application?" });
+  await user.click(within(confirm).getByRole("checkbox", { name: DECLARATION_AGREE }));
+  await user.click(within(confirm).getByRole("button", { name: "Yes, submit application" }));
+}
 const DIPLOMA = { documentId: "d1", documentType: "diploma", label: null, fileName: "diploma.pdf", verificationStatus: "verified" };
 const CERT = { documentId: "d2", documentType: "certificate", label: "Food handling", fileName: "cert.pdf", verificationStatus: "pending" };
 let documents;
 
-function renderDialog(onOpenChange = vi.fn()) {
+function renderDialog(onOpenChange = vi.fn(), job = JOB) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>
-        <ApplyDialog open onOpenChange={onOpenChange} job={JOB} />
+        <ApplyDialog open onOpenChange={onOpenChange} job={job} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -38,6 +47,7 @@ describe("ApplyDialog", () => {
     documents = [DIPLOMA, CERT];
     api.get.mockImplementation(async (path) => {
       if (path === "/applicant/documents") return documents;
+      if (path === "/applicant/resume") return RESUME;
       throw new Error(`unexpected ${path}`);
     });
   });
@@ -76,6 +86,7 @@ describe("ApplyDialog", () => {
     await user.click(screen.getByRole("radio", { name: "Experienced" }));
     await user.click(await screen.findByRole("checkbox", { name: /Certificate \(Food handling\)/ }));
     await user.click(screen.getByRole("button", { name: "Submit application" }));
+    await confirmApplication(user);
     expect(api.post).toHaveBeenCalledWith("/applicant/applications", {
       vacancyId: "v1",
       applicantType: "experienced",
@@ -92,11 +103,66 @@ describe("ApplyDialog", () => {
     await user.click(await screen.findByRole("checkbox", { name: "Select all" }));
     expect(screen.getByRole("checkbox", { name: /Diploma/ })).toHaveAttribute("aria-checked", "true");
     await user.click(screen.getByRole("button", { name: "Submit application" }));
+    await confirmApplication(user);
     expect(api.post).toHaveBeenCalledWith("/applicant/applications", {
       vacancyId: "v1",
       applicantType: "first_time",
       attachDocumentIds: ["d1", "d2"],
     });
+  });
+
+  it("decision 49: Submit application asks first, with the checklist and the declaration, never the company", async () => {
+    api.post.mockResolvedValue({ applicationId: "a1", status: "waiting_pool", message: "Your application was received." });
+    const user = userEvent.setup();
+    renderDialog(vi.fn(), { ...JOB, deploymentLocation: "Baliuag, Bulacan", companyName: "Kabayan Mart" });
+
+    await user.click(screen.getByRole("radio", { name: "Experienced" }));
+    await user.click(await screen.findByRole("checkbox", { name: /Diploma/ }));
+    await user.click(screen.getByRole("button", { name: "Submit application" }));
+
+    const confirm = await screen.findByRole("dialog", { name: "Submit your application?" });
+    expect(confirm).toHaveTextContent("Cashier · Baliuag, Bulacan");
+    const sent = within(confirm).getByRole("list", { name: "Sent with your application" });
+    await waitFor(() => expect(sent).toHaveTextContent(/Your current resume, uploaded Nov 30, 2026/));
+    expect(within(sent).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "Your saved profile",
+      expect.stringMatching(/^Your current resume, uploaded /),
+      "Applicant type: Experienced",
+      "Documents attached: 1",
+    ]);
+    expect(confirm).toHaveTextContent("After you submit, you cannot change your application. You will see HR's updates in VERA.");
+    expect(confirm).toHaveTextContent(DECLARATION_TEXT);
+    expect(document.body.textContent).not.toMatch(/Kabayan Mart/); // CLAUDE.md rule 4
+
+    // Go back sends nothing and keeps the choices
+    await user.click(within(confirm).getByRole("button", { name: "Go back" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Submit your application?" })).not.toBeInTheDocument());
+    expect(api.post).not.toHaveBeenCalled();
+    expect(screen.getByRole("radio", { name: "Experienced" })).toBeChecked();
+
+    // Confirm is off until the declaration is ticked, then the application is sent exactly once
+    await user.click(screen.getByRole("button", { name: "Submit application" }));
+    const again = await screen.findByRole("dialog", { name: "Submit your application?" });
+    const yes = within(again).getByRole("button", { name: "Yes, submit application" });
+    expect(yes).toBeDisabled();
+    await user.click(within(again).getByRole("checkbox", { name: DECLARATION_AGREE }));
+    await user.click(yes);
+    expect(await screen.findByText("Application received")).toBeInTheDocument();
+    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(api.post).toHaveBeenCalledWith("/applicant/applications", { vacancyId: "v1", applicantType: "experienced", attachDocumentIds: ["d1"] });
+  });
+
+  it("decision 49: the checklist says when no documents are attached", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    await user.click(screen.getByRole("radio", { name: "First-time job seeker" }));
+    await user.click(screen.getByRole("button", { name: "Submit application" }));
+    const sent = within(await screen.findByRole("dialog", { name: "Submit your application?" })).getByRole("list", {
+      name: "Sent with your application",
+    });
+    expect(sent).toHaveTextContent("Applicant type: First-time job seeker");
+    expect(sent).toHaveTextContent("No documents attached");
+    expect(api.post).not.toHaveBeenCalled();
   });
 
   it("TC-29: Submit application stays disabled until a type is chosen", async () => {
@@ -120,6 +186,7 @@ describe("ApplyDialog", () => {
 
     await user.click(screen.getByRole("radio", { name: "Experienced" }));
     await user.click(screen.getByRole("button", { name: "Submit application" }));
+    await confirmApplication(user);
 
     expect(api.post).toHaveBeenCalledWith("/applicant/applications", {
       vacancyId: "v1",
@@ -146,6 +213,7 @@ describe("ApplyDialog", () => {
 
     await user.click(screen.getByRole("radio", { name: "First-time job seeker" }));
     await user.click(screen.getByRole("button", { name: "Submit application" }));
+    await confirmApplication(user);
 
     // Decision 17a: both screening failures read "Not shortlisted"; the message says the profile stays in the pool
     expect(await screen.findByText("Not shortlisted")).toBeInTheDocument();
@@ -161,6 +229,7 @@ describe("ApplyDialog", () => {
 
     await user.click(screen.getByRole("radio", { name: "Experienced" }));
     await user.click(screen.getByRole("button", { name: "Submit application" }));
+    await confirmApplication(user);
 
     await vi.waitFor(() => expect(toast.error).toHaveBeenCalledWith("Applications for this job just closed."));
     expect(onOpenChange).toHaveBeenCalledWith(false);

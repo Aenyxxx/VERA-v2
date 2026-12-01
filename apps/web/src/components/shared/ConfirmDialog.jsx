@@ -7,6 +7,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
  * Confirmation for an action with consequences (UI_GUIDELINES §4): the title names the record,
  * the description states what will happen. `destructive` uses the solid red button (final confirm only).
  * `children` can hold extra inputs (e.g. a new application cap); `error` shows the API's message.
+ * `cancelLabel` renames Cancel (the declaration's "Go back"); `confirmDisabled` keeps the confirm button disabled
+ * until the dialog's own input is complete (the declaration checkbox, decision 49).
  */
 export function ConfirmDialog({
   open,
@@ -14,8 +16,10 @@ export function ConfirmDialog({
   title,
   description,
   confirmLabel,
+  cancelLabel = "Cancel",
   destructive = false,
   pending = false,
+  confirmDisabled = false,
   error,
   onConfirm,
   children,
@@ -29,6 +33,9 @@ export function ConfirmDialog({
           className="flex flex-col gap-5"
           onSubmit={(event) => {
             event.preventDefault();
+            // the dialog is portalled, but React still bubbles submit to a form around it (decision 49 confirms)
+            event.stopPropagation();
+            if (pending || confirmDisabled) return; // Enter in a field must not bypass a disabled confirm
             onConfirm();
           }}
         >
@@ -44,11 +51,11 @@ export function ConfirmDialog({
           )}
           <DialogFooter>
             <Button type="button" variant="secondary" onClick={() => onOpenChange(false)} disabled={pending}>
-              Cancel
+              {cancelLabel}
             </Button>
             <Button
               type="submit"
-              disabled={pending}
+              disabled={pending || confirmDisabled}
               className={destructive ? "bg-destructive text-white hover:bg-destructive/90 hover:shadow-none" : undefined}
             >
               {pending && <Loader2 className="animate-spin" aria-hidden="true" />}

@@ -1,6 +1,6 @@
 // First-time setup: upload → pre-filled card (TC-12) → confirm (TC-13).
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,6 +14,7 @@ vi.mock("@/lib/apiClient", async (importOriginal) => ({
 
 const { api, ApiError } = await import("@/lib/apiClient");
 const { default: Setup } = await import("./Setup");
+const { DECLARATION_AGREE } = await import("@/components/shared/DeclarationDialog");
 
 const PARSED = {
   profile: {
@@ -198,8 +199,13 @@ describe("Setup page", () => {
     await user.clear(screen.getByLabelText("Last name"));
     await user.type(screen.getByLabelText("Last name"), "Dela Cruz");
     await user.click(screen.getByRole("button", { name: "Confirm profile" }));
+    // decision 49: the declaration first
+    const declaration = await screen.findByRole("dialog", { name: "Declaration" });
+    await user.click(within(declaration).getByRole("checkbox", { name: DECLARATION_AGREE }));
+    await user.click(within(declaration).getByRole("button", { name: "Confirm and save" }));
 
     await waitFor(() => expect(router.state.location.pathname).toBe("/applicant"));
+    expect(api.post).toHaveBeenCalledTimes(2); // the parse, then exactly one confirm
     expect(api.post).toHaveBeenLastCalledWith("/applicant/profile/confirm", {
       firstName: "Juan",
       middleName: null,
@@ -214,6 +220,31 @@ describe("Setup page", () => {
       province: "Bulacan",
       educationLevel: "senior_high",
     });
+  });
+
+  it("decision 49: Confirm profile asks for the declaration; Go back sends nothing; Confirm is off until ticked", async () => {
+    api.post.mockResolvedValueOnce(PARSED).mockResolvedValueOnce({ applicantId: "a1" });
+    const user = userEvent.setup();
+    const { router } = renderSetup();
+
+    await user.upload(screen.getByLabelText("Choose a PDF file"), resumePdf());
+    await user.click(await screen.findByRole("button", { name: "Confirm profile" }));
+    let declaration = await screen.findByRole("dialog", { name: "Declaration" });
+    expect(declaration).toHaveTextContent("I authorize Confiable Manpower Solutions Inc. to verify the information and documents I submit.");
+    await user.click(within(declaration).getByRole("button", { name: "Go back" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Declaration" })).not.toBeInTheDocument());
+    expect(api.post).toHaveBeenCalledTimes(1); // only the parse
+    expect(router.state.location.pathname).toBe("/applicant/setup");
+    expect(screen.getByLabelText("First name")).toHaveValue("JUAN"); // the card is still there
+
+    await user.click(screen.getByRole("button", { name: "Confirm profile" }));
+    declaration = await screen.findByRole("dialog", { name: "Declaration" });
+    expect(within(declaration).getByRole("button", { name: "Confirm and save" })).toBeDisabled();
+    await user.click(within(declaration).getByRole("checkbox", { name: DECLARATION_AGREE }));
+    await user.click(within(declaration).getByRole("button", { name: "Confirm and save" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/applicant"));
+    expect(api.post).toHaveBeenCalledTimes(2);
+    expect(api.post).toHaveBeenLastCalledWith("/applicant/profile/confirm", expect.not.objectContaining({ declarationAccepted: expect.anything() }));
   });
 
   it("keeps the applicant on the card with field errors when required fields are empty", async () => {

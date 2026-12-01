@@ -1,6 +1,6 @@
 // Dashboard profile card: view → edit → save (FR-PROF-05; TC-15).
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -11,6 +11,14 @@ vi.mock("@/lib/apiClient", async (importOriginal) => ({
 
 const { api } = await import("@/lib/apiClient");
 const { ProfileCard } = await import("./ProfileCard");
+const { DECLARATION_AGREE } = await import("@/components/shared/DeclarationDialog");
+
+// Decision 49: Save changes opens the declaration; tick the box and confirm.
+async function confirmDeclaration(user) {
+  const declaration = await screen.findByRole("dialog", { name: "Declaration" });
+  await user.click(within(declaration).getByRole("checkbox", { name: DECLARATION_AGREE }));
+  await user.click(within(declaration).getByRole("button", { name: "Confirm and save" }));
+}
 
 const PROFILE = {
   applicantId: "a1",
@@ -117,6 +125,7 @@ describe("ProfileCard", () => {
     await user.clear(address);
     await user.type(address, "45 Mabini St.");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await confirmDeclaration(user);
 
     await waitFor(() => expect(api.patch).toHaveBeenCalledOnce());
     const [path, body] = api.patch.mock.calls[0];
@@ -126,6 +135,39 @@ describe("ProfileCard", () => {
 
     await waitFor(() => expect(screen.getByLabelText("House number / street")).toBeDisabled());
     expect(screen.getByLabelText("House number / street")).toHaveValue("45 Mabini St.");
+  });
+
+  it("decision 49: Save changes asks for the declaration; Go back sends nothing; Confirm is off until ticked, then saves once", async () => {
+    api.patch.mockResolvedValue({ ...PROFILE, city: "Malolos" });
+    const user = userEvent.setup();
+    renderCard();
+
+    await user.click(await screen.findByRole("button", { name: "Edit profile" }));
+    await user.clear(screen.getByLabelText("Municipality / city"));
+    await user.type(screen.getByLabelText("Municipality / city"), "Malolos");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    let declaration = await screen.findByRole("dialog", { name: "Declaration" });
+    expect(declaration).toHaveTextContent("Please confirm before we save your details.");
+    expect(declaration).toHaveTextContent(/I hereby declare that all the information I have provided is true/);
+    await user.click(within(declaration).getByRole("button", { name: "Go back" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Declaration" })).not.toBeInTheDocument());
+    expect(api.patch).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Municipality / city")).toHaveValue("Malolos"); // still editing, nothing lost
+
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    declaration = await screen.findByRole("dialog", { name: "Declaration" });
+    const confirm = within(declaration).getByRole("button", { name: "Confirm and save" });
+    expect(confirm).toBeDisabled();
+    await user.click(within(declaration).getByRole("checkbox", { name: DECLARATION_AGREE }));
+    expect(confirm).toBeEnabled();
+    await user.click(confirm);
+
+    await waitFor(() => expect(api.patch).toHaveBeenCalledOnce());
+    expect(api.patch.mock.calls[0][1]).toMatchObject({ city: "Malolos" });
+    expect(api.patch.mock.calls[0][1]).not.toHaveProperty("declarationAccepted"); // Part A: nothing new is sent
+    await waitFor(() => expect(screen.getByLabelText("Municipality / city")).toBeDisabled());
+    expect(api.patch).toHaveBeenCalledOnce();
   });
 
   it("discards changes on Cancel", async () => {

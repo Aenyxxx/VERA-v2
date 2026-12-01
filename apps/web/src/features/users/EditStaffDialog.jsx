@@ -5,8 +5,10 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 
+import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { FieldError } from "@/components/shared/FieldError";
 import { PasswordInput } from "@/components/shared/PasswordInput";
+import { useConfirmedSubmit } from "@/components/shared/useConfirmedSubmit";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -18,7 +20,8 @@ import { editStaffSchema } from "./schemas";
 /**
  * Edit a staff account (Oct 19 change 1b): full name and password only; the email is never editable (decision 40-1:
  * no longer repeated in the description). A blank password keeps the current one. Only the changed fields are sent.
- * Decision 40-1: each password field has a show / hide button. The parent remounts the dialog (key) each time.
+ * Decision 40-1: each password field has a show / hide button. Decision 49: Save changes asks first, naming what
+ * changes ("Nothing to change." still shows without a confirm). The parent remounts the dialog (key) each time.
  */
 export function EditStaffDialog({ account, onOpenChange }) {
   const update = useUpdateStaff();
@@ -32,6 +35,11 @@ export function EditStaffDialog({ account, onOpenChange }) {
     defaultValues: { fullName: account.fullName ?? "", password: "", confirmPassword: "" },
   });
   const name = account.fullName || account.email;
+  const confirm = useConfirmedSubmit(send);
+  const changes = [
+    confirm.values?.fullName !== undefined && `Full name: ${confirm.values.fullName}`,
+    confirm.values?.password && "A new password (share it with them)",
+  ].filter(Boolean);
 
   const field = (id) => ({
     id,
@@ -49,6 +57,10 @@ export function EditStaffDialog({ account, onOpenChange }) {
       return;
     }
     setNothingChanged(false);
+    confirm.ask(body);
+  }
+
+  function send(body) {
     update.mutate(
       { userId: account.userId, ...body },
       {
@@ -100,6 +112,12 @@ export function EditStaffDialog({ account, onOpenChange }) {
             </Button>
           </DialogFooter>
         </form>
+        <ConfirmDialog
+          {...confirm.confirmProps}
+          title={`Save the changes for ${name}?`}
+          description={changes.join(" · ")}
+          confirmLabel="Save changes"
+        />
       </DialogContent>
     </Dialog>
   );

@@ -100,6 +100,13 @@ describe("staff table", () => {
   });
 });
 
+// Decision 49: Create HR account and Edit's Save changes ask first; confirm inside that dialog.
+async function confirmIn(user, title, label) {
+  const confirm = await screen.findByRole("dialog", { name: title });
+  await user.click(within(confirm).getByRole("button", { name: label }));
+  return confirm;
+}
+
 describe("Add HR account", () => {
   it("validates, then posts email, name, and one password (the confirm field is never sent)", async () => {
     const user = userEvent.setup();
@@ -127,10 +134,36 @@ describe("Add HR account", () => {
     await user.type(within(dialog).getByLabelText("Password"), "Temp1234");
     await user.type(within(dialog).getByLabelText("Confirm password"), "Temp1234");
     await user.click(within(dialog).getByRole("button", { name: "Create HR account" }));
+    await confirmIn(user, "Create the HR account for New HR?", "Create HR account");
     await waitFor(() =>
       expect(api.post).toHaveBeenCalledWith("/admin/users", { email: "new@vera.test", fullName: "New HR", temporaryPassword: "Temp1234" }),
     );
     expect(toast.success).toHaveBeenCalledWith("HR account created for New HR");
+  });
+
+  it("decision 49: Create HR account asks first; Cancel sends nothing; confirming sends once", async () => {
+    const user = userEvent.setup();
+    api.post.mockResolvedValue({ userId: "u-new", email: "new@vera.test", fullName: "New HR", role: "hr", accountStatus: "active" });
+    renderAt();
+    await user.click(await screen.findByRole("button", { name: "Add HR account" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add HR account" });
+    await user.type(within(dialog).getByLabelText("Email"), "new@vera.test");
+    await user.type(within(dialog).getByLabelText("Full name"), "New HR");
+    await user.type(within(dialog).getByLabelText("Password"), "Temp1234");
+    await user.type(within(dialog).getByLabelText("Confirm password"), "Temp1234");
+    await user.click(within(dialog).getByRole("button", { name: "Create HR account" }));
+
+    const confirm = await screen.findByRole("dialog", { name: "Create the HR account for New HR?" });
+    expect(confirm).toHaveTextContent("new@vera.test can sign in with this password right away. Share it with them; VERA sends no email.");
+    await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Create the HR account for New HR?" })).not.toBeInTheDocument());
+    expect(api.post).not.toHaveBeenCalled();
+    expect(within(dialog).getByLabelText("Email")).toHaveValue("new@vera.test");
+
+    await user.click(within(dialog).getByRole("button", { name: "Create HR account" }));
+    await confirmIn(user, "Create the HR account for New HR?", "Create HR account");
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("HR account created for New HR"));
+    expect(api.post).toHaveBeenCalledOnce();
   });
 
   it("decision 40-1: Password and Confirm password each have their own show / hide button", async () => {
@@ -166,6 +199,7 @@ describe("Add HR account", () => {
     await user.type(within(dialog).getByLabelText("Confirm password"), "Temp12345");
     await user.click(within(dialog).getByRole("button", { name: "Create HR account" }));
     expect(await within(dialog).findByText("Passwords do not match")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: /^Create the HR account/ })).not.toBeInTheDocument(); // decision 49: no confirm when invalid
     expect(api.post).not.toHaveBeenCalled();
   });
 
@@ -180,6 +214,7 @@ describe("Add HR account", () => {
     await user.type(within(dialog).getByLabelText("Password"), "Temp1234");
     await user.type(within(dialog).getByLabelText("Confirm password"), "Temp1234");
     await user.click(within(dialog).getByRole("button", { name: "Create HR account" }));
+    await confirmIn(user, "Create the HR account for Dup?", "Create HR account");
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("An account with this email already exists.");
     expect(toast.success).not.toHaveBeenCalled();
   });
@@ -209,7 +244,17 @@ describe("Edit (full name / password, Oct 19 change 1b)", () => {
     await user.clear(within(dialog).getByLabelText("Full name"));
     await user.type(within(dialog).getByLabelText("Full name"), "Rosa M. Dela Cruz");
     await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+    // decision 49: asks first, naming the change; Cancel sends nothing
+    const confirm = await screen.findByRole("dialog", { name: "Save the changes for Rosa Dela Cruz?" });
+    expect(confirm).toHaveTextContent("Full name: Rosa M. Dela Cruz");
+    expect(confirm).not.toHaveTextContent("A new password");
+    await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Save the changes for Rosa Dela Cruz?" })).not.toBeInTheDocument());
+    expect(api.patch).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+    await confirmIn(user, "Save the changes for Rosa Dela Cruz?", "Save changes");
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith("/admin/users/u-hr", { fullName: "Rosa M. Dela Cruz" }));
+    expect(api.patch).toHaveBeenCalledOnce();
     expect(toast.success).toHaveBeenCalledWith("Saved the changes for Rosa M. Dela Cruz");
   });
 
@@ -244,6 +289,10 @@ describe("Edit (full name / password, Oct 19 change 1b)", () => {
     await user.type(within(dialog).getByLabelText("New password"), "NewPass123");
     await user.type(within(dialog).getByLabelText("Confirm new password"), "NewPass123");
     await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+    const confirm = await screen.findByRole("dialog", { name: "Save the changes for VERA Admin?" });
+    expect(confirm).toHaveTextContent("A new password (share it with them)");
+    expect(confirm).not.toHaveTextContent("NewPass123"); // the password itself is never shown
+    await user.click(within(confirm).getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith("/admin/users/u-admin", { password: "NewPass123" }));
   });
 
@@ -252,6 +301,7 @@ describe("Edit (full name / password, Oct 19 change 1b)", () => {
     const dialog = await openEdit(user, 2, "Edit Rosa Dela Cruz");
     await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
     expect(await within(dialog).findByText("Nothing to change.")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: /^Save the changes for/ })).not.toBeInTheDocument(); // decision 49: no confirm
 
     await user.type(within(dialog).getByLabelText("New password"), "NewPass123");
     await user.type(within(dialog).getByLabelText("Confirm new password"), "NewPass124");
@@ -272,6 +322,7 @@ describe("Edit (full name / password, Oct 19 change 1b)", () => {
     await user.type(within(dialog).getByLabelText("New password"), "NewPass123");
     await user.type(within(dialog).getByLabelText("Confirm new password"), "NewPass123");
     await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+    await confirmIn(user, "Save the changes for Ben Old?", "Save changes");
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("Could not update the account. Try again.");
     expect(toast.success).not.toHaveBeenCalled();
   });

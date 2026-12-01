@@ -3,9 +3,11 @@ import { Info, Loader2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
+import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { SELECT_CLASS } from "@/components/shared/fieldClasses";
 import { FieldError } from "@/components/shared/FieldError";
 import { FileDropzone } from "@/components/shared/FileDropzone";
+import { useConfirmedSubmit } from "@/components/shared/useConfirmedSubmit";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -17,7 +19,7 @@ import { useUploadDocument } from "./api";
  * Upload or re-upload a supporting document (from the legacy UploadDocumentModal; FR-DOC-01/04).
  * One current document per type, except Certificate/Other (several, each with a label): uploading a
  * single-instance type the applicant already has replaces it. `replacing` = the row being re-uploaded;
- * `initialType` pre-selects the type an HR request asked for (FR-DOC-03).
+ * `initialType` pre-selects the type an HR request asked for (FR-DOC-03). Decision 49: Upload document asks first.
  */
 export function UploadDocumentDialog({ open, onOpenChange, documents = [], replacing = null, initialType = "" }) {
   const upload = useUploadDocument();
@@ -29,6 +31,7 @@ export function UploadDocumentDialog({ open, onOpenChange, documents = [], repla
   const typeLabel = DOCUMENT_TYPE_LABELS[documentType];
   const isMulti = MULTI_DOCUMENT_TYPES.includes(documentType);
   const willReplace = Boolean(replacing) || (!isMulti && documents.some((d) => d.documentType === documentType));
+  const confirm = useConfirmedSubmit(send);
 
   function submit(event) {
     event.preventDefault();
@@ -36,6 +39,10 @@ export function UploadDocumentDialog({ open, onOpenChange, documents = [], repla
       setLabelError("Name this document");
       return;
     }
+    confirm.ask({ file });
+  }
+
+  function send() {
     upload.mutate(
       { file, documentType, label: label.trim(), replacesDocumentId: replacing?.documentId },
       {
@@ -126,6 +133,16 @@ export function UploadDocumentDialog({ open, onOpenChange, documents = [], repla
             </Button>
           </DialogFooter>
         </form>
+        <ConfirmDialog
+          {...confirm.confirmProps}
+          title={`Upload ${typeLabel ?? "this document"}?`}
+          description={
+            willReplace
+              ? `${confirm.values?.file?.name ?? "The file"} replaces your current ${typeLabel}; it will need verification again.`
+              : `${confirm.values?.file?.name ?? "The file"} is added to your documents. The agency verifies each document.`
+          }
+          confirmLabel="Upload"
+        />
       </DialogContent>
     </Dialog>
   );

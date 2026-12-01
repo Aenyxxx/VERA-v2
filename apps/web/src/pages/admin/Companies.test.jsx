@@ -53,6 +53,12 @@ function renderAt(path = "/admin/companies") {
 }
 
 // Paste instead of typing key by key: the form has many fields and typing is slow under parallel test load.
+// Decision 49: Save company asks first; confirm inside that dialog.
+async function confirmSave(user, title) {
+  const confirm = await screen.findByRole("dialog", { name: title });
+  await user.click(within(confirm).getByRole("button", { name: "Save company" }));
+}
+
 async function fillCompany(user, values) {
   for (const [label, value] of Object.entries(values)) {
     const input = screen.getByLabelText(label);
@@ -135,6 +141,7 @@ describe("Company Management", () => {
       "Contact number": "0917-555-0101",
     });
     await user.click(screen.getByRole("button", { name: "Save company" }));
+    await confirmSave(user, "Add Kabayan Mart?");
 
     await waitFor(() => expect(api.post).toHaveBeenCalledOnce());
     expect(api.post).toHaveBeenCalledWith("/admin/companies", {
@@ -158,7 +165,29 @@ describe("Company Management", () => {
 
     expect(await screen.findByText("Enter the company name")).toBeInTheDocument();
     expect(screen.getByText("Enter the contact email")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: /^Add .*\?$/ })).not.toBeInTheDocument(); // decision 49: no confirm when invalid
     expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it("decision 49: Save company asks first; Cancel sends nothing and keeps the form; confirming sends once", async () => {
+    api.post.mockResolvedValue({ ...KABAYAN, companyId: "c3" });
+    const user = userEvent.setup();
+    renderAt();
+    await user.click((await screen.findAllByRole("button", { name: "Add company" }))[0]);
+    await fillCompany(user, { "Company name": "Kabayan Mart", Industry: "Retail", Name: "Liza Santos", Email: "liza@kabayanmart.com" });
+    await user.click(screen.getByRole("button", { name: "Save company" }));
+
+    const confirm = await screen.findByRole("dialog", { name: "Add Kabayan Mart?" });
+    expect(confirm).toHaveTextContent("The company is added to the company list. Applicants never see the company.");
+    await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add Kabayan Mart?" })).not.toBeInTheDocument());
+    expect(api.post).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Company name")).toHaveValue("Kabayan Mart");
+
+    await user.click(screen.getByRole("button", { name: "Save company" }));
+    await confirmSave(user, "Add Kabayan Mart?");
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Company added"));
+    expect(api.post).toHaveBeenCalledOnce();
   });
 
   it("shows a duplicate name under the Company name field (TC-21)", async () => {
@@ -178,6 +207,7 @@ describe("Company Management", () => {
       Email: "liza@kabayanmart.com",
     });
     await user.click(screen.getByRole("button", { name: "Save company" }));
+    await confirmSave(user, "Add kabayan mart?");
 
     const nameInput = screen.getByLabelText("Company name");
     await waitFor(() => expect(nameInput).toHaveAttribute("aria-invalid", "true"));
@@ -219,6 +249,7 @@ describe("Company Management", () => {
     expect(await screen.findByLabelText("Description")).toHaveValue("Grocery chain in Bulacan");
     await fillCompany(user, { Industry: "Supermarket" });
     await user.click(screen.getByRole("button", { name: "Save company" }));
+    await confirmSave(user, "Save the changes to Kabayan Mart?");
 
     await waitFor(() => expect(api.patch).toHaveBeenCalledOnce());
     const [path, body] = api.patch.mock.calls[0];

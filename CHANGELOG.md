@@ -15,6 +15,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`f119a32` in this repository's history, Oct 27, 2026). Everything from **[Unreleased]** below downward is v1; v2 changes go in this section.
 
+### Added
+- Decision 49 Part A (v2, Dec 2, 2026; UI only): **every submission asks first**.
+  - Shared `useConfirmedSubmit` + `DeclarationDialog`; `ConfirmDialog` gains `cancelLabel` / `confirmDisabled`.
+  - The applicant **declaration** (Confirm disabled until ticked) on Confirm profile, profile Save changes and Apply ("Submit your application?" with what is sent, never the company).
+  - Confirms on Replace resume, Upload document, Request reschedule, Save and publish / published Save changes, Schedule / Edit time / Approve reschedule, Save company, Create HR account, Edit staff, Mark as verified, Withdraw request and Run pool matching again.
+  - Save draft, Mark all read, filters and search do not ask.
+  - Nothing new is sent or stored; Part B (API + `consent_record`) comes with decision 42.
+
 ### Changed
 - Decision 60 (v2, Dec 2, 2026): **full-width layout**. The shell's 1440px content cap is removed from main and the footer (`max-w-content` and the `--container-content` token are gone), and the vacancy form page loses its own `max-w-5xl`. The applicant job description keeps a readable measure (`max-w-prose`). Setup, the auth cards, print pages and dialogs keep their widths. Web only: no API, DB or behaviour change. Rules in UI_REDESIGN §6.
 

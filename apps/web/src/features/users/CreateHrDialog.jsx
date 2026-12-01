@@ -4,8 +4,10 @@ import { Loader2 } from "lucide-react";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 
+import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { FieldError } from "@/components/shared/FieldError";
 import { PasswordInput } from "@/components/shared/PasswordInput";
+import { useConfirmedSubmit } from "@/components/shared/useConfirmedSubmit";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -17,8 +19,8 @@ import { createHrSchema } from "./schemas";
 /**
  * Add HR account (FR-AUTH-07, decision 19): email, full name, password + confirm (Oct 19 change 1a; only the password
  * is sent). VERA sends no email, so the admin shares the password with the new HR staff member. The API's message
- * (e.g. 409 email taken) is shown in the dialog. Decision 40-1: each password field has a show / hide button. The
- * parent remounts the dialog (key) each time it opens.
+ * (e.g. 409 email taken) is shown in the dialog. Decision 40-1: each password field has a show / hide button.
+ * Decision 49: Create HR account asks first. The parent remounts the dialog (key) each time it opens.
  */
 export function CreateHrDialog({ open, onOpenChange }) {
   const create = useCreateHrAccount();
@@ -30,6 +32,7 @@ export function CreateHrDialog({ open, onOpenChange }) {
     resolver: zodResolver(createHrSchema),
     defaultValues: { email: "", fullName: "", temporaryPassword: "", confirmPassword: "" },
   });
+  const confirm = useConfirmedSubmit(submit);
 
   const field = (name) => ({
     id: name,
@@ -50,7 +53,7 @@ export function CreateHrDialog({ open, onOpenChange }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-[520px]">
-        <form noValidate onSubmit={handleSubmit(submit)} className="flex flex-col gap-5">
+        <form noValidate onSubmit={handleSubmit(confirm.ask)} className="flex flex-col gap-5">
           <DialogHeader>
             <DialogTitle>Add HR account</DialogTitle>
           </DialogHeader>
@@ -90,6 +93,12 @@ export function CreateHrDialog({ open, onOpenChange }) {
             </Button>
           </DialogFooter>
         </form>
+        <ConfirmDialog
+          {...confirm.confirmProps}
+          title={`Create the HR account for ${confirm.values?.fullName ?? ""}?`}
+          description={`${confirm.values?.email ?? ""} can sign in with this password right away. Share it with them; VERA sends no email.`}
+          confirmLabel="Create HR account"
+        />
       </DialogContent>
     </Dialog>
   );

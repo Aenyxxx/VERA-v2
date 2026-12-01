@@ -50,6 +50,10 @@ Client companies are **not** users. HR records what the client says (final inter
 - **HR accounts** are created only by the Admin (**User Management → Add HR account**); HR cannot sign up. VERA sends no email: the admin gives the password to the HR staff member.
 - An account that the admin deactivated cannot sign in. An **applicant** account that HR or the admin deactivated from **Applicant Management** cannot sign in either (decision 39-4; before Oct 25 this was on the Applicant Pool, decision 37D).
 - **Log out**: the account menu in the header or the bottom of the sidebar (both **Log out**; on a phone, in the menu drawer). VERA asks first (decision 39-5): **Log out?** "You will need to sign in again to use VERA." Press **Log out** to sign out, or **Cancel** (or Escape) to stay signed in.
+- **Every form that sends something asks first** (decision 49, v2): a short "…?" dialog names what happens.
+  - **Cancel** (or Escape) sends nothing and keeps what you typed.
+  - Saving a draft, **Mark all read**, filters and search do not ask.
+  - Applicants also confirm a **declaration** when they confirm or save their profile and when they apply. The confirm button stays grey until **I have read the declaration and I agree.** is ticked; **Go back** sends nothing.
 
 ### 1.4 What each role can and cannot see
 | | Applicant | HR | Admin |
@@ -71,10 +75,10 @@ The sidebar is locked until the profile is set up.
 
 | Menu / page | What it shows | Actions |
 |---|---|---|
-| **Set up your profile** (first sign-in only) | Steps **Upload resume** → **Review your profile** | Upload a text-based English PDF; VERA reads it ("Reading your resume…") and fills in the profile; check every field; **Confirm profile**. **Upload a different resume** starts again. **Upload photo** (above the profile) shows the chosen image in the avatar as a preview only: it is not uploaded or saved and is gone after a refresh (decision 35). |
-| **My Profile** (home page) | Profile card (initials avatar only; no photo upload here, decision 35); **My applications** (one row per application with its status and **Next:** action); **Job offers** (rematch offers and job invitations); **Upcoming interviews** (the agency's online interview and the client's **final interview**, decision 37); **Recent notifications** | **Edit profile** → **Save changes** (email cannot change); **Browse job vacancies**; **View job offer** / **View invitation**; **Request reschedule** (only before the interview time); **Join the online interview** (shown as soon as HR schedules it; nothing to confirm); **View all** notifications. Pop-ups ask for answers when needed (endorsement, job offer). |
+| **Set up your profile** (first sign-in only) | Steps **Upload resume** → **Review your profile** | Upload a text-based English PDF; VERA reads it ("Reading your resume…") and fills in the profile; check every field; **Confirm profile** → **Declaration** (tick the box → **Confirm and save**). **Upload a different resume** starts again. **Upload photo** (above the profile) shows the chosen image in the avatar as a preview only: it is not uploaded or saved and is gone after a refresh (decision 35). |
+| **My Profile** (home page) | Profile card (initials avatar only; no photo upload here, decision 35); **My applications** (one row per application with its status and **Next:** action); **Job offers** (rematch offers and job invitations); **Upcoming interviews** (the agency's online interview and the client's **final interview**, decision 37); **Recent notifications** | **Edit profile** → **Save changes** → **Declaration** (email cannot change); **Browse job vacancies**; **View job offer** / **View invitation**; **Request reschedule** (only before the interview time); **Join the online interview** (shown as soon as HR schedules it; nothing to confirm); **View all** notifications. Pop-ups ask for answers when needed (endorsement, job offer). |
 | **Job Vacancies** | Open jobs under the agency's name (never the company); **Search job title** | Open a job → **Job description**, **Qualifications** (education, height, "No work experience required" when relevant), **Key responsibilities** → **Apply**. Shows **Applied** if already applied, or why applying is not possible (ongoing or hired application). |
-| **Apply** dialog | **Which describes you?** **First-time job seeker** / **Experienced**; **Attach documents to this application?** (optional, **Select all**) | **Submit application** → the result is shown at once ("Here is the result of your application."); **Go to My Profile** / **Done** |
+| **Apply** dialog | **Which describes you?** **First-time job seeker** / **Experienced**; **Attach documents to this application?** (optional, **Select all**) | **Submit application** → **Submit your application?** (what is sent: saved profile, current resume and its upload date, applicant type, attached documents; the declaration box) → **Yes, submit application** → the result is shown at once ("Here is the result of your application."); **Go to My Profile** / **Done** |
 | **My Documents** | Tabs **Resume** and **Supporting documents**; a list of **Requests** (reason, deadline, status) | **Upload document** (type **Certificate**, **Diploma**, or **Other**; PDF ≤ 10 MB; a name for **Other**, optional name for **Certificate**); **View**; **Re-upload** (replace a document; for the resume this opens **Replace resume** → **Use this resume**) |
 | **Notifications** (bell in the header) | All notices, unread first marked "(unread)" | **Mark all as read**; open a notice's link |
 
@@ -119,13 +123,13 @@ The status after each step is shown as **HR label** / *applicant label*.
    - **Qualifications (prescreen)**: minimum/maximum age, gender, minimum education, minimum height. Never used in a score.
    - **Selection Settings** (shown under the same name on the vacancy's Details tab): **Slots needed**, **Application cap** (at least slots × 4; default slots × 8; the form no longer shows this as a hint, but the rule still applies), **Endorsement count** (at least the slots), **Matching threshold (%)** (default 40), **Passing score (%)**.
    - **Competency weights**: the weight of sections A, B, C (total 100%; a section may be 0%).
-3. **Save draft** or **Save and publish**. Publishing needs weights totalling 100%. After publishing, requirements, prescreen, pipeline numbers, and weights are **locked**; only the posting text can change and the cap can only be raised.
+3. **Save draft** (saves at once) or **Save and publish** (asks **Publish {job}?** first; decision 49). Publishing needs weights totalling 100%. After publishing, requirements, prescreen, pipeline numbers, and weights are **locked**; only the posting text can change and the cap can only be raised.
 4. **On publish, VERA runs pool matching in the background** (see Step 2b). The toast says "Vacancy published. Pool matching is running: see Pool invitations."
 
 Vacancy status: **Draft** → **Active** (open).
 
 ### Step 2 — Applying (Applicant)
-1. The applicant opens a job and clicks **Apply**, chooses **First-time job seeker** or **Experienced**, optionally ticks documents to attach, and clicks **Submit application**.
+1. The applicant opens a job and clicks **Apply**, chooses **First-time job seeker** or **Experienced**, optionally ticks documents to attach, and clicks **Submit application**, then ticks the declaration and clicks **Yes, submit application** (decision 49).
 2. VERA checks, in order:
    - the applicant has **no ongoing or hired application** (else Apply is not possible);
    - the job is not at a company where they **failed within the last year** (else "This job is not available for your application." — such jobs are also hidden from their list);
@@ -309,7 +313,7 @@ Vacancy statuses: **Draft**, **Active** (open), **Closed**, **Endorsing**, **Fil
 4. HR's own **Edit time** never counts as a request.
 
 ### 4.10 Resume replacement
-1. One **current** resume per applicant. **My Documents → Resume → Re-upload → Replace resume → Use this resume**.
+1. One **current** resume per applicant. **My Documents → Resume → Re-upload → Replace resume → Use this resume → Replace your resume? → Replace resume**.
 2. Allowed even during an application: applications already sent **keep their own resume and score**; HR screens, verifies, and evaluates with that one. New applications, pool matching, and rematch use the new resume.
 3. The new resume starts *For verification*. The profile is not changed (edit it in **My Profile**).
 4. Blocked while a job offer or job invitation is pending: "Answer your pending job offer or invitation first."

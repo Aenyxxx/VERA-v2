@@ -274,6 +274,15 @@ describe("Edit time", () => {
     await user.clear(within(dialog).getByLabelText("Time (Philippine time)"));
     await user.type(within(dialog).getByLabelText("Time (Philippine time)"), "10:01");
     await user.click(within(dialog).getByRole("button", { name: "Save new time" }));
+    // decision 49: asks first; Cancel sends nothing, then confirm
+    let confirm = await screen.findByRole("dialog", { name: "Save the new interview time?" });
+    expect(confirm).toHaveTextContent("Jan 15, 2030, 10:01 AM (Philippine time). The applicant is notified.");
+    await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog", { name: "Save the new interview time?" })).not.toBeInTheDocument());
+    expect(api.patch).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "Save new time" }));
+    confirm = await screen.findByRole("dialog", { name: "Save the new interview time?" });
+    await user.click(within(confirm).getByRole("button", { name: "Save new time" }));
     await vi.waitFor(() =>
       expect(api.patch).toHaveBeenCalledWith("/admin/interviews/i1", {
         scheduledAt: "2030-01-15T10:01:00+08:00",
@@ -327,6 +336,11 @@ describe("reschedule requests", () => {
     await user.type(within(dialog).getByLabelText("Date"), "2030-01-17");
     await user.type(within(dialog).getByLabelText("Time (Philippine time)"), "14:30");
     await user.click(within(dialog).getByRole("button", { name: "Approve with this time" }));
+    // decision 49: asks first
+    const confirm = await screen.findByRole("dialog", { name: "Approve with the new time?" });
+    expect(confirm).toHaveTextContent("Jan 17, 2030, 2:30 PM (Philippine time). The applicant is notified.");
+    expect(api.post).not.toHaveBeenCalled();
+    await user.click(within(confirm).getByRole("button", { name: "Approve with this time" }));
     await vi.waitFor(() =>
       expect(api.post).toHaveBeenCalledWith("/admin/interviews/i1/reschedule/approve", {
         scheduledAt: "2030-01-17T14:30:00+08:00",

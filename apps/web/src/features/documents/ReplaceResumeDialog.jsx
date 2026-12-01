@@ -1,7 +1,9 @@
 import { FileCheck2, Info, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
+import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { FileDropzone } from "@/components/shared/FileDropzone";
+import { useConfirmedSubmit } from "@/components/shared/useConfirmedSubmit";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useParseResume } from "@/features/profile/api";
@@ -12,13 +14,14 @@ import { useReplaceResume } from "./api";
  * Replace resume (decision 16; PRD FR-PROF-06/07): choose a PDF → it is read (svc /extract, saved as a draft) →
  * the file name and any reading notes are shown → Use this resume. The profile is not changed. The API refuses
  * while a job offer or invitation is pending (409) or without a draft (422); the message is shown here.
- * The parent remounts the dialog (key) each time it opens.
+ * Decision 49: Use this resume asks first. The parent remounts the dialog (key) each time it opens.
  */
 export function ReplaceResumeDialog({ open, onOpenChange }) {
   const parse = useParseResume();
   const replace = useReplaceResume();
   const busy = parse.isPending || replace.isPending;
   const parsed = parse.data;
+  const confirm = useConfirmedSubmit(confirmReplace);
 
   function confirmReplace() {
     replace.mutate(undefined, {
@@ -81,11 +84,18 @@ export function ReplaceResumeDialog({ open, onOpenChange }) {
           <Button type="button" variant="secondary" disabled={busy} onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button type="button" disabled={!parsed || busy} onClick={confirmReplace}>
+          <Button type="button" disabled={!parsed || busy} onClick={() => confirm.ask(parsed)}>
             {replace.isPending && <Loader2 className="animate-spin" aria-hidden="true" />}
             Use this resume
           </Button>
         </DialogFooter>
+
+        <ConfirmDialog
+          {...confirm.confirmProps}
+          title="Replace your resume?"
+          description={`${confirm.values?.fileName ?? "This file"} becomes your current resume. Applications you already sent keep their resume; new applications use this one, and the agency checks it again.`}
+          confirmLabel="Replace resume"
+        />
       </DialogContent>
     </Dialog>
   );

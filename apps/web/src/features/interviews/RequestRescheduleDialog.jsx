@@ -4,7 +4,9 @@ import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
 
+import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { FieldError } from "@/components/shared/FieldError";
+import { useConfirmedSubmit } from "@/components/shared/useConfirmedSubmit";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
@@ -23,7 +25,7 @@ const left = (n) => (n === 1 ? "1 more reschedule" : `${n} more reschedules`);
 /**
  * Applicant reschedule request (decision 20, FR-INT-03): a reason, then the agency sets a new time or keeps this one.
  * Max 2 requests per application, approved or declined; the API re-checks. Job title only, never the company.
- * The parent remounts it (key) each time it opens.
+ * Decision 49: Send request asks first. The parent remounts it (key) each time it opens.
  */
 export function RequestRescheduleDialog({ interview, open, onOpenChange }) {
   const request = useRequestReschedule();
@@ -32,6 +34,7 @@ export function RequestRescheduleDialog({ interview, open, onOpenChange }) {
     handleSubmit,
     formState: { errors },
   } = useForm({ resolver: zodResolver(schema), defaultValues: { reason: "" } });
+  const confirm = useConfirmedSubmit(submit);
 
   function submit({ reason }) {
     request.mutate(
@@ -48,7 +51,7 @@ export function RequestRescheduleDialog({ interview, open, onOpenChange }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[520px]">
-        <form noValidate onSubmit={handleSubmit(submit)} className="flex flex-col gap-5">
+        <form noValidate onSubmit={handleSubmit(confirm.ask)} className="flex flex-col gap-5">
           <DialogHeader>
             <DialogTitle>Request a new interview time</DialogTitle>
             <DialogDescription>
@@ -82,6 +85,12 @@ export function RequestRescheduleDialog({ interview, open, onOpenChange }) {
             </Button>
           </DialogFooter>
         </form>
+        <ConfirmDialog
+          {...confirm.confirmProps}
+          title="Send the reschedule request?"
+          description={`The agency will set a new time or keep ${formatDateTime(interview.scheduledAt)}. This counts as one of your reschedule requests.`}
+          confirmLabel="Send request"
+        />
       </DialogContent>
     </Dialog>
   );

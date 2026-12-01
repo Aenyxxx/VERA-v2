@@ -296,6 +296,15 @@ describe("Vacancy detail", () => {
       renderAt("/admin/vacancies/v1");
       await user.click(await screen.findByRole("tab", { name: "Pool invitations" }));
       await user.click(await screen.findByRole("button", { name: "Run pool matching again" }));
+      // decision 49: asks first; Cancel sends nothing
+      let confirm = await screen.findByRole("dialog", { name: /^Run pool matching again for .+\?$/ });
+      expect(confirm).toHaveTextContent("invites every applicant who passes the prescreen and the matching threshold. Nobody is invited twice.");
+      await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: /^Run pool matching again for/ })).not.toBeInTheDocument());
+      expect(api.post).not.toHaveBeenCalled();
+      await user.click(screen.getByRole("button", { name: "Run pool matching again" }));
+      confirm = await screen.findByRole("dialog", { name: /^Run pool matching again for .+\?$/ });
+      await user.click(within(confirm).getByRole("button", { name: "Run pool matching" }));
       expect(api.post.mock.calls).toEqual([["/admin/vacancies/v1/pool-matching"]]);
       await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Pool matching started. The results appear here when it finishes."));
     });

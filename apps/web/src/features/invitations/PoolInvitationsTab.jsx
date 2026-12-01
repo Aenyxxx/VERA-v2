@@ -2,9 +2,11 @@ import { VACANCY_STATUS } from "@vera/shared";
 import { Loader2, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 
+import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { DataTable } from "@/components/shared/DataTable";
 import { ScoreChip } from "@/components/shared/ScoreChip";
 import { TONE_CLASSES } from "@/components/shared/tones";
+import { useConfirmedSubmit } from "@/components/shared/useConfirmedSubmit";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { OFFER_STATUS_LOOK } from "@/features/rematch/labels";
@@ -67,12 +69,13 @@ function RunSummary({ data }) {
  * Pool invitations tab (Phase 3, decision 17d): when the job is published, VERA matches the applicant pool in the
  * background and invites everyone who passes the prescreen and the matching threshold (job title only, never the
  * company or a score). HR sees the last run and each invitation's answer, and can run the matching again while the job
- * is open (e.g. after svc failures).
+ * is open (e.g. after svc failures). Decision 49: Run pool matching again asks first.
  */
 export function PoolInvitationsTab({ vacancy }) {
   const invitations = useVacancyInvitations(vacancy.vacancyId);
   const run = useRunPoolMatching(vacancy.vacancyId);
   const open = vacancy.status === VACANCY_STATUS.OPEN;
+  const confirm = useConfirmedSubmit(runAgain);
 
   function runAgain() {
     run.mutate(undefined, {
@@ -86,7 +89,7 @@ export function PoolInvitationsTab({ vacancy }) {
       <div className="flex flex-col gap-3 rounded-md border bg-card p-4 sm:flex-row sm:items-center sm:justify-between">
         {invitations.data ? <RunSummary data={invitations.data} /> : <span />}
         {open && (
-          <Button variant="secondary" disabled={run.isPending || invitations.data?.running} onClick={runAgain}>
+          <Button variant="secondary" disabled={run.isPending || invitations.data?.running} onClick={() => confirm.ask()}>
             {run.isPending ? <Loader2 className="animate-spin" aria-hidden="true" /> : <RefreshCw aria-hidden="true" />}
             Run pool matching again
           </Button>
@@ -102,6 +105,12 @@ export function PoolInvitationsTab({ vacancy }) {
           title: "No invitations yet",
           description: "Applicants in the applicant pool who fit this job are invited when it is published.",
         }}
+      />
+      <ConfirmDialog
+        {...confirm.confirmProps}
+        title={`Run pool matching again for ${vacancy.jobTitle}?`}
+        description="VERA matches the applicant pool against this job in the background and invites every applicant who passes the prescreen and the matching threshold. Nobody is invited twice."
+        confirmLabel="Run pool matching"
       />
     </div>
   );

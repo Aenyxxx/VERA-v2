@@ -148,6 +148,16 @@ describe("reschedule request", () => {
     await user.clear(within(dialog).getByLabelText("Why can't you attend?"));
     await user.type(within(dialog).getByLabelText("Why can't you attend?"), "Medical check-up that morning");
     await user.click(within(dialog).getByRole("button", { name: "Send request" }));
+    // decision 49: asks first; Cancel sends nothing, then confirm
+    let confirm = await screen.findByRole("dialog", { name: "Send the reschedule request?" });
+    expect(confirm).toHaveTextContent("The agency will set a new time or keep Oct 12, 2030, 10:00 AM. This counts as one of your reschedule requests.");
+    await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog", { name: "Send the reschedule request?" })).not.toBeInTheDocument());
+    expect(api.post).not.toHaveBeenCalled();
+    expect(within(dialog).getByLabelText("Why can't you attend?")).toHaveValue("Medical check-up that morning");
+    await user.click(within(dialog).getByRole("button", { name: "Send request" }));
+    confirm = await screen.findByRole("dialog", { name: "Send the reschedule request?" });
+    await user.click(within(confirm).getByRole("button", { name: "Send request" }));
     await vi.waitFor(() =>
       expect(api.post).toHaveBeenCalledWith("/applicant/interviews/i1/reschedule-request", { reason: "Medical check-up that morning" }),
     );

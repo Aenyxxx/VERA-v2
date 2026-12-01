@@ -381,6 +381,8 @@ export function ReviewSheet({ applicationId, onClose }) {
   const withdraw = useWithdrawRequest();
   const drop = useDropApplication();
   const [rejecting, setRejecting] = useState(null); // { kind, id, title }
+  const [verifying, setVerifying] = useState(null); // { kind, id, title } (decision 49: Mark as verified asks first)
+  const [withdrawing, setWithdrawing] = useState(null); // the pending request (decision 49)
   const [requesting, setRequesting] = useState(null); // {} or { documentType, documentId }
   const [dropping, setDropping] = useState(false);
   const [scheduling, setScheduling] = useState(false);
@@ -398,6 +400,7 @@ export function ReviewSheet({ applicationId, onClose }) {
         onSuccess: () => {
           toast.success(status === VERIFICATION_STATUS.VERIFIED ? "Marked as verified" : "Rejected");
           setRejecting(null);
+          setVerifying(null);
         },
         onError: (error) => toast.error(error.message),
       },
@@ -523,7 +526,7 @@ export function ReviewSheet({ applicationId, onClose }) {
                     actionsEnabled={inScreening}
                     busy={busy}
                     onView={() => openSignedUrl(`/admin/applications/${applicationId}/resume/url`)}
-                    onVerify={() => runVerify("resume", data.resume.resumeId, VERIFICATION_STATUS.VERIFIED)}
+                    onVerify={() => setVerifying({ kind: "resume", id: data.resume.resumeId, title: "the resume" })}
                     onReject={() => setRejecting({ kind: "resume", id: data.resume.resumeId, title: "the resume" })}
                   />
                 </ul>
@@ -555,7 +558,7 @@ export function ReviewSheet({ applicationId, onClose }) {
                       actionsEnabled={inScreening}
                       busy={busy}
                       onView={() => openSignedUrl(`/admin/applications/${applicationId}/documents/${doc.documentId}/url`)}
-                      onVerify={() => runVerify("document", doc.documentId, VERIFICATION_STATUS.VERIFIED)}
+                      onVerify={() => setVerifying({ kind: "document", id: doc.documentId, title: typeLabel(doc) })}
                       onReject={() => setRejecting({ kind: "document", id: doc.documentId, title: typeLabel(doc) })}
                       onRequestCopy={() => setRequesting({ documentType: doc.documentType, documentId: doc.documentId })}
                     />
@@ -583,12 +586,10 @@ export function ReviewSheet({ applicationId, onClose }) {
                           size="sm"
                           className="self-start"
                           disabled={busy}
-                          onClick={() =>
-                            withdraw.mutate(r.requestId, {
-                              onSuccess: () => toast.success("Request withdrawn"),
-                              onError: (error) => toast.error(error.message),
-                            })
-                          }
+                          onClick={() => {
+                            withdraw.reset();
+                            setWithdrawing(r);
+                          }}
                         >
                           Withdraw request
                         </Button>
@@ -623,6 +624,36 @@ export function ReviewSheet({ applicationId, onClose }) {
             pending={verify.isPending}
             onClose={() => setRejecting(null)}
             onConfirm={(remarks) => runVerify(rejecting.kind, rejecting.id, VERIFICATION_STATUS.REJECTED, remarks)}
+          />
+        )}
+        {verifying && data && (
+          <ConfirmDialog
+            open
+            onOpenChange={(open) => !open && setVerifying(null)}
+            title={`Mark ${verifying.title} as verified?`}
+            description={`${fullName(data.applicant)}'s ${verifying.title === "the resume" ? "resume" : verifying.title} is marked as verified. The first verification also locks this applicant's place in the shortlist.`}
+            confirmLabel="Mark as verified"
+            pending={verify.isPending}
+            onConfirm={() => runVerify(verifying.kind, verifying.id, VERIFICATION_STATUS.VERIFIED)}
+          />
+        )}
+        {withdrawing && (
+          <ConfirmDialog
+            open
+            onOpenChange={(open) => !open && setWithdrawing(null)}
+            title={`Withdraw the ${DOCUMENT_TYPE_LABELS[withdrawing.documentType]} request?`}
+            description="The applicant no longer needs to upload it for this request."
+            confirmLabel="Withdraw request"
+            pending={withdraw.isPending}
+            error={withdraw.error?.message}
+            onConfirm={() =>
+              withdraw.mutate(withdrawing.requestId, {
+                onSuccess: () => {
+                  toast.success("Request withdrawn");
+                  setWithdrawing(null);
+                },
+              })
+            }
           />
         )}
         {requesting && data && (

@@ -129,7 +129,13 @@ describe("My Documents", () => {
     expect(api.post).toHaveBeenCalledWith("/applicant/resume/parse", expect.any(FormData));
 
     await user.click(use);
+    // decision 49: Use this resume asks first
+    const confirmReplace = await screen.findByRole("dialog", { name: "Replace your resume?" });
+    expect(confirmReplace).toHaveTextContent("Juan_2026.pdf becomes your current resume.");
+    expect(api.post).not.toHaveBeenCalledWith("/applicant/resume/replace");
+    await user.click(within(confirmReplace).getByRole("button", { name: "Replace resume" }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith("/applicant/resume/replace"));
+    expect(api.post.mock.calls.filter(([path]) => path === "/applicant/resume/replace")).toHaveLength(1);
     expect(toast.success).toHaveBeenCalledWith("Resume replaced. The agency will check it again.");
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Replace resume" })).not.toBeInTheDocument());
     expect(await screen.findByText("Juan_2026.pdf")).toBeInTheDocument();
@@ -147,10 +153,32 @@ describe("My Documents", () => {
     const dialog = await screen.findByRole("dialog", { name: "Replace resume" });
     await user.upload(within(dialog).getByLabelText("Choose a PDF file"), pdf());
     await user.click(await within(dialog).findByRole("button", { name: "Use this resume" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "Replace your resume?" })).getByRole("button", { name: "Replace resume" }));
 
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("Answer your pending job offer or invitation first.");
     expect(screen.getByRole("dialog", { name: "Replace resume" })).toBeInTheDocument();
     expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("decision 49: Cancel on 'Replace your resume?' sends nothing and keeps the read file", async () => {
+    api.post.mockImplementation(async (path) => {
+      if (path === "/applicant/resume/parse") return { fileName: "Juan_2026.pdf", warnings: [], yearsExperience: 1 };
+      throw new Error(`unexpected ${path}`);
+    });
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("tab", { name: "Resume" }));
+    await user.click(await screen.findByRole("button", { name: "Re-upload Resume" }));
+    const dialog = await screen.findByRole("dialog", { name: "Replace resume" });
+    await user.upload(within(dialog).getByLabelText("Choose a PDF file"), pdf());
+    await user.click(await within(dialog).findByRole("button", { name: "Use this resume" }));
+    const confirm = await screen.findByRole("dialog", { name: "Replace your resume?" });
+    await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Replace your resume?" })).not.toBeInTheDocument());
+    expect(api.post).toHaveBeenCalledTimes(1); // only the parse
+    expect(api.post).not.toHaveBeenCalledWith("/applicant/resume/replace");
+    expect(screen.getByRole("dialog", { name: "Replace resume" })).toHaveTextContent("Juan_2026.pdf is ready");
   });
 
   it("shows an empty state with an upload action", async () => {
@@ -204,6 +232,10 @@ describe("My Documents", () => {
     expect(screen.queryByText(/This replaces your current/)).not.toBeInTheDocument();
     await user.upload(screen.getByLabelText("Choose a PDF file"), pdf());
     await user.click(screen.getByRole("button", { name: "Upload document" }));
+    // decision 49: Upload document asks first
+    const confirm = await screen.findByRole("dialog", { name: "Upload Diploma?" });
+    expect(confirm).toHaveTextContent("doc.pdf is added to your documents. The agency verifies each document.");
+    await user.click(within(confirm).getByRole("button", { name: "Upload" }));
 
     await waitFor(() => expect(api.post).toHaveBeenCalledOnce());
     const [path, form] = api.post.mock.calls[0];
@@ -231,7 +263,29 @@ describe("My Documents", () => {
     await user.click(screen.getByRole("button", { name: "Upload document" }));
 
     expect(await screen.findByText("Name this document")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Upload Other?" })).not.toBeInTheDocument(); // no confirm for an invalid form
     expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it("decision 49: Cancel on the upload confirm sends nothing; Upload then sends exactly once", async () => {
+    documents = [];
+    api.post.mockResolvedValue({ documentId: "d3" });
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Upload document" }));
+    await user.selectOptions(screen.getByLabelText("Document type"), "certificate");
+    await user.upload(screen.getByLabelText("Choose a PDF file"), pdf());
+    await user.click(screen.getByRole("button", { name: "Upload document" }));
+
+    await user.click(within(await screen.findByRole("dialog", { name: "Upload Certificate?" })).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Upload Certificate?" })).not.toBeInTheDocument());
+    expect(api.post).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Document type")).toHaveValue("certificate"); // the form keeps its choices
+
+    await user.click(screen.getByRole("button", { name: "Upload document" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "Upload Certificate?" })).getByRole("button", { name: "Upload" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Document uploaded"));
+    expect(api.post).toHaveBeenCalledOnce();
   });
 
   it("re-uploads a row with replacesDocumentId and a locked type (TC-19)", async () => {
@@ -244,6 +298,9 @@ describe("My Documents", () => {
     expect(screen.getByLabelText("Document type")).toBeDisabled();
     await user.upload(screen.getByLabelText("Choose a PDF file"), pdf());
     await user.click(screen.getByRole("button", { name: "Upload document" }));
+    const confirm = await screen.findByRole("dialog", { name: "Upload Diploma?" });
+    expect(confirm).toHaveTextContent("doc.pdf replaces your current Diploma; it will need verification again.");
+    await user.click(within(confirm).getByRole("button", { name: "Upload" }));
 
     await waitFor(() => expect(api.post).toHaveBeenCalledOnce());
     const form = api.post.mock.calls[0][1];

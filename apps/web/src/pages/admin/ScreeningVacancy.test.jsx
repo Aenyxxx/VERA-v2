@@ -215,7 +215,52 @@ describe("Review sheet (FR-SCR-02..06)", () => {
     const dialog = await openSheet();
     const [resumeVerify] = within(dialog).getAllByRole("button", { name: "Mark as verified" });
     await user.click(resumeVerify);
+    // decision 49: asks first
+    const confirm = await screen.findByRole("dialog", { name: "Mark the resume as verified?" });
+    expect(confirm).toHaveTextContent("The first verification also locks this applicant's place in the shortlist.");
+    expect(api.patch).not.toHaveBeenCalled();
+    await user.click(within(confirm).getByRole("button", { name: "Mark as verified" }));
     expect(api.patch).toHaveBeenCalledWith("/admin/resumes/r1/verification", { status: "verified", applicationId: "a1" });
+  });
+
+  it("decision 49: Mark as verified on a document — Cancel sends nothing; confirming sends exactly once", async () => {
+    const user = userEvent.setup();
+    api.patch.mockResolvedValue({});
+    renderAt(`/admin/screening/${V}/a1`);
+    const dialog = await openSheet();
+    await user.click(within(dialog).getAllByRole("button", { name: "Mark as verified" })[1]);
+    let confirm = await screen.findByRole("dialog", { name: "Mark Diploma as verified?" });
+    await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog", { name: "Mark Diploma as verified?" })).not.toBeInTheDocument());
+    expect(api.patch).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getAllByRole("button", { name: "Mark as verified" })[1]);
+    confirm = await screen.findByRole("dialog", { name: "Mark Diploma as verified?" });
+    await user.click(within(confirm).getByRole("button", { name: "Mark as verified" }));
+    await vi.waitFor(() => expect(api.patch).toHaveBeenCalledWith("/admin/documents/d1/verification", { status: "verified", applicationId: "a1" }));
+    expect(api.patch).toHaveBeenCalledOnce();
+  });
+
+  it("decision 49: Withdraw request asks first; Cancel sends nothing; confirming deletes the request once", async () => {
+    const user = userEvent.setup();
+    review = sheet({
+      requests: [{ requestId: "q1", documentType: "certificate", reason: "Upload your training certificate.", dueAt: "2030-01-10T01:00:00Z", status: "pending" }],
+    });
+    api.delete.mockResolvedValue({});
+    renderAt(`/admin/screening/${V}/a1`);
+    const dialog = await openSheet();
+    await user.click(within(dialog).getByRole("button", { name: "Withdraw request" }));
+    let confirm = await screen.findByRole("dialog", { name: "Withdraw the Certificate request?" });
+    expect(confirm).toHaveTextContent("The applicant no longer needs to upload it for this request.");
+    await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog", { name: "Withdraw the Certificate request?" })).not.toBeInTheDocument());
+    expect(api.delete).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole("button", { name: "Withdraw request" }));
+    confirm = await screen.findByRole("dialog", { name: "Withdraw the Certificate request?" });
+    await user.click(within(confirm).getByRole("button", { name: "Withdraw request" }));
+    await vi.waitFor(() => expect(api.delete).toHaveBeenCalledWith("/admin/document-requests/q1"));
+    expect(api.delete).toHaveBeenCalledOnce();
   });
 
   it("Reject needs remarks and never drops", async () => {
@@ -308,6 +353,11 @@ describe("Review sheet (FR-SCR-02..06)", () => {
     await user.clear(within(form).getByLabelText("Meeting link"));
     await user.type(within(form).getByLabelText("Meeting link"), "https://meet.google.com/abc-defg-hij");
     await user.click(within(form).getByRole("button", { name: "Schedule interview" }));
+    // decision 49: asks first, with the applicant and the time
+    const confirm = await screen.findByRole("dialog", { name: "Schedule the interview?" });
+    expect(confirm).toHaveTextContent("Jan 15, 2030, 10:00 AM (Philippine time). The applicant is notified.");
+    expect(api.post).not.toHaveBeenCalled();
+    await user.click(within(confirm).getByRole("button", { name: "Schedule interview" }));
     await vi.waitFor(() =>
       expect(api.post).toHaveBeenCalledWith("/admin/interviews", {
         applicationId: "a1",
@@ -333,6 +383,7 @@ describe("Review sheet (FR-SCR-02..06)", () => {
     await user.type(within(form).getByLabelText("Meeting link"), "https://meet.google.com/abc-defg-hij");
     await user.click(within(form).getByRole("button", { name: "Schedule interview" }));
     expect(await within(form).findByText("The interview time must be in the future.")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Schedule the interview?" })).not.toBeInTheDocument(); // decision 49: invalid → no confirm
     expect(api.post).not.toHaveBeenCalled();
 
     const { ApiError } = await import("@/lib/apiClient");
@@ -340,7 +391,26 @@ describe("Review sheet (FR-SCR-02..06)", () => {
     await user.clear(within(form).getByLabelText("Date"));
     await user.type(within(form).getByLabelText("Date"), "2030-01-15");
     await user.click(within(form).getByRole("button", { name: "Schedule interview" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "Schedule the interview?" })).getByRole("button", { name: "Schedule interview" }));
     expect(await within(form).findByRole("alert")).toHaveTextContent("Verify the resume and every document before scheduling the interview.");
+  });
+
+  it("decision 49: Cancel on 'Schedule the interview?' sends nothing and keeps the form", async () => {
+    const user = userEvent.setup();
+    review = sheet({ fullyVerified: true, nextStep: "schedule_interview" });
+    renderAt(`/admin/screening/${V}/a1`);
+    const dialog = await openSheet();
+    await user.click(within(dialog).getByRole("button", { name: "Schedule interview" }));
+    const form = await screen.findByRole("dialog", { name: "Schedule interview" });
+    await user.type(within(form).getByLabelText("Date"), "2030-01-15");
+    await user.type(within(form).getByLabelText("Time (Philippine time)"), "10:00");
+    await user.type(within(form).getByLabelText("Meeting link"), "https://meet.google.com/abc-defg-hij");
+    await user.click(within(form).getByRole("button", { name: "Schedule interview" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "Schedule the interview?" })).getByRole("button", { name: "Cancel" }));
+
+    await vi.waitFor(() => expect(screen.queryByRole("dialog", { name: "Schedule the interview?" })).not.toBeInTheDocument());
+    expect(api.post).not.toHaveBeenCalled();
+    expect(within(screen.getByRole("dialog", { name: "Schedule interview" })).getByLabelText("Date")).toHaveValue("2030-01-15");
   });
 
   it("once scheduled, the sheet points to Interview Assessment instead of a next-step button", async () => {

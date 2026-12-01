@@ -245,6 +245,22 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 
 ### 49 — Confirmation dialog on every submission; declaration on profile save (p3, p5)
 
+**Status: Part A built (Dec 2, 2026); Part B open.**
+- **Part A (UI only):**
+  - Shared `components/shared/useConfirmedSubmit.js` and `DeclarationDialog.jsx` (p3 text; Confirm stays disabled until "I have read the declaration and I agree." is ticked).
+  - `ConfirmDialog` gains `cancelLabel` and `confirmDisabled`, and stops submit propagation, so a confirm inside a form never re-submits it.
+  - The declaration on Setup **Confirm profile**, My Profile **Save changes** and **Apply**. Apply's "Submit your application?" lists only what exists today: saved profile, current resume with its upload date, applicant type, attached documents, and "You will see HR's updates in VERA". The employment history (45), confirmed skills (44) and email line (55) are added by those decisions.
+  - A confirm on every submit in the list below, plus **Edit interview time** and **Approve reschedule** (the same dialog as Schedule interview).
+  - Nothing new is sent or stored.
+- **Part B (with decision 42 / migration #19):** the API requires `declarationAccepted: true` on profile, apply and employment saves and writes a `consent_record` (`profile_declaration`).
+- **Not confirmed:**
+  - Save draft, Mark all read, filters and search (A30).
+  - Job offer / invitation **Accept**: the pop-up is already the yes/no question, and Decline already asks again.
+  - Sign up: 42 rebuilds it with its own confirm.
+  - Log in.
+  - The resume-reading steps (only a draft; the confirm comes at Confirm profile / Use this resume).
+- **Board exception (A4, for 58):** simple drag moves use the delayed-commit Undo toast instead of a confirm; moves that need input open their existing dialog, where Cancel is the undo.
+
 **Current state**: `components/shared/ConfirmDialog.jsx:12-23` (props `open, onOpenChange, title, description, confirmLabel, destructive, pending, error, onConfirm, children`). Used by evaluation save, Notify, vacancy status actions, Outcomes, screening reject/request/drop/compute, interviews decline/no-show, users, applicant account, job offer decline, logout. **No confirm today**: profile save (`ProfileCard.jsx:51`), Setup confirm (`Setup.jsx:55`), Apply (`ApplyDialog.jsx:133`), Replace resume (`ReplaceResumeDialog.jsx:24`), Upload document (`UploadDocumentDialog.jsx:39`), vacancy create/update (`VacancyEdit.jsx:68`), Schedule interview (`ScheduleInterviewDialog.jsx:128`), Request reschedule, Company create/edit (`CompanyFormDialog.jsx:93`), Create HR (`CreateHrDialog.jsx:42`), Edit staff, Verify document (`ReviewSheet.jsx:395`), Withdraw request (`ReviewSheet.jsx:587`), Run pool invitations (`PoolInvitationsTab.jsx:78`), Mark all read.
 
 **Changes**
@@ -535,7 +551,7 @@ New dependencies to approve: `pytesseract`, `Pillow`, `python-docx` (svc) · `@d
 | 46 PSGC address | M | yes | — |
 | 47 Vacancy cities + location prescreen + job filters | M | yes | 46, 51 |
 | 48 Profile photo | S | yes | 49 |
-| 49 Confirm on every submit + declaration | M | uses 42's table | 42 |
+| 49 Confirm on every submit + declaration — **Part A built (Dec 2, 2026)**; Part B with 42 | M | uses 42's table (Part B) | 42 |
 | 50 Skills bank + alias mapping | L | yes | — |
 | 51 Job roles, templates, past postings | M | yes | 50, 52 |
 | 52 Reapply rules | M | yes | 51 |
