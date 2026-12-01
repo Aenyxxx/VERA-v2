@@ -35,8 +35,8 @@ flowchart LR
 |---|---|---|
 | Monorepo | pnpm workspaces + Turborepo 2 | `packages/shared` |
 | Frontend | React 19, Vite 7, React Router 7, Tailwind 4, shadcn/ui (base-ui, `base-vega` style), lucide-react | Roboto (`@fontsource-variable/roboto`, replaces Inter), `@supabase/supabase-js`, `@tanstack/react-query`, `react-hook-form`, `zod`, `@hookform/resolvers`, `sonner`, `date-fns`, `clsx` + `tailwind-merge` (replace the `cn` npm package) |
-| Backend | Node (ESM), Express 5, `pg`, `@supabase/supabase-js`, `multer`, `cors`, `dotenv` | `zod`, `helmet`, `express-rate-limit`, `pino` + `pino-http`, `node-cron`, `nodemailer`, `pdfkit`, `exceljs`, `archiver`; dev: `vitest`, `supertest`. **Added (Phase 2): `pdf-lib` 1.17.1** for the per-applicant endorsement packet (draws the cover and copies the resume pages into one PDF; pdfkit cannot merge) |
-| Microservice | Python 3.11, FastAPI, PyMuPDF (`fitz`), sentence-transformers (`all-MiniLM-L6-v2`), numpy | `requirements.txt`, `uvicorn[standard]`, `python-multipart`, internal-key dependency |
+| Backend | Node (ESM), Express 5, `pg`, `@supabase/supabase-js`, `multer`, `cors`, `dotenv` | `zod`, `helmet`, `express-rate-limit`, `pino` + `pino-http`, `node-cron`, `nodemailer`, `pdfkit`, `exceljs`, `archiver` *(these five are unused / deferred: not installed in `apps/api`, no scheduled jobs, emails, PDF-kit documents, Excel exports or ZIPs in the build)*; dev: `vitest`, `supertest`. **Added (Phase 2): `pdf-lib` 1.17.1** for the per-applicant endorsement packet (draws the cover and copies the resume pages into one PDF; pdfkit cannot merge) |
+| Microservice | Python 3.13, FastAPI, PyMuPDF (`fitz`), sentence-transformers (`all-MiniLM-L6-v2`), numpy | `requirements.txt`, `uvicorn[standard]`, `python-multipart`, internal-key dependency |
 | Database / Auth / Files | Supabase (Postgres 15+, Auth, Storage) | migrations in `supabase/migrations` |
 
 ---

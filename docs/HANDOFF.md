@@ -19,7 +19,7 @@ Short, factual status for the next session. Rules and conventions: `CLAUDE.md`. 
 | Docs wrap-up after decision 39 | `79bf98d` |
 | **Decision 40** (1.2h): 40-1 screen texts + password eye buttons + 7 Dashboard tiles · 40-2 Dashboard Upcoming interviews from the start of today (Philippine time) · 40-3 archive vacancies by choice (filled too; archived hidden by default) · 40-4 Reports Week / Month / Year sample sets · 40-5 unarchive to closed / filled / draft | 40-1 `54f666e` · 40-2 `f470e5e` · 40-3 `7da2e53` · 40-4 `042cb0c` · 40-5 `bdb284e` |
 
-**Latest suites (Oct 25, after 40-5):** api **821**, web **377**, svc **151**; `pnpm lint` clean; `pnpm algo:check` passed (29 blocks, 22 registered steps). **No scoring or VERA-ALGO change** in decisions 37–40. Database: migrations #14–16 this session (§2), **none in decision 40**; the ERD gains one attribute (`user_account.deactivation_reason`, 39-4). Diagrams to redraw: 1.6.
+**Latest suites (Oct 25, after 40-5):** api **821**, web **377**, svc **151**; `pnpm lint` clean **at `bdb284e` only**: the later owner commit `4649f12` (Remove archive description) left an unused `DialogDescription` import in `ArchiveVacanciesDialog.jsx`, so `pnpm lint` failed from `4649f12` until `5070e52` removed it (Dec 2; lint clean again, suites unchanged); `pnpm algo:check` passed (29 blocks, 22 registered steps). **No scoring or VERA-ALGO change** in decisions 37–40. Database: migrations #14–16 this session (§2), **none in decision 40**; the ERD gains one attribute (`user_account.deactivation_reason`, 39-4). Diagrams to redraw: 1.6.
 
 *After 39-5 (superseded):* api 790, web 357, svc 151.
 

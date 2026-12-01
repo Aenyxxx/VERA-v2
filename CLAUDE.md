@@ -43,7 +43,7 @@ Developer machine is **Windows**: use cross-platform scripts (`scripts/run-py.mj
 
 ## Non-negotiable rules
 1. **Statuses** change only through `apps/api/src/domain/statusMachine.js` (`transition()`); allowed moves are in `docs/APP_FLOW.md` §5. Status strings come from `@vera/shared`, never literals.
-2. **Scores:** matching 0–100 from svc; interview = Σ(weight × rating ÷ 5) with weights totalling 100 and ratings 1–5; final = (matching + interview) ÷ 2; passed = final ≥ passing score. First-time = skills only; experienced = 50/50 skills/experience.
+2. **Scores:** matching 0–100 from svc; interview = two-level Weighted Sum Model (WSM-01) over the Competency Profile (3 sections, 15 items, each rated 1–5; section weights per vacancy): Sₛ = (mean rating of section s − 1) / 4 × 100;  I = Σ wₛ · Sₛ / 100, Σ wₛ = 100; final = (matching + interview) ÷ 2; passed = final ≥ passing score. First-time = skills only; experienced = 50/50 skills/experience.
 3. **Shortlist** = 2 × slots per applicant type, refreshed by `domain/shortlist.js` under a vacancy row lock. Locked slots (`verification_started_at`) are never displaced.
 4. **Applicants never see the client company.** Applicant vacancy endpoints must not return company fields.
 5. **One current resume** per applicant; replacement allowed (not while a job offer or invitation is pending); ongoing applications keep the resume they were sent with (`application.resume_id`: screening, interviews and evaluations read that one); the new resume starts unverified. Matching runs from stored `resume_extraction`, never by re-sending the PDF.
@@ -63,7 +63,7 @@ Developer machine is **Windows**: use cross-platform scripts (`scripts/run-py.mj
 
 ## Sprint mode (solo, Oct 7–13, 2026)
 - One developer, one Claude account. Work is organized in **slices** `S1`–`S18` in `docs/ROADMAP.md` §4; each slice is built end to end (SQL/API/screen/tests) in one conversation.
-- Build the **simplest version that passes the demo script** (ROADMAP §5). Items marked *(simplified)* override longer PRD wording.
+- Build the **simplest version that satisfies `docs/FINAL_DESIGN_DECISIONS.md` and the current `docs/DEFENSE_DEMO_CHECKLIST.md`** (ROADMAP §5 is superseded). Items marked *(simplified)* override longer PRD wording.
 - **Never build anything listed in ROADMAP §6 (deferred)**, even if it looks small. Mention it in your summary instead.
 - Keep context small: read only the docs sections the slice references; don't scan the whole repo.
 - Prefer plain, readable code over abstractions. The algorithm rules (rule 11) still apply in full.

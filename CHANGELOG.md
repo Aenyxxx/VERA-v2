@@ -11,6 +11,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ---
 
+## v2 (post-defense)
+
+v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`f119a32` in this repository's history, Oct 27, 2026). Everything from **[Unreleased]** below downward is v1; v2 changes go in this section.
+
+### Fixed
+- Removed the unused `DialogDescription` import in `ArchiveVacanciesDialog` (`5070e52`); `pnpm lint` is clean again.
+
+---
+
 ## [Unreleased]
 
 ### Database
@@ -26,6 +35,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ### Changed
 - Notify dialog confirm button now reads Notify.
+- Vacancy form: the "(optional)" text is removed from the **Deployment location** and **Employment type** labels (`7c3b509`, Oct 26; web text only). Both fields are still optional in the API (`optionalText` in the vacancy schema) and the database (nullable `deployment_location`, `employment_type`).
+- Archive vacancies dialog: the description under the title is removed; the dialog shows the title only (`4649f12`, Oct 25; web text only).
 - Decision 40-3 (owner, Oct 25; FR-VAC-03): a **filled** vacancy can be archived (`domain/vacancyStatus.js`; status only, its close-out ran at the fill: closeOut 0 / 0, nothing else written); the vacancy page's Archive also shows on filled vacancies. `GET /api/admin/vacancies` without `status` leaves out archived vacancies (`status=archived` lists them).
 - Decision 40-1 (owner, Oct 25; web only): screen texts and small UI changes. My Documents: no "One current resume …" note on the Resume tab; the Supporting documents note is "Optional. Upload them early to speed up screening.". User Management: Edit account's description is "Share a new password with the staff member." (the email stays non-editable); Password / Confirm password in Edit account and Add HR account have a show / hide eye button each (new `components/shared/PasswordInput.jsx`). Dashboard: 7 tiles, no Waiting pool (the API and the Applicant Management filter keep it). Company details: no Awaiting client tile. Ranking score breakdown: "RESUME MATCHING", no WSM-01 rounding caption. Review sheet: no matching "Note: …" list. Evaluate page: no "Final = (matching + interview) ÷ 2 · passing score" line. Rules and scores unchanged.
 - Decision 39-5 (owner, Oct 25; web only): **Log out asks first.** Log out in the sidebar (desktop and the phone drawer) and in the top-bar account menu (every role) opens the shared `ConfirmDialog` "Log out?" ("You will need to sign in again to use VERA.", Cancel / Log out); only Log out signs out (same `signOut`), with the loading state; Cancel or Escape keeps the session. New `layouts/LogoutDialog.jsx`.
