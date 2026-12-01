@@ -54,7 +54,7 @@ export function CompanyFormDialog({ open, onOpenChange, companyId = null }) {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-[640px]">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-[640px]">
         {!companyId || existing.data ? (
           <CompanyForm company={existing.data ?? null} onDone={() => onOpenChange(false)} />
         ) : existing.isError ? (

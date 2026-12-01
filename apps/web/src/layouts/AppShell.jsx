@@ -2,16 +2,19 @@ import { useState } from "react";
 import { Outlet } from "react-router-dom";
 
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { cn } from "@/lib/utils";
 
+import { BottomNav } from "./BottomNav";
 import { Header } from "./Header";
 import { Sidebar } from "./Sidebar";
 
 /**
  * VERA shell (docs/UI_REDESIGN.md §3): 256px midnight-navy sidebar (fixed at ≥1200px, a drawer below), 56px top bar,
  * main content with 24px padding at full width beside the sidebar on the workspace background (no 1440px cap since
- * decision 60, UI_REDESIGN §6), and a static footer of the same width.
+ * decision 60, UI_REDESIGN §6), and a static footer of the same width. Decision 61: below md a bottom tab bar
+ * (`bottomItems`) is fixed to the screen, and the content column gets the bar's height as bottom padding.
  */
-export function AppShell({ items, navDisabled = false }) {
+export function AppShell({ items, bottomItems = [], navDisabled = false }) {
   const [navOpen, setNavOpen] = useState(false);
 
   return (
@@ -27,7 +30,12 @@ export function AppShell({ items, navDisabled = false }) {
         </SheetContent>
       </Sheet>
 
-      <div className="flex min-h-screen flex-col desktop:pl-sidebar">
+      <div
+        className={cn(
+          "flex min-h-screen flex-col desktop:pl-sidebar",
+          bottomItems.length > 0 && "pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0",
+        )}
+      >
         <Header items={items} onMenuClick={() => setNavOpen(true)} />
         <main className="w-full flex-1 p-4 md:p-6">
           <Outlet />
@@ -37,6 +45,8 @@ export function AppShell({ items, navDisabled = false }) {
           <span>© 2026 Confiable Manpower Solutions Inc.</span>
         </footer>
       </div>
+
+      <BottomNav items={bottomItems} disabled={navDisabled} />
     </div>
   );
 }

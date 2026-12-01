@@ -1,0 +1,46 @@
+// v2 answer A12 / decision 61: "My Applications" (sidebar and phone bottom bar) is /applicant#my-applications, which
+// scrolls My Profile to the existing My applications card; there is no separate page.
+import { render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/features/applications/StatusPanel", () => ({ StatusPanel: () => <section aria-label="My applications" /> }));
+vi.mock("@/features/interviews/InterviewCard", () => ({ InterviewCard: () => null }));
+vi.mock("@/features/notifications/RecentNotifications", () => ({ RecentNotifications: () => null }));
+vi.mock("@/features/profile/ProfileCard", () => ({ ProfileCard: () => <section aria-label="Profile" /> }));
+
+const { default: Dashboard } = await import("./Dashboard");
+
+const scrollIntoView = vi.fn();
+beforeEach(() => {
+  Element.prototype.scrollIntoView = scrollIntoView;
+});
+afterEach(() => {
+  delete Element.prototype.scrollIntoView;
+  vi.clearAllMocks();
+});
+
+function renderAt(path) {
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <Dashboard />
+    </MemoryRouter>,
+  );
+}
+
+describe("My Profile: My Applications anchor (A12)", () => {
+  it("wraps the My applications card in the #my-applications target", () => {
+    renderAt("/applicant");
+    const card = screen.getByRole("region", { name: "My applications" });
+    expect(card.parentElement).toHaveAttribute("id", "my-applications");
+    expect(card.parentElement).toHaveClass("scroll-mt-20");
+    expect(scrollIntoView).not.toHaveBeenCalled(); // plain My Profile stays at the top
+  });
+
+  it("scrolls the card into view when opened with #my-applications", () => {
+    renderAt("/applicant#my-applications");
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(scrollIntoView.mock.contexts[0]).toHaveAttribute("id", "my-applications");
+    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "smooth", block: "start" });
+  });
+});

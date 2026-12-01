@@ -79,7 +79,7 @@ export function ScoreBreakdownDialog({ row, onClose }) {
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>Score breakdown: {row.applicantName}</DialogTitle>
         </DialogHeader>

@@ -16,6 +16,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`f119a32` in this repository's history, Oct 27, 2026). Everything from **[Unreleased]** below downward is v1; v2 changes go in this section.
 
 ### Added
+- Decision 61 shell part (v2, Dec 2, 2026; web only): **phone bottom tab bar** below `md`.
+  - Applicant Profile · Jobs · Applications · Documents; staff Home · Screening · Reports. Board comes with 58.
+  - Active tab highlighted, 56px tabs, safe-area inset, content padded above the bar. The drawer keeps every item.
+  - **My Applications** sidebar item and the Applications tab open My Profile at the existing My applications card (A12).
+  - ConfirmDialog / DeclarationDialog open as **bottom sheets** below `sm`.
+  - Every dialog uses a 100dvh max height (CompanyFormDialog, ScheduleInterviewDialog and ScoreBreakdownDialog no longer use `vh`).
 - Decision 49 Part A (v2, Dec 2, 2026; UI only): **every submission asks first**.
   - Shared `useConfirmedSubmit` + `DeclarationDialog`; `ConfirmDialog` gains `cancelLabel` / `confirmDisabled`.
   - The applicant **declaration** (Confirm disabled until ticked) on Confirm profile, profile Save changes and Apply ("Submit your application?" with what is sent, never the company).

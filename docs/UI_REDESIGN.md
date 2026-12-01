@@ -251,3 +251,8 @@ Built Dec 2, 2026 (V2_PANEL_CHANGES decision 60). Replaces the 1440px content ru
    - search inputs (`max-w-md` / `max-w-sm`: a control width, not a page cap);
    - cell truncation (`max-w-56`) and tooltips.
 9. **Setup** (`pages/applicant/Setup.jsx`) keeps its `max-w-4xl` for now. Decisions 42, 43 (capture check), 46 and 48 rebuild Setup and the profile form, and they apply rules 1–7 there.
+10. **Phones (decision 61, shell part):**
+    - Below `md` a bottom tab bar (`layouts/BottomNav.jsx`) is fixed to the screen: applicant Profile · Jobs · Applications · Documents; staff Home · Screening · Reports, with Board coming in 58.
+    - The bar has 56px tabs, a blue active tab with a top indicator and `aria-current`, and the safe-area inset. The content column gets `pb-[calc(4rem+env(safe-area-inset-bottom))]` (none from `md`). The drawer still lists everything.
+    - Below `sm`, confirmations (ConfirmDialog, DeclarationDialog) open as bottom sheets.
+    - Every dialog and sheet uses `max-h-[calc(100dvh-2rem)]` with inner scrolling, never `vh`.

@@ -1,9 +1,11 @@
 // Decision 49 (mockup p3): the declaration before a profile save or an application. Confirm stays disabled until the
 // box is ticked; Go back sends nothing; the box starts unticked every time the dialog opens.
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { PHONE_QUERY } from "@/lib/useMediaQuery";
 
 import { DECLARATION_AGREE, DECLARATION_TEXT, DeclarationDialog } from "./DeclarationDialog";
 
@@ -79,6 +81,27 @@ describe("DeclarationDialog (decision 49)", () => {
     await user.click(screen.getByRole("button", { name: "Open" }));
     expect(await screen.findByRole("checkbox", { name: DECLARATION_AGREE })).toHaveAttribute("aria-checked", "false");
     expect(screen.getByRole("button", { name: "Confirm and save" })).toBeDisabled();
+  });
+
+  it("decision 61: on a phone it is a bottom sheet; Confirm and save still waits for the box", async () => {
+    window.matchMedia = vi.fn((query) => ({ matches: query === PHONE_QUERY, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    try {
+      const user = userEvent.setup();
+      render(<Harness />);
+      await user.click(screen.getByRole("button", { name: "Open" }));
+      const sheet = await screen.findByRole("dialog", { name: "Declaration" });
+      expect(sheet).toHaveAttribute("data-slot", "sheet-content");
+      expect(sheet).toHaveAttribute("data-side", "bottom");
+      expect(sheet).toHaveTextContent(DECLARATION_TEXT);
+      const confirm = within(sheet).getByRole("button", { name: "Confirm and save" });
+      expect(confirm).toBeDisabled();
+      await user.click(within(sheet).getByRole("checkbox", { name: DECLARATION_AGREE }));
+      await user.click(confirm);
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      expect(confirmed).toHaveBeenCalledTimes(1);
+    } finally {
+      delete window.matchMedia;
+    }
   });
 
   it("takes its own title, labels and extra content", async () => {

@@ -503,6 +503,15 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 
 ### 61 — Mobile view fixes (p15)
 
+**Status: Shell part built (Dec 2, 2026); the rest open.**
+- **Shell part (web only):**
+  - Bottom tab bar below `md` (`layouts/BottomNav.jsx`): applicant Profile · Jobs · Applications · Documents; HR / admin Home · Screening · Reports. **Board is added by decision 58**; until then the tab is left out (no page yet).
+  - Active tab highlighted with `aria-current`; tabs at least 56px; safe-area inset; content column padded so nothing hides behind the bar. The drawer keeps every item.
+  - A12: "Applications" and a new sidebar item **My Applications** link to `/applicant#my-applications`, which scrolls My Profile to the existing card; My Profile and My Applications are never active together (`isNavItemActive`).
+  - ConfirmDialog (and DeclarationDialog through it) opens as a **bottom sheet below `sm`** (`lib/useMediaQuery.js`), same props.
+  - Every dialog is sized with **100dvh** (base `DialogContent`; CompanyFormDialog, ScheduleInterviewDialog and ScoreBreakdownDialog no longer use `vh`).
+- **Still open (later 61 parts / their decisions):** `DataTable` card mode, filter chips + Filters sheet, per-page phone layouts, the manual 360 px check of the 5 p15 screens once those pages exist.
+
 **Current state**: drawer below 1200 px (`AppShell.jsx:17-26`, `--breakpoint-desktop: 75rem`), hamburger `Header.jsx:39-41`; tables only scroll sideways (`components/shared/DataTable.jsx:71`); dialogs `max-h-[calc(100dvh-2rem)]` in some, `100vh` in `CompanyFormDialog` / `ScheduleInterviewDialog`; no bottom navigation; no card fallback for tables.
 
 **Changes** (p15): **bottom tab bar** below `md` — applicant: Profile · Jobs · Applications (= **My Applications**) · Documents; HR: Home · Screening · Board · Reports (the drawer keeps every item); navigation (A12, A13): the applicant's new nav item **My Applications** opens the existing My applications card on My Profile (no new page); "Company Management" → **"Company List"**; new staff items **Application Board**, **Skills Bank**, **System Settings**; Competency profile is reached from Interview Assessment; `DataTable` gets a `mobileCard` render prop used by Resume Screening, Applicant Management, Board, Job list, Email log; filters become chips + a **Filters** sheet; dialogs become bottom sheets on phones (declaration, confirms); all dialogs `100dvh`; 44 px targets; no horizontal page scroll at 360 px (manual check on the 5 p15 screens + DevTools widths 360/390/768).
@@ -563,7 +572,7 @@ New dependencies to approve: `pytesseract`, `Pillow`, `python-docx` (svc) · `@d
 | 58 Application board | L | no | 49, 53, 55 |
 | 59 Client accounts (data only) | M | yes | — |
 | 60 Full width — **Built (Dec 2, 2026)** | S | no | — |
-| 61 Mobile | M | no | 60, 58, 47 |
+| 61 Mobile — **shell part built (Dec 2, 2026)**; cards / filters open | M | no | 60, 58, 47 |
 
 Total ≈ 3 S + 10 M + 8 L ≈ **27.5 developer-days** against **8 build days** (§B): see §4 Risk 1. The estimate is from before the cut line (A24), which trims 57, 58 and 59.
 

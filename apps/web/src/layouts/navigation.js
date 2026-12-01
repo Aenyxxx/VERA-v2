@@ -10,7 +10,9 @@ import {
   FileSearch,
   FileText,
   Handshake,
+  House,
   LayoutDashboard,
+  ListChecks,
   UserCog,
   UserRound,
   Users,
@@ -35,11 +37,43 @@ export function navFor(items, role) {
   return items.filter((item) => !item.roles || item.roles.includes(role));
 }
 
+// v2 answer A12: "My Applications" opens the existing My applications card on My Profile (no new page).
+const MY_APPLICATIONS = "/applicant#my-applications";
+
 export const APPLICANT_NAV = [
   { label: "My Profile", to: "/applicant", icon: UserRound, end: true },
   { label: "Job Vacancies", to: "/applicant/jobs", icon: BriefcaseBusiness },
+  { label: "My Applications", to: MY_APPLICATIONS, icon: ListChecks },
   { label: "My Documents", to: "/applicant/documents", icon: FileText },
 ];
+
+// Decision 61 (mockup p15): the phone bottom tab bar, below md. The drawer keeps every item. Staff "Board" is added
+// with decision 58 (the Application Board page does not exist yet).
+export const APPLICANT_BOTTOM_NAV = [
+  { label: "Profile", to: "/applicant", icon: UserRound, end: true },
+  { label: "Jobs", to: "/applicant/jobs", icon: BriefcaseBusiness },
+  { label: "Applications", to: MY_APPLICATIONS, icon: ListChecks },
+  { label: "Documents", to: "/applicant/documents", icon: FileText },
+];
+
+export const STAFF_BOTTOM_NAV = [
+  { label: "Home", to: "/admin", icon: House, end: true },
+  { label: "Screening", to: "/admin/screening", icon: FileSearch },
+  { label: "Reports", to: "/admin/reports", icon: BarChart3 },
+];
+
+/**
+ * Whether a nav item is the current place. An item with a hash ("/applicant#my-applications") is active only on that
+ * path and hash; a plain item is active on its path (`end` = exact, otherwise also its sub-pages), unless a hash
+ * sibling in `items` owns the current hash (so My Profile and My Applications are never active together).
+ */
+export function isNavItemActive(item, { pathname, hash }, items = []) {
+  const [path, itemHash] = item.to.split("#");
+  if (itemHash !== undefined) return pathname === path && hash === `#${itemHash}`;
+  const onPath = item.end ? pathname === path : pathname === path || pathname.startsWith(`${path}/`);
+  if (!onPath) return false;
+  return !items.some((other) => other !== item && other.to === `${pathname}${hash}`);
+}
 
 /** Label for the header's page context: the nav item that owns the current path (detail pages keep the parent). */
 export function pageContextFor(pathname, items) {

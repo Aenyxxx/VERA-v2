@@ -14,12 +14,17 @@ vi.mock("@/hooks/useAuth", () => ({ useAuth: () => auth }));
 
 const { api } = await import("@/lib/apiClient");
 const { AppShell } = await import("./AppShell");
+const { APPLICANT_BOTTOM_NAV, APPLICANT_NAV } = await import("./navigation");
 
-function renderShell() {
+function renderShell(props = { items: [] }, path = "/") {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const router = createMemoryRouter([
-    { path: "/", element: <AppShell items={[]} />, children: [{ index: true, element: <p>Page content</p> }] },
-  ]);
+  const router = createMemoryRouter(
+    [
+      { path: "/", element: <AppShell {...props} />, children: [{ index: true, element: <p>Page content</p> }] },
+      { path: "/applicant", element: <AppShell {...props} />, children: [{ index: true, element: <p>Page content</p> }] },
+    ],
+    { initialEntries: [path] },
+  );
   render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
@@ -53,5 +58,37 @@ describe("decision 60: full-width shell", () => {
     expect(footer).not.toHaveClass("max-w-content");
     expect(footer).not.toHaveClass("mx-auto");
     expect(footer.className).not.toMatch(/max-w-/);
+  });
+});
+
+describe("decision 61: phone bottom bar in the shell", () => {
+  it("renders the role's bottom bar and pads the content column so nothing hides behind it (below md only)", () => {
+    renderShell({ items: APPLICANT_NAV, bottomItems: APPLICANT_BOTTOM_NAV }, "/applicant");
+    const bar = screen.getByRole("navigation", { name: "Quick navigation" });
+    expect(within(bar).getAllByRole("link").map((a) => a.textContent)).toEqual(["Profile", "Jobs", "Applications", "Documents"]);
+    const column = screen.getByRole("main").parentElement;
+    expect(column).toHaveClass("pb-[calc(4rem+env(safe-area-inset-bottom))]", "md:pb-0");
+    expect(within(column).getByRole("contentinfo")).toBeInTheDocument(); // the footer sits inside the padded column
+  });
+
+  it("without bottom items: no bar and no extra bottom padding", () => {
+    renderShell();
+    expect(screen.queryByRole("navigation", { name: "Quick navigation" })).not.toBeInTheDocument();
+    expect(screen.getByRole("main").parentElement.className).not.toMatch(/pb-\[calc/);
+  });
+
+  it("A12: the applicant sidebar lists My Applications; only one item is current", () => {
+    renderShell({ items: APPLICANT_NAV, bottomItems: APPLICANT_BOTTOM_NAV }, "/applicant");
+    const main = screen.getAllByRole("navigation", { name: "Main" })[0];
+    expect(within(main).getAllByRole("link").map((a) => a.textContent)).toEqual([
+      "My Profile",
+      "Job Vacancies",
+      "My Applications",
+      "My Documents",
+    ]);
+    expect(within(main).getByRole("link", { name: "My Applications" })).toHaveAttribute("href", "/applicant#my-applications");
+    expect(within(main).getAllByRole("link").filter((a) => a.getAttribute("aria-current") === "page").map((a) => a.textContent)).toEqual([
+      "My Profile",
+    ]);
   });
 });
