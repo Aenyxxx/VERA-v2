@@ -1,0 +1,583 @@
+# VERA v2 — Panel feedback changes (decisions 41–61)
+
+> Plan for the post-defense build. Status: **planned, nothing built**. Repo `VERA-v2`, branch `master`; v1 = tag `v1-defense` in github.com/Aenyxxx/VERA (never changed).
+> Sources: `docs/design/v2/panel-feedback-mockups.pdf` (pages p1–p15) and `docs/design/v2/schedule-interview.png`; current code read on Dec 2, 2026 (`master` = `5070e52`).
+> Rules: CLAUDE.md wins over older docs; ROADMAP §5 is superseded. Every DB change below is a **proposal**: nothing is written to `supabase/migrations/` until the owner answers yes to its exact table.column / bucket / setting list (session rule 4).
+> Baseline suites: svc **151**, web **377** (39 files), api **821** (49 files).
+
+## 0. Answers already settled (Dec 2, 2026)
+
+| # | Question | Answer |
+|---|---|---|
+| A1 | Resume edit / re-upload during an ongoing application (44 vs CLAUDE.md rule 5) | **Recompute before the interview.** While the application is `waiting_pool` or `shortlisted`, a new version re-runs matching from the stored data (no PDF re-send) and refreshes the shortlist (locked slots stay). From the first interview scheduled on, the score is frozen; HR sees the "changed after interview scheduled" flag. CLAUDE.md rule 5 and PRD are amended when 44 is built. |
+| A2 | Client company shown to applicants (p5 cards, Apply dialog, `{client_name}` in the email template) | **Rule 4 stays.** Applicants never see the company. p5's company text is skipped; applicant email templates have no `{client_name}` (save refused if used). |
+| A3 | Reapply "applies to" vs today's failed class | **Add a 4th option "any failed outcome"** (= today's set: did_not_pass, not_hired, training_failed, dropped) and make it the **default**. Options: any failed outcome · not hired or failed training · not hired · all previous applicants. |
+| A4 | Kanban Undo | **Delayed commit.** Simple moves wait ~6 s behind an Undo toast before the request is sent (Undo = nothing happened, nothing emailed). Moves that need input open the existing dialog; Cancel is the undo. |
+| — | 41 | Supabase custom SMTP (Brevo) + email OTP template; no separate plugin. |
+| — | 44 | Later edits allowed (p6), each upload or edit = a version. |
+| — | 55 | Start with delivery status **Sent / Failed** only. |
+| — | 59 | Plan **only the data side**; UI later from a separate mockup. |
+
+## 1. Mockup conflicts found (follow the rule, not the picture)
+
+| Where | Mockup shows | VERA v2 does |
+|---|---|---|
+| p5, p15 (jobs), p5 Apply dialog | company name on cards, "Search job title or company", "Cashier · Kabayan Mart · Baliuag" | no company (A2, rule 4); search = job title |
+| schedule-interview.png template | "…position at {client_name}" | no company in applicant emails (A2) |
+| schedule-interview.png email log | Delivered / Opened / Bounced | Sent / Failed (decision 55 start) |
+| p11 score sheet | "Avg 4.4 · 88", scores 1 dp (78.0 / 84.4 / 81.2) | WSM-01 section % = (mean − 1)/4 × 100 → 4.4 gives **85.00**; 2 dp everywhere (ALGORITHM §4) |
+| p10 note | "Adding or removing items changes the maximum score" | false under WSM-01 (section means): the max stays 100. Text replaced by "Changes apply to new evaluations; saved ratings keep their wording." |
+| p2 | "PDF, JPG or PNG" | PDF, DOCX, JPG, PNG (decision 43) |
+| p3 address | Street / Barangay text + City + Province | house no./street text; Province → City/Municipality → Barangay → ZIP dropdowns (decision 46) |
+| p9 | 3 "applies to" options | 4 options, default "any failed outcome" (A3) |
+| p13 toast | "Email and calendar invite sent · Undo" | Undo before sending (A4) |
+| p13 | drag Applied → Shortlisted | refused: the shortlist is automatic (CLAUDE.md rule 3) |
+| p1 | sign-up "Your details" lists consent on step 1 | 3 steps: details · privacy notice + consent + T&C (+ pool opt-in) · 6-digit code (decision 42) |
+
+## 2. Decisions
+
+Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with Claude). **DB**: proposed, needs a yes. Migration file names refer to §A.
+
+---
+
+### 41 — Brevo as Supabase Auth SMTP; 6-digit email code; sender "VERA" with logo
+
+**Current state**
+- Sign-up uses a **confirmation link**, not a code: `apps/web/src/features/auth/SignUpForm.jsx:50-57` (`supabase.auth.signUp` with `emailRedirectTo: /auth/callback`); `apps/web/src/pages/auth/AuthCallback.jsx:17-40` exchanges the link (implicit + PKCE). No `verifyOtp` anywhere.
+- `user_account` is created by `public.handle_confirmed_auth_user()` on email confirmation: `supabase/migrations/20261006000000_initial_schema.sql:138-159` (triggers `on_auth_user_created` / `on_auth_user_confirmed`).
+- No email sending anywhere (`apps/api/src/domain/notify.js:2`: "Emails are deferred"). `SMTP_*`, `MAIL_FROM` exist in `apps/api/.env.example`, unused. No `supabase/config.toml` (hosted project; Auth settings live in the dashboard).
+
+**Changes**
+- Web: new `features/auth/VerifyCodeStep.jsx` — 6 boxes, `supabase.auth.verifyOtp({ email, token, type: 'signup' })`, **Resend code** (`supabase.auth.resend({ type: 'signup', email })`, 60 s cooldown), errors for wrong/expired code. `SignUpForm` drops `emailRedirectTo`. `AuthCallback` stays for old links.
+- No API or DB change for the code itself (the existing trigger still creates `user_account` once the email is confirmed — a verified OTP sets `email_confirmed_at`).
+- Logo for emails: public URL of `public-assets/vera-logo.png` (bucket in §A #18).
+
+**Supabase Auth settings (dashboard, owner)**: Authentication → SMTP: enable custom SMTP, host `smtp-relay.brevo.com`, port 587, user + Brevo SMTP key, sender email (verified in Brevo), **sender name "VERA"**. Email templates → *Confirm signup*: body uses `{{ .Token }}` (6-digit code), VERA logo `<img src>` = the public asset URL, footer "This is an automated message. Please do not reply to this email." Email OTP length 6, expiry 3600 s (or shorter, owner). Rate limits → emails per hour raised from the custom-SMTP default.
+
+**ERD**: none. **DFD**: Figure 15 (1.1 Register Applicant): the "Confirmation Link" flow becomes "Verification Code" (Applicant → 1.1 "Code"). **Algorithm**: none.
+**External setup**: Brevo account; verified sender (domain with SPF/DKIM, or single sender); SMTP key. No app env var (SMTP lives in Supabase).
+**Tests**: web `SignUp.test.jsx` (code step renders after sign-up, verifyOtp called with the 6 digits, resend cooldown, wrong-code error); `AuthCallback` test unchanged.
+**Size** S · **Depends on** 42 (same screen), 55 (shared sender/branding text).
+**Open questions** (§C): Q3, Q21.
+
+---
+
+### 42 — 3-step sign-up with privacy notice, consent, T&C, optional talent-pool opt-in; consent evidence stored
+
+**Current state**
+- One form: email, password, confirm password, one consent checkbox (`SignUpForm.jsx:159-160`, "Data Privacy Act of 2012 (RA 10173)"); zod `features/auth/schemas.js:6-20` (`consent: z.literal(true)`). The consent time goes only into Supabase `user_metadata.privacy_consent_at` (`SignUpForm.jsx:50-57`); nothing in an app table. No Terms page. Names and mobile are typed later in Setup (`pages/applicant/Setup.jsx`).
+
+**Changes**
+- Web: `pages/auth/SignUp.jsx` becomes a 3-step wizard (p1 left rail "1 Your details · 2 Privacy notice and consent · 3 Verify your email"):
+  1. First name, Last name, Email, Mobile number ("Used only for application updates."), Password, Confirm password (8+, letter + number, `PASSWORD_PATTERN`).
+  2. Tabs **Data Privacy Notice / Terms and Conditions** (text in `packages/shared/src/legal.js`, `PRIVACY_NOTICE_VERSION = "1.0"`, `TERMS_VERSION = "1.0"`, "Version 1.0 · Updated Nov 2026"); checkboxes: privacy consent (required), T&C (required), "Keep my profile in the talent pool for future job openings" (optional). **Create account** (confirm dialog, 49) calls `signUp` with `data: { first_name, last_name, mobile, consent: { privacy_version, terms_version, talent_pool_opt_in, consented_at, user_agent } }`.
+  3. 6-digit code (decision 41).
+- DB: trigger function copies the metadata consent into `consent_record` when it creates `user_account`; Setup pre-fills first/last name and contact number from metadata.
+- API: `GET /api/me` adds `talentPoolOptIn`; `PATCH /api/applicant/consents/talent-pool { optIn }` (applicant can change it later, "You can change this later") — inserts a new `consent_record` row (history kept).
+- Pool use of the opt-in: Q4.
+
+**DB (proposed, #19 `v2_applicant_data`)**
+- New enum `consent_kind` = `privacy_notice | terms | talent_pool | profile_declaration`.
+- New table `consent_record`: `consent_record_id uuid pk default gen_random_uuid()`, `user_account_id uuid not null references user_account on delete cascade`, `kind consent_kind not null`, `granted boolean not null`, `document_version text` (null for talent_pool), `consent_text_hash text` (sha256 of the shown text), `source text not null check (source in ('signup','profile','apply'))`, `user_agent text`, `ip_address inet` (null when written by the trigger), `created_at timestamptz not null default now()`. Index `(user_account_id, kind, created_at desc)`. RLS on, no policies.
+- `user_account.talent_pool_opt_in boolean not null default false` (current value; history in `consent_record`).
+- Replace function `public.handle_confirmed_auth_user()` (same triggers): after the `user_account` insert, insert 3 `consent_record` rows from `raw_user_meta_data->'consent'` when present, set `talent_pool_opt_in`. Existing users: no rows (they consented under v1's checkbox; `privacy_consent_at` stays in auth metadata).
+
+**ERD**: new entity `consent_record` (user_account 1–N); `user_account.talent_pool_opt_in`. **DFD**: Figure 15 1.1 Register Applicant writes **D1** (consent evidence), reads the notice versions; Context (Fig. 12) Applicant → "Consent". **Algorithm**: none (unless Q4 makes RANK-05 skip non-opted-in).
+**External setup**: none. **Tests**: web wizard (step gating, both required boxes, opt-in optional, metadata payload); api `consents.test.js` (talent-pool toggle writes a row, role check, zod); a SQL test in `apps/api/tests` that the trigger text references `consent_record` (static check of the migration file, like `competency-rubric.test.js`).
+**Size** M · **Depends on** 41, 49 (confirm dialog). **Open questions**: Q4, Q21, Q24.
+
+---
+
+### 43 — Resume as PDF, DOCX, JPG, PNG; PyMuPDF / DOCX reader / OCR with per-word confidence; capture check (p2)
+
+**Current state**
+- PDF only end to end: web `components/shared/FileDropzone.jsx:70` (`accept="application/pdf,.pdf"`), `lib/files.js:1-7`; API `apps/api/src/middleware/upload.js:5,13-25` (mimetype + `%PDF` magic bytes, 10 MB); svc `apps/svc/app/validators/file_validator.py`, `validators/pdf.py`; text via `extractors/pdf_text.py:78-82` (`extract_page_text`, column-aware). No text → 400 "no selectable text" (`apps/svc/app/api/extract.py:35-39`). Buckets `resumes` / `documents` are 10 MB PDF-only (`initial_schema.sql:696-700`). `resume.mime_type` defaults to `application/pdf`. Packet merges the PDF resume pages (`apps/api/src/modules/endorsements/packet.js:112`).
+- svc `requirements.txt` has no DOCX/OCR library; Pillow is not installed; no Tesseract binary on PATH.
+
+**Changes**
+- svc:
+  - `validators/file_validator.py`: allow `.pdf .docx .jpg .jpeg .png` by magic bytes (`%PDF`, `PK\x03\x04` + `word/document.xml`, `FF D8 FF`, `89 50 4E 47`), 10 MB.
+  - New `extractors/docx_text.py` (**EXT-06**): paragraphs + table cells in order via `python-docx`.
+  - New `extractors/ocr.py` (**EXT-05**): image → Tesseract `image_to_data` (English, `--psm 3`) → words with confidence 0–100; scanned PDF = PDF pages with no text layer rendered at 300 dpi by PyMuPDF (`page.get_pixmap(dpi=300)`), then OCR. Low confidence = `conf < 60` (parameter `LOW_CONFIDENCE`, ALGORITHM §5).
+  - `api/extract.py`: pick the extractor by type; response adds `source` (`pdf_text | docx | ocr`), `ocr: { meanConfidence, lowConfidenceWords: [{ text, confidence, page, line }] }`, `pageCount`. Same cleaning/sections pipeline after the text step. Non-English or unreadable scans still 400 with a readable message.
+- API: `middleware/upload.js` → `uploadResume` accepts the 4 types (magic bytes), keeps `uploadPdf` for supporting documents (decision 35 report: documents stay PDF); stores the real extension and `mime_type`. `resumes.service.parse` passes the file as is. **Packet**: a non-PDF resume is converted for the merge — DOCX/JPG/PNG resumes get a cover note "Original resume: {file}" and (JPG/PNG) the image embedded on one page with `pdf-lib`; DOCX is not rendered (Q15).
+- Web: `FileDropzone` `accept` per use (resume = 4 types); new **Capture check** screen (p2) in Setup and Replace resume: file card ("scanned PDF · 2 pages · uploaded …"), "What we read" text with low-confidence words highlighted (yellow), checklist (Personal information, Education, Work experience, Skills, Reason for leaving, N low-confidence words), Completeness % (Q17), tips "For a cleaner scan", **Re-scan with higher quality** (= Replace file), **Review extracted details** → decision 44.
+- Storage: `resumes` bucket `allowed_mime_types` adds `application/vnd.openxmlformats-officedocument.wordprocessingml.document`, `image/jpeg`, `image/png`.
+
+**DB (proposed, #19)**: `storage.buckets` row `resumes`: `allowed_mime_types` = the 4 types. `resume_extraction.extraction_source text not null default 'pdf_text' check (extraction_source in ('pdf_text','docx','ocr'))`, `resume_extraction.ocr_confidence jsonb null` (`{ mean, low: [...] }`).
+**ERD**: 2 attributes on `resume_extraction`. **DFD**: Figure 13 5.0 Extract Resume Information: input "Resume File (PDF, DOCX, image)", output "Capture Check" to Applicant. **Algorithm**: new registry rows **EXT-05** (OCR + per-word confidence), **EXT-06** (DOCX text); EXT-01 renamed "File validation and PDF text extraction". Text PDFs give the **same text and the same scores** as today; scans (refused today) now get a score whose quality depends on OCR.
+**External setup**: install **Tesseract 5** (Windows: UB Mannheim installer) on every machine that runs the svc; env `TESSERACT_CMD` (path to `tesseract.exe`) in `apps/svc/.env`; pip `pytesseract`, `Pillow`, `python-docx` (new, flagged in §3).
+**Tests**: svc `test_file_validator.py` (each type, fake extension refused), `test_docx_text.py` (fixture DOCX built in the test with python-docx), `test_ocr.py` (rendered PNG of known words → words + confidences; skipped with a clear reason when Tesseract is missing, plus a pure unit test of the confidence filter), `test_extract_endpoint.py` (+ docx, png, scanned pdf); api `upload.test.js` (magic bytes per type), `resumes.test.js` (mime stored); web `CaptureCheck.test.jsx`.
+**Size** L · **Depends on** none (svc) → 44. **Open questions**: Q15, Q17, Q25.
+
+---
+
+### 44 — Review and correct extracted data; every upload or edit = a version; HR history, diff, flag; matching recomputed (A1)
+
+**Current state**
+- First upload: Setup step 2 shows `ProfileForm` pre-filled from `extract.profile` and confirms (`apps/api/src/modules/applicant-profile/applicant-profile.service.js:26-54` inserts applicant + resume + `resume_extraction`, deletes `resume_draft`). Skills and experience are **not reviewable**; they stay as extracted text in `resume_extraction.sections`.
+- Replacement: `resumes.service.js:72-102` (blocked while a pool invitation is pending; old resume archived; new resume starts `pending`). Ongoing applications keep `application.resume_id` (`initial_schema.sql:368`) and their matching (CLAUDE.md rule 5). Matching always reads stored sections (`applications.repository.js:8-18`).
+- No version numbers, no diff, no change flag; screening list shows no upload/change dates.
+
+**Changes**
+- Data model: an **applicant data version** = a snapshot of everything the applicant confirmed: contact, address, education, skills (list, mapped to the bank, decision 50), employment history (decision 45), plus the resume file it came from. v1 = first confirm; each new file (**upload**) or each saved correction (**edit**) adds vN+1.
+- Applicant: **Review extracted details** page (after the capture check, and later from My Profile / My Documents → "Edit extracted data"): skills as chips (mapped / unmapped, add/remove), work history (decision 45 cards), education, contact; low-confidence words marked. Save = declaration dialog (49) → new version.
+- Matching input: MAT-01 reads the **confirmed** sections: `skills` = confirmed skill phrases joined by ", "; `experience` = the original experience section text, or, when the applicant edited work history, one line per job "Title, Employer: duties". An unchanged upload gives **the same input as today** (the confirmed list is the MAT-01 split of the Skills section). Stored as `applicant_data_version.match_sections` (jsonb), so matching never re-reads the file.
+- Recompute (A1): on a new version, under the vacancy lock, for the applicant's ongoing application in `waiting_pool` or `shortlisted` (not yet interviewed): call svc `/match` **before** the transaction, then update `matching_result`, `application.data_version_id`, re-check the threshold (below → `below_threshold` + pool, existing rules) and `refreshShortlist` (locked slots stay). From `interview_confirmed` on: no recompute; the application is flagged.
+- HR: **Resume history** page `/admin/screening/:vacancyId/:applicationId/history` (p6): tiles First uploaded · Latest version · Changes since first upload (N across M edits) · Matching score ("Recomputed after vN" / "Frozen since interview"); timeline of versions; **What changed** table (field, before v1, now vN; strike-through / green); warning line; **Download v1**, **Download latest**, **Open latest resume** (short signed URLs). Screening list rows add **Resume uploaded** and **Last changed** ("Dec 1, 2026 · edited" / "· new file" / "No changes") and the flag badge "Changed after interview scheduled".
+- Rule changes written into CLAUDE.md rule 5, PRD FR-PROF / BR, APP_FLOW when built.
+
+**DB (proposed, #19)**
+- New enum `data_version_kind` = `upload | edit`.
+- New table `applicant_data_version`: `data_version_id uuid pk`, `applicant_id uuid not null references applicant on delete cascade`, `version_number integer not null check (version_number > 0)`, `kind data_version_kind not null`, `resume_id uuid not null references resume on delete restrict`, `snapshot jsonb not null` (confirmed data), `match_sections jsonb not null` (`{ skills, experience, … }` for /match), `changed_fields jsonb not null default '[]'` (diff vs the previous version, computed by the API), `created_by uuid references user_account on delete set null`, `created_at timestamptz not null default now()`, `unique (applicant_id, version_number)`. Index `(applicant_id, created_at desc)`.
+- `applicant.current_data_version_id uuid null references applicant_data_version on delete set null`.
+- `application.data_version_id uuid null references applicant_data_version on delete restrict` (the version its matching used; null = v1-era rows, which keep `resume_id` + `resume_extraction`).
+- Backfill: one v1 `upload` row per existing applicant from the current resume's extraction (`match_sections` = `resume_extraction.sections`), `applicant.current_data_version_id` set; `application.data_version_id` stays null for existing applications.
+- "Changed after interview scheduled" is **computed** (a version newer than the application's first `interview_schedule.created_at`), not stored.
+
+**ERD**: new entity `applicant_data_version` (applicant 1–N, resume 1–N, application N–1). **DFD**: Fig. 13 5.0 writes D5 "Data Version"; 6.0 (Fig. 17 6.2) re-reads D5 on a new version and rewrites D8 + D6 (shortlist refresh); HR reads "Resume History" from D5/D7. **Algorithm**: MAT-01 text changes (input = confirmed sections; same numbers for unedited uploads); RANK-02 runs after a recompute; ALGORITHM §4 MAT-01 + §8 Q&A "Can the applicant change the resume after applying?".
+**External setup**: none. **Tests**: api `dataVersions.test.js` (v1 on confirm, v+1 on edit/upload, diff fields, recompute only in waiting_pool/shortlisted, frozen after interview, locked slot kept, below-threshold path, svc called before the transaction, flag), `resumes.test.js` updates; svc none (input format unchanged); web `ReviewExtracted.test.jsx`, `ResumeHistory.test.jsx`, screening list columns.
+**Size** L · **Depends on** 43, 45, 50 (skill mapping), 49. **Open questions**: Q17, Q22.
+
+---
+
+### 45 — Employment history with reason for leaving, gap note, total experience (p4)
+
+**Current state**
+- No structured work history anywhere: experience is the free text `resume_extraction.sections.experience` / `experience_text`. Total years: svc `apps/svc/app/matchers/rules.py:20-67` (`total_years`, merged date ranges) only when an experience section is detected (`algorithm.py:136`), stored in `resume_extraction.years_experience` and `matching_result.years_experience`, shown in screening, never scored (decision 11).
+
+**Changes**
+- svc (**EXT-07**, new `extractors/work_history.py`): from the experience section, entries `{ title, employer, start (YYYY-MM), end (YYYY-MM | null = present), duties }` using the existing `DATE_RANGE_RE`; returned in `/extract` as `workHistory`. Informational, never scored.
+- Applicant page **Employment history** (p4, under My Profile): one card per job (Current job / Previous job, "From your resume" badge, Edit), **Reason for leaving** select (Q7) + "Tell us more" (optional), **Add a job**, Summary (Total experience "6 yrs 9 mos", Jobs listed), **Gap in your history** card when a gap ≥ 2 months between jobs ("Needs a note", note optional), "Why we ask" note. Save = confirm + declaration (49) → new data version (44).
+- Total experience = merged months of the entries (overlaps once), shown to HR on the review sheet and score sheet (56); `years_experience` stays the svc value for old rows.
+
+**DB (proposed, #19)**
+- New table `employment_history`: `employment_id uuid pk`, `applicant_id uuid not null references applicant on delete cascade`, `job_title text not null`, `employer text not null`, `start_month date not null` (first of month), `end_month date null` (null = current), `reason_for_leaving text null check (reason_for_leaving in (…Q7 list…))`, `reason_detail text null check (char_length(reason_detail) <= 500)`, `duties text null`, `source text not null default 'resume' check (source in ('resume','applicant'))`, `sort_order smallint not null default 0`, `created_at`, `updated_at` (trigger `set_updated_at`), `check (end_month is null or end_month >= start_month)`.
+- New table `employment_gap_note`: `gap_note_id uuid pk`, `applicant_id uuid not null references applicant on delete cascade`, `gap_start date not null`, `gap_end date not null`, `note text not null check (char_length(note) between 1 and 500)`, `created_at`, `unique (applicant_id, gap_start, gap_end)`.
+- The current rows are the live data; each save also writes the snapshot into `applicant_data_version` (44).
+
+**ERD**: 2 new entities (applicant 1–N). **DFD**: Fig. 13 5.0 / new flow Applicant → 5.0 "Employment History" → D5; HR reads it (6.0, 10.0). **Algorithm**: EXT-07 registered (informational; MAT-03 unchanged, still `S_exp = R`); if the applicant edits work history, MAT-01's experience input changes (44).
+**External setup**: none. **Tests**: svc `test_work_history.py` (date formats, "Present", overlaps, no section → []); api `employment.test.js` (CRUD, zod, gap detection, total months, role checks); web `EmploymentHistory.test.jsx`.
+**Size** M · **Depends on** 43 (extraction), 44 (versions), 49. **Open questions**: Q7.
+
+---
+
+### 46 — Address: house no./street text; Province, City/Municipality, Barangay, ZIP dropdowns (PSGC)
+
+**Current state**: `applicant.address_line text not null` ("house no. / street"), `city text not null`, `province text not null` (`initial_schema.sql:168-186`); zod `applicant-profile.schemas.js:15-36` (`addressLine` max 200); web `features/profile/ProfileForm.jsx:83-132` (free text). svc EXT-04 extracts `addressLine`, `city`, `province` (`extractors/profile.py:126-144`, province list `regex.py:368-392`).
+
+**Changes**
+- Data: PSGC (PSA) provinces, cities/municipalities, barangays as static JSON in `apps/api/data/psgc/` (codes + names; NCR handled as one "Metro Manila" province-level group, Q6) and a ZIP list per city/municipality (PHLPost) in `apps/api/data/zip.json`. Not in the DB (read-only reference data, ~4 MB; loaded once by the API).
+- API: `GET /api/geo/provinces`, `GET /api/geo/provinces/:code/cities`, `GET /api/geo/cities/:code/barangays`, `GET /api/geo/cities/:code/zips` (any signed-in role; cached). Profile zod: `provinceCode`, `cityCode`, `barangayCode` must exist and nest; names are written from the codes (never trusted from the client); `zipCode` must be in the city's list; `houseStreet` 1–200.
+- Web: `ProfileForm` — House no./Street (text), then 4 dependent native selects (`SELECT_CLASS`); the extracted city/province pre-select by name match.
+- Existing profiles: codes null → "Complete your address" banner; required before the next apply (Q5).
+
+**DB (proposed, #19)**: `applicant.province_code text null`, `applicant.city_code text null`, `applicant.barangay_code text null`, `applicant.barangay text null`, `applicant.zip_code text null check (zip_code ~ '^[0-9]{4}$')`. Index `applicant(city_code)`. `address_line` keeps meaning house no./street; `city` / `province` keep the names. No row changes.
+**ERD**: 5 attributes on `applicant`. **DFD**: none (same Profile flow; PSGC is reference data inside 5.0/4.0). **Algorithm**: none (EXT-04 name match only pre-fills; never scored).
+**External setup**: download the PSGC publication (PSA) and a PHLPost ZIP list once; a script `scripts/build-psgc.mjs` converts them to JSON (committed). **Tests**: api `geo.test.js` (nesting, unknown code 400, names from codes), profile schema tests; web dependent selects test.
+**Size** M · **Depends on** none → 47. **Open questions**: Q5, Q6.
+
+---
+
+### 47 — Vacancy allowed cities; applicants outside are not shortlisted (reason shown); job list filters by city (p5)
+
+**Current state**: `job_vacancy.deployment_location text` free text (`initial_schema.sql:299`), form field `VacancyForm.jsx:129`; prescreen `apps/api/src/domain/prescreen.js:14-39` (age, gender, education, height; RANK-01); applicant list API `public-vacancies.repository.js:20-23` (search on title only, `features/jobs/api.js:9`, `pages/applicant/Jobs.jsx`).
+
+**Changes**
+- Vacancy form: **Deployment cities** multi-select (province → cities; empty = anywhere); `deployment_location` stays as the display line (auto-filled "Baliuag, Bulacan", editable).
+- RANK-01 gains a 5th condition **location**: the applicant's `city_code` must be in the vacancy's list (unset list = passes). Fails → `prescreen_failed` like the others (→ applicant pool), notice names it "Your city or municipality is outside this job's area". Pool matching (RANK-05) and rematch (RANK-04) use the same RANK-01 → outside applicants are not invited/offered.
+- Applicant job list (p5): left **Filters** card — Province, City/Municipality (search + checkboxes with counts), Job role (51), Employment type, chips, **Show N vacancies**, Clear all; Sort by (Newest first); "Want jobs closer to home?" tile. API `GET /api/applicant/vacancies?provinceCode=&cityCodes=&jobRoleId=&employmentType=&sort=`. Default filter = the applicant's province. Card shows "📍 Baliuag, Bulacan", slots, posted; **no company** (A2).
+- Before applying, the job detail warns "This job is outside your city" (Apply still allowed, the prescreen decides) (Q5).
+
+**DB (proposed, #20 `v2_vacancy_catalog`)**: new table `job_vacancy_city`: `job_vacancy_id uuid not null references job_vacancy on delete cascade`, `city_code text not null`, `city_name text not null`, `province_code text not null`, `province_name text not null`, `primary key (job_vacancy_id, city_code)`; index `(city_code)`.
+**ERD**: new entity `job_vacancy_city` (job_vacancy 1–N). **DFD**: Fig. 13 2.0 writes D3 "Deployment Cities"; Fig. 17 6.1 Check Prescreen reads D3 cities + D5 address; applicant job search reads D3 with filters. **Algorithm**: RANK-01 adds the location condition (registry row + §4 text + test); more applicants can be prescreened out; no score changes.
+**External setup**: none. **Tests**: api `prescreen.test.js` (+ location pass/fail/unset list/old profile without code), `publicVacancies.test.js` (filters, counts, no company fields), `vacancies.test.js` (cities saved, codes validated); web `Jobs.test.jsx` filters, `VacancyForm` cities.
+**Size** M · **Depends on** 46; 51 (job role filter). **Open questions**: Q5.
+
+---
+
+### 48 — Profile photo upload (p3), shown on the endorsement form and the score sheet
+
+**Current state**: `ProfilePhotoPicker.jsx:8-12` (decision 35) previews only (object URL, never uploaded); `ProfileCard.jsx` shows initials (decision 31/35). No photo column; no bucket. Packet cover `packet.js:60` (`coverLines`) has no photo; printable endorsement page `pages/admin/EndorsementPrint.jsx`.
+
+**Changes**
+- Applicant: My Profile photo card (p3): avatar, "A clear, front-facing photo… It appears on your endorsement form", drop zone **JPG or PNG · up to 2 MB**, **Upload photo**, **Remove** (confirm). Setup's local preview becomes a real upload after the profile exists.
+- API: `PUT /api/applicant/profile/photo` (multer 2 MB, magic bytes JPEG/PNG, stored `photos/<applicantId>/<uuid>.<ext>`, old file deleted after commit), `DELETE …/photo`, `GET …/photo/url` (short signed URL; staff route `GET /api/admin/applicants/:id/photo/url`).
+- Packet cover (`packet.js`): photo top-right (pdf-lib `embedJpg/embedPng`), still no scores beyond decision 25; printable endorsement page and score sheet (56) show it; HR lists use it in the avatar disc.
+
+**DB (proposed, #19)**: `applicant.photo_path text null`, `applicant.photo_updated_at timestamptz null`. Storage bucket **`photos`**: private, `file_size_limit` 2 MB, `allowed_mime_types` `image/jpeg, image/png`.
+**ERD**: 2 attributes on `applicant`. **DFD**: Fig. 13 5.0 / D7 Applicant Documents gets "Profile Photo"; Fig. 20 11.3 reads the photo for the Endorsement Packet. **Algorithm**: none.
+**External setup**: none. **Tests**: api `profilePhoto.test.js` (types, 2 MB, magic bytes, role, replace deletes old), `packet.test.js` (photo embedded when present, absent otherwise); web upload/remove.
+**Size** S · **Depends on** 49. **Open questions**: Q12.
+
+---
+
+### 49 — Confirmation dialog on every submission; declaration on profile save (p3, p5)
+
+**Current state**: `components/shared/ConfirmDialog.jsx:12-23` (props `open, onOpenChange, title, description, confirmLabel, destructive, pending, error, onConfirm, children`). Used by evaluation save, Notify, vacancy status actions, Outcomes, screening reject/request/drop/compute, interviews decline/no-show, users, applicant account, job offer decline, logout. **No confirm today**: profile save (`ProfileCard.jsx:51`), Setup confirm (`Setup.jsx:55`), Apply (`ApplyDialog.jsx:133`), Replace resume (`ReplaceResumeDialog.jsx:24`), Upload document (`UploadDocumentDialog.jsx:39`), vacancy create/update (`VacancyEdit.jsx:68`), Schedule interview (`ScheduleInterviewDialog.jsx:128`), Request reschedule, Company create/edit (`CompanyFormDialog.jsx:93`), Create HR (`CreateHrDialog.jsx:42`), Edit staff, Verify document (`ReviewSheet.jsx:395`), Withdraw request (`ReviewSheet.jsx:587`), Run pool invitations (`PoolInvitationsTab.jsx:78`), Mark all read.
+
+**Changes**
+- New shared `components/shared/useConfirmedSubmit.js` (form `handleSubmit` → opens `ConfirmDialog` with a summary → submits) and `DeclarationDialog.jsx` (p3: "I hereby declare… authorize Confiable Manpower Solutions Inc. to verify…", checkbox "I have read the declaration and I agree.", **Go back** / **Confirm and save**; bottom sheet on phones, p15).
+- Every submit listed above goes through a confirm (Mark all read excluded: not a submission — Q26). Apply dialog (p5): "Submit your application?" with the checklist (profile and employment history · resume uploaded {date} · extracted skills you confirmed) and "After you submit, you cannot change your application. You will get an email when HR updates it." (no company, A2).
+- Declaration: on Setup confirm, profile save, employment history save, review-extracted save, Apply. Each accepted declaration writes a `consent_record` (`kind = profile_declaration`, `source = 'profile' | 'apply'`, version `DECLARATION_VERSION`) through the API call that saves (one transaction).
+
+**DB**: uses `consent_record` (#19, decision 42); no extra change. **ERD**: none beyond 42. **DFD**: Fig. 13 5.0 / 4.0 "Declaration" flow Applicant → D1 (or none if the owner prefers not to draw evidence flows, Q24). **Algorithm**: none.
+**Tests**: web — every listed form: submit opens the confirm, Cancel sends nothing, Confirm sends once (tests updated to click through; assertions kept); declaration checkbox required; api — profile/apply/employment endpoints require `declarationAccepted: true` (400 otherwise) and write the consent row.
+**Size** M (many files, simple) · **Depends on** none (foundation, Day 1) · 42 for storage. **Open questions**: Q24, Q26.
+
+---
+
+### 50 — Skills bank: categories, aliases, applicant counts, unmapped resume terms; vacancy skills chosen from the bank (p7, p14)
+
+**Current state**: vacancy skills are typed text, one per line: `job_vacancy.required_skills text not null` (`initial_schema.sql:289`), form `VacancyForm.jsx:160` ("One skill per line."); svc splits on commas/lines (MAT-01, `algorithm.py:127-147`); EXT-02 standardizes a 7-entry map (`apps/svc/app/standardizers/resume.py`). No skill table, no applicant skill list.
+
+**Changes**
+- HR page **Skills Bank** `/admin/skills` (p7): tiles (Skills in the bank / categories, Job roles using them, Applicants with skills, Unmapped resume terms "Need review"); table Skill · Category · Used by job roles · Applicants · Talent pool · edit; search, category and job-role filters, paging; side panel: Skill name, **Also read as (resume wording)** chips + add, Delete (only if unused, else deactivate), Save; "Applicants with this skill" (top matches, View all → Applicant Management filtered); "N resume terms not in the bank" → **Review terms** (map to a skill = becomes an alias, add as new skill, or ignore). **Import list** (CSV: skill, category, aliases; preview + confirm).
+- Mapping (**MAT-06**, new registry row, `apps/api/src/domain/skillMapping.js`): a resume skill phrase whose normalized text (lowercase, trimmed, EXT-02 standardized) equals a skill name or alias becomes the canonical skill name; others stay as written and are counted as unmapped terms. Runs when the data version is built (44), so `match_sections.skills` holds canonical names.
+- Vacancy form: **Required skills** = chips picked from the bank (search, + Add skill opens the bank add); `required_skills` text is written from the chosen names (one per line), so the svc input format is unchanged.
+- Applicant counts: from `applicant_skill` (current data version), talent pool = with an active pool entry.
+
+**DB (proposed, #20)**
+- `skill_category`: `skill_category_id uuid pk`, `name text not null`, `sort_order smallint not null default 0`, unique index on `lower(name)`.
+- `skill`: `skill_id uuid pk`, `name text not null`, `skill_category_id uuid not null references skill_category on delete restrict`, `is_active boolean not null default true`, `created_by uuid references user_account on delete set null`, `created_at`, `updated_at`; unique index `lower(name)`.
+- `skill_alias`: `skill_alias_id uuid pk`, `skill_id uuid not null references skill on delete cascade`, `alias text not null`, unique index `lower(alias)`; check alias ≠ any skill name (API).
+- `job_vacancy_skill`: `job_vacancy_id uuid references job_vacancy on delete cascade`, `skill_id uuid references skill on delete restrict`, `sort_order smallint not null default 0`, `primary key (job_vacancy_id, skill_id)`.
+- `applicant_skill`: `applicant_id uuid references applicant on delete cascade`, `skill_id uuid references skill on delete cascade`, `data_version_id uuid references applicant_data_version on delete cascade`, `primary key (applicant_id, skill_id)` (rebuilt on each version).
+- `unmapped_skill_term`: `term text primary key` (normalized), `display_term text not null`, `occurrences integer not null default 1`, `status text not null default 'new' check (status in ('new','mapped','ignored'))`, `mapped_skill_id uuid null references skill on delete set null`, `first_seen_at`, `last_seen_at`.
+- Seed: none in the migration (HR imports); the demo seed script adds Cashier/Store Crew skills (`seed:demo`, insert-only).
+- Existing vacancies keep their typed `required_skills`; they show "Not linked to the bank" until edited.
+
+**ERD**: 6 new entities. **DFD**: new store **D13 Skills Bank** (or inside D3, Q27); 2.0 Manage Company and Job Profiles reads/writes it; 5.0 reads it for mapping; HR → 2.0 "Skill, Category, Alias"; Fig. 15 1.5 or a new 2.x. **Algorithm**: **MAT-06** added; scores change for resumes whose skill wording is an alias (an alias hit becomes an exact phrase → cosine ≈ 1.0); ALGORITHM §4 MAT-01/MAT-06, §5 parameter "Alias mapping", §6 worked example unchanged (no aliases in the fixture), §8 Q&A.
+**External setup**: none. **Tests**: api `skillMapping.test.js` (exact, case, standardization, unmapped list), `skills.test.js` (CRUD, unique, delete refused when used, import, counts), `vacancies.test.js` (skills from bank → `required_skills` text); web `SkillsBank.test.jsx`, vacancy chips.
+**Size** L · **Depends on** none (before 44 and 51). **Open questions**: Q10, Q27.
+
+---
+
+### 51 — Job role templates and past postings in New vacancy (p14)
+
+**Current state**: `/admin/vacancies/new` opens an empty `VacancyForm` (`pages/admin/VacancyEdit.jsx:85`, max-w-5xl); defaults from `GET /api/admin/vacancies/defaults` (threshold, cap multiplier). No job role field, no templates.
+
+**Changes**
+- **New vacancy** page (p14): left **Templates** card with tabs **Job role** (templates: "Cashier · standard — Retail counter role, 5 skills — Used 6 times") and **Past postings** (the company's/all earlier vacancies, "Closed Oct 30"), search, **Manage templates**; right **Vacancy preview** with "Autofilled · editable" tags (Company is never in a template: "Not in the template. Choose a company."), Job role, Job title, Description, Required skills (bank chips), Reapply after (52), Minimum education, Competency weights, Slots needed ("Enter for this vacancy"); "Save my changes as a new template"; **Start blank**, **Use this template**, **Save draft**, **Continue to vacancy form**.
+- Job role = a list HR manages (Settings → "Job roles and skills" tab, p8); vacancy gets `job_role_id` (used by the applicant filter 47 and reports 57).
+- Template = role + description, responsibilities, skills (bank), experience text, min education, section weights, reapply values (52). Past posting copy = same fields from a vacancy (never slots, company, status).
+
+**DB (proposed, #20)**
+- `job_role`: `job_role_id uuid pk`, `name text not null`, `is_active boolean not null default true`, `created_at`; unique `lower(name)`.
+- `vacancy_template`: `vacancy_template_id uuid pk`, `job_role_id uuid not null references job_role on delete restrict`, `name text not null`, `job_description text`, `key_responsibilities text`, `experience_requirement text`, `min_education_level education_level null`, `section_weights jsonb null` (`{A,B,C}` total 100, checked by the API), `reapply_wait_value smallint null`, `reapply_wait_unit reapply_wait_unit null`, `reapply_applies_to reapply_scope null`, `usage_count integer not null default 0`, `is_active boolean not null default true`, `created_by uuid references user_account on delete set null`, `created_at`, `updated_at`; unique `(job_role_id, lower(name))`.
+- `vacancy_template_skill`: `vacancy_template_id uuid references vacancy_template on delete cascade`, `skill_id uuid references skill on delete restrict`, `sort_order smallint`, pk `(vacancy_template_id, skill_id)`.
+- `job_vacancy.job_role_id uuid null references job_role on delete restrict` (required by the API for new vacancies; old rows null), `job_vacancy.created_from_template_id uuid null references vacancy_template on delete set null`.
+
+**ERD**: 3 new entities + 2 FKs on job_vacancy. **DFD**: 2.0 reads/writes "Job Role Template" (D3 or new store with 50, Q27). **Algorithm**: none.
+**Tests**: api `templates.test.js`, `jobRoles.test.js`, vacancy create with role/template (usage_count +1); web `NewVacancy.test.jsx` (template fills, company never filled, past posting copy).
+**Size** M · **Depends on** 50, 52 (reapply fields). **Open questions**: Q10.
+
+---
+
+### 52 — Reapply rule per client, default, per-vacancy override, optional early reapply with reason (p9); replaces the fixed 1 year (A3)
+
+**Current state**: `apps/api/src/domain/eligibility.js:15` `COMPANY_BLOCK_YEARS = 1` (constant), `atFailedCompany()` :24 (`status_changed_at > now() - 1 year`, failed = `APPLICATION_OUTCOME.FAILED` did_not_pass, not_hired, training_failed, dropped, `packages/shared/src/statuses.js:111`), `notAtFailedCompany()` :37; used by apply (`applications.repository.js:39`), the job list/detail (`public-vacancies.repository.js:25,32,49`), pool matching (`invitations.repository.js:42`) and rematch (`rematch.repository.js:78`). Decision 5 (FINAL_DESIGN_DECISIONS) = fixed 1 year.
+
+**Changes**
+- Rule = **wait** (value + unit months/years) · **applies to** (`any_failed` default · `not_hired_or_training_failed` · `not_hired` · `all_previous`) · **counts from** (`result_date` = the status change date of that application, or `application_date` = `applied_at`) · **allow one early reapply with a reason** (bool).
+- Where: **Default** (system_setting `default_reapply_rule`: 1 year, any_failed, result_date, early off) → **per client** rule (Settings → Reapply rules, p9, "Edit rule" panel) → **copied into each new vacancy** (vacancy form "Reapply after", "Applies to", badge "Using the {client} rule", **Override for this vacancy**).
+- Check (**RANK-06**, new registry row, `domain/eligibility.js` → `reapplyBlock(vacancyRule)` SQL fragment): an applicant is blocked from vacancy V if they have an earlier application at V's company whose status is in V's `applies_to` set and `now() < from_date + wait`. Same fragment in apply, job list/detail (hidden or "You can apply again on {date}"), pool matching, rematch (RANK-04/05 text updated). Existing v1 rows: every vacancy gets 1 year + any_failed = today's behaviour.
+- Early reapply: HR action on Applicant Management / pool row "Allow early reapply" (company, reason 5–500, confirm) when the rule allows it; one use, consumed by the next application to that company.
+
+**DB (proposed, #20)**
+- New enums `reapply_wait_unit` = `month | year`; `reapply_scope` = `any_failed | not_hired_or_training_failed | not_hired | all_previous`; `reapply_counts_from` = `result_date | application_date`.
+- `company_reapply_rule`: `company_id uuid primary key references company on delete cascade`, `wait_value smallint not null check (wait_value between 1 and 120)`, `wait_unit reapply_wait_unit not null`, `applies_to reapply_scope not null`, `counts_from reapply_counts_from not null default 'result_date'`, `allow_early_reapply boolean not null default false`, `updated_by uuid references user_account on delete set null`, `updated_at`.
+- `job_vacancy.reapply_wait_value smallint not null default 1 check (> 0)`, `job_vacancy.reapply_wait_unit reapply_wait_unit not null default 'year'`, `job_vacancy.reapply_applies_to reapply_scope not null default 'any_failed'`, `job_vacancy.reapply_counts_from reapply_counts_from not null default 'result_date'`, `job_vacancy.reapply_allow_early boolean not null default false`, `job_vacancy.reapply_rule_overridden boolean not null default false` (defaults = today's rule for every existing row).
+- `reapply_exception`: `reapply_exception_id uuid pk`, `applicant_id uuid not null references applicant on delete cascade`, `company_id uuid not null references company on delete cascade`, `reason text not null check (char_length(reason) between 5 and 500)`, `granted_by uuid not null references user_account on delete restrict`, `granted_at timestamptz not null default now()`, `used_application_id uuid null references application on delete set null`, `used_at timestamptz null`; partial unique index `(applicant_id, company_id) where used_at is null`.
+- `system_setting` row `default_reapply_rule` = `{"waitValue":1,"waitUnit":"year","appliesTo":"any_failed","countsFrom":"result_date","allowEarly":false}`.
+
+**ERD**: 2 new entities, 6 attributes on job_vacancy. **DFD**: Fig. 15 1.5 Manage System Settings writes "Reapply Rules" (D12 + D2); 4.0 Process Job Application and 3.0 (Fig. 16 3.1) read the vacancy rule; HR → 4.0 "Early Reapply Approval". **Algorithm**: **RANK-06** registered; RANK-04 / RANK-05 text "not at a company where the applicant failed within 1 year" → "not blocked by the vacancy's reapply rule (RANK-06)"; decision 5 superseded. No score changes; who may apply/be invited changes only when HR changes a rule.
+**Tests**: api `eligibility.test.js` (every scope × unit × counts_from, boundary dates, exception consumed once, v1 defaults equal today's results), `reapplyRules.test.js` (settings CRUD, copy on vacancy create, override), `applications.test.js`, `publicVacancies.test.js`, `invitations.test.js`, `rematch.test.js` (same fragment); web Settings tab + vacancy fields.
+**Size** M · **Depends on** 51 (vacancy form fields), settings page (53/55 share it). **Open questions**: Q10.
+
+---
+
+### 53 — Google Calendar: event in HR's calendar, auto Meet link for the initial online interview, invite with the notice, update on reschedule; final interview face to face has no link; settings page (p8, schedule-interview.png); shown on the dashboard
+
+**Current state**: `interview_schedule` (`initial_schema.sql:471-492`): `meeting_link text not null` (online only), `duration_minutes`, `interviewer_id`, `reminder_sent_at` (unused); API requires an https link (`apps/api/src/modules/interviews/interviews.schemas.js:16`); web `features/interviews/ScheduleInterviewDialog.jsx:152-180` (date, time PH, duration, interviewer, meeting link; 560 px dialog). Schedule → `shortlisted → interview_confirmed` at once (`interviews.service.js:85-127`). Final interview: `endorsement_item.client_interview_at` + `final_interview_details` (no link). Dashboard upcoming: `dashboard.repository.js:52`. No Google code or dependency.
+
+**Changes**
+- Settings → **Google Calendar** tab (p8): Connect / Change account / Disconnect (OAuth 2.0, one agency account, Q1), status "Connected · connected {date} by {name} · token valid", Calendar select, Default duration, Time zone (Philippine Time), checkboxes: Create a Google Meet link automatically · Send the calendar invite together with the interview notification · Update the invite when HR edits the interview time · Add the interviewer as a guest; **Send test invite**; **Save settings** (confirm); right **Invite preview** (no company). **Interview defaults** tab: default duration, default reminders (e.g. 1 day, 30 min, 10 min).
+- Schedule interview page (schedule-interview.png, replaces the 560 px dialog with a page `/admin/screening/:vacancyId/:applicationId/schedule`): Interview details (Date, Time PH, Duration, Interviewer, Reminders chips + Add), **Meeting link: Created automatically** with "Use my own meeting link instead"; "Invites are sent from {calendar account}, set in System Settings"; **Sent together in one step** list; right **Email to the applicant** (template select, subject, message with merge fields, "Attach the calendar invite (.ics) and the Join button", "Send from the no-reply address", **Send** = confirm); bottom **Email log** (55).
+- API `lib/googleCalendar.js` (plain `fetch`, no SDK): token refresh, `events.insert` with `conferenceData.createRequest` (`conferenceDataVersion=1`), attendees = interviewer (if the setting is on), `sendUpdates=none` (VERA's own email carries the invite), reminders overrides; `events.patch` on Edit time / approved reschedule; `events.delete` on cancel/no-show/deactivation. Called **before** the DB transaction (like svc); a failure → 502 with "Google Calendar is not reachable. Use your own meeting link or try again." and nothing written. With "Use my own link" or no connection, the typed link is required (today's path).
+- `.ics` (`lib/ics.js`, RFC 5545 `METHOD:REQUEST`, UID = event id, SEQUENCE bumps on update) attached to the applicant email (55).
+- Final interview stays face to face: no event, no link; its email has the schedule and details only.
+- Dashboard **Upcoming interviews**: "Join" link (Meet) per row.
+
+**DB (proposed, #21 `v2_interviews_email_reports`)**
+- `google_calendar_connection` (one row): `connection_id smallint primary key default 1 check (connection_id = 1)`, `account_email text not null`, `refresh_token_encrypted text not null` (AES-256-GCM with `TOKEN_ENCRYPTION_KEY`), `calendar_id text not null default 'primary'`, `scopes text not null`, `connected_by uuid references user_account on delete set null`, `connected_at timestamptz not null default now()`, `last_ok_at timestamptz`, `last_error text`.
+- `interview_schedule.calendar_event_id text null`, `interview_schedule.meeting_link_source text not null default 'manual' check (meeting_link_source in ('manual','google_meet'))`, `interview_schedule.calendar_synced_at timestamptz null`, `interview_schedule.reminders_minutes smallint[] not null default '{}'`.
+- `system_setting` rows: `calendar_settings` `{"autoMeet":true,"inviteWithNotice":true,"updateOnEdit":true,"addInterviewerGuest":false,"timeZone":"Asia/Manila","defaultDurationMinutes":30}`, `interview_default_reminders` `[1440,30,10]`.
+
+**ERD**: new entity `google_calendar_connection`; 4 attributes on `interview_schedule`. **DFD**: new external entity **Google Calendar** (Context Fig. 12; Diagram 0 Fig. 14): 9.0 → Google Calendar "Calendar Event Request", Google Calendar → 9.0 "Event + Meet Link"; 9.1 / 9.3 in Fig. 19; 1.5 (Fig. 15) "Calendar Connection" → D12. **Algorithm**: none.
+**External setup**: Google Cloud project; enable **Google Calendar API**; OAuth consent screen (Internal if the agency uses Google Workspace, else External + verification or test users — Q2); OAuth client (Web) with redirect `{API}/api/admin/integrations/google/callback`; env `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, `TOKEN_ENCRYPTION_KEY` (32-byte base64) in `apps/api/.env`.
+**Tests**: api `googleCalendar.test.js` (fetch mocked: insert/patch/delete payloads, Meet request, token refresh, encryption round trip, error → 502 with nothing written), `ics.test.js` (UID, SEQUENCE, PH time → UTC), `interviews.test.js` (auto link, own link, no connection, reschedule patches, final interview no event); web Settings tab, Schedule page.
+**Size** L · **Depends on** 55 (email + .ics attachment), 49. **Open questions**: Q1, Q2.
+
+---
+
+### 54 — Competency profile editable: item labels, add item, section weights, edit log; saved ratings keep their wording (p10)
+
+**Current state**: sections and 15 items seeded by `supabase/migrations/20261007000000_competency_profile_rubric.sql:33-88,136-155` (`competency_section`, `competency.section_id`, `job_section_weight` total-100 deferred trigger); items also hard-coded in `packages/shared/src/competencies.js:5` (`COMPETENCY_SECTIONS`, names only; a test checks they match the DB); evaluation zod fixes 15 (`apps/api/src/modules/evaluations/evaluations.schemas.js:5` `ITEM_COUNT`); ratings stored by item id `competency_rating.competency_id … on delete restrict` (`initial_schema.sql:496`); rubric read from DB `competencies.repository.js:7` (`GET /admin/competencies`); form `features/evaluations/EvaluationForm.jsx:235`. WSM-01 `packages/shared/src/scoring.js:22-46` already works for any number of items per section.
+
+**Changes**
+- Page **Competency profile** `/admin/competency-profile` (p10, under Interview Assessment): per section A/B/C: items as editable fields with drag handle (order), edit, delete (= deactivate), **Add item**; "Default weight N%"; side **Section weights** (default A/B/C, must total 100, copied into new vacancies; each vacancy keeps its own); **Edit log** (who, when, what: renamed / added / removed / weights changed); **Discard changes** / **Save competency profile** (confirm with a summary of changes).
+- Rules: sections stay A/B/C (3, fixed); each section keeps **≥ 1 active item**; deleting an item = `is_active = false` (ratings keep it); the evaluation form rates **all active items**; the API validates the submitted item ids = the active set at save (changed meanwhile → 409 "The competency profile changed. Reload the form.").
+- Saved ratings keep their wording: `competency_rating.competency_label` written at rating time; the score breakdown, packet (`packet.js:60`), printable page and score sheet read the label from the rating, not from `competency`.
+- WSM-03 (reuse) is unchanged: the source interview's own ratings give each section's mean, whatever items it had. The item count in a section only changes how many ratings are averaged.
+- `@vera/shared` `COMPETENCY_SECTIONS` becomes the **seed default** only (the DB-equality test is replaced by "seed matches the default"); `ITEM_COUNT` removed.
+
+**DB (proposed, #20)**
+- `competency_section.default_weight numeric(5,2) not null default 0 check (default_weight between 0 and 100)`; backfill A 30 / B 30 / C 40 (the worked example's weights; owner to confirm, Q28); total-100 check in the API.
+- `competency.is_active` (exists) now used; `competency.sort_order` (exists) now editable.
+- `competency_rating.competency_label text null`; backfill from `competency.competency_name`, then `set not null`.
+- New table `audit_log` (shared with settings, 52/53/55): `audit_log_id uuid pk`, `area text not null` (`competency_profile | system_setting | reapply_rule | email_template | skills_bank`), `entity_id text null`, `action text not null`, `before_value jsonb null`, `after_value jsonb null`, `actor_id uuid references user_account on delete set null`, `created_at timestamptz not null default now()`; index `(area, created_at desc)`.
+
+**ERD**: `competency_section.default_weight`, `competency_rating.competency_label`, new entity `audit_log`. **DFD**: Fig. 15 1.4 Manage Competency Profile writes D4 (items, weights) and the log; 10.0 reads D4 active items. **Algorithm**: WSM-01 formula unchanged; ALGORITHM §4 WSM-01 "3 sections, 15 items" → "3 sections, the active items (15 by default)"; §5 Rubric row; WSM-03 note (reuse across profile versions); worked example unchanged. Numbers change only when HR changes the items (a section's mean is over a different set).
+**Tests**: api `competencyProfile.test.js` (rename, add, deactivate, ≥ 1 per section, weights total, log rows, role), `evaluations.test.js` (active-set validation, 409 on change, label stored, reuse with an older item set), `scoring.test.js` unchanged numbers; `competency-rubric.test.js` updated; web page + EvaluationForm with 4/5 items.
+**Size** M · **Depends on** 49; settings shell. **Open questions**: Q10, Q28.
+
+---
+
+### 55 — Applicant email on every application update; editable templates; fixed footer; email log (Sent / Failed)
+
+**Current state**: in-app notices only: `apps/api/src/domain/notify.js:24` (`TEMPLATES`), `messageFor` :258, `notify()` :267, `notifyStaff()` :282; types `packages/shared/src/notifications.js:3-54`; `notification` table (`initial_schema.sql:598`) already has `email_status` (`not_required | pending | sent | failed`), `email_sent_at`, `email_error`; `JOBS_ENABLED` env exists. No email code.
+
+**Changes**
+- Outbox: `notify()` sets `email_status = 'pending'` for **applicant** notices whose type has an active email template (staff notices stay in-app); written in the same transaction as the status change.
+- Sender worker `apps/api/src/jobs/emailWorker.js` (runs when `JOBS_ENABLED=true`, every 15 s): `select … for update skip locked` pending rows (limit 20) → render the template (merge fields `{applicant_name} {job_title} {date} {time} {interviewer} {meeting_link} {details}`; **no `{client_name}`**, A2) → **Brevo transactional API** (`fetch POST https://api.brevo.com/v3/smtp/email`, `lib/mailer.js`) → `sent` + `email_sent_at`, or `failed` + `email_error` (short, no PII) after 3 attempts. Attachments: `.ics` for interview notices (53).
+- Footer appended by the code (not editable): "This is an automated message. Please do not reply to this email." + "Confiable Manpower Solutions Inc."; logo from `public-assets`.
+- Settings → **Email templates** tab: list per notification type, subject + body editor with merge-field help, preview with sample data, Save (confirm, audit_log), Reset to default. Templates seeded from today's `TEMPLATES` texts.
+- **Email log** (schedule-interview.png bottom; also Settings): Sent · Applicant · Update · Delivery (Sent / Failed + error tooltip), filter by vacancy/applicant/date, **Export** (CSV).
+
+**DB (proposed, #18 `v2_foundation`)**
+- `email_template`: `template_key text primary key` (= notification type), `subject text not null check (char_length(subject) between 1 and 200)`, `body text not null check (char_length(body) between 1 and 5000)`, `is_active boolean not null default true`, `updated_by uuid references user_account on delete set null`, `updated_at`; seeded rows for every applicant notification type.
+- `notification.email_attempts smallint not null default 0`, `notification.email_template_key text null` (the template used); index `notification(email_status) where email_status = 'pending'`.
+- Storage bucket **`public-assets`**: public, 1 MB, `image/png, image/svg+xml` (the VERA logo for emails; nothing personal ever goes here).
+
+**ERD**: new entity `email_template`; 2 attributes on `notification`. **DFD**: every process that notifies the Applicant now also sends "Email" (label change on the existing notice flows: "Notice + Email"); 1.5 Manage System Settings writes "Email Template" to D12; HR reads "Email Log" from D12/notifications. **Algorithm**: none.
+**External setup**: Brevo account (same as 41), **API key** with transactional email; verified sender; env `BREVO_API_KEY`, `MAIL_FROM` (exists), `MAIL_FROM_NAME` ("VERA"), `MAIL_NOREPLY_FROM`, `JOBS_ENABLED=true` in `apps/api/.env`.
+**Tests**: api `mailer.test.js` (fetch mocked payload, attachment, footer always present, no client name), `emailWorker.test.js` (pending → sent/failed, retries, skip locked query text, staff notices not emailed), `emailTemplates.test.js` (CRUD, `{client_name}` refused, audit row), `notify.test.js` (pending set for applicant types); web templates tab + log.
+**Size** L · **Depends on** none (Day 1 foundation). **Open questions**: Q3, Q16.
+
+---
+
+### 56 — Score sheet with photo, work experience and reason for leaving; PDF and print (p11)
+
+**Current state**: no score sheet; `features/ranking/ScoreBreakdownDialog.jsx:71` (screen only); packet `packet.js:60,112` (client cover, decision 25: no section scores/weights); printable endorsement list `pages/admin/EndorsementPrint.jsx` (browser print).
+
+**Changes**
+- Page **Competency score sheet** `/admin/interviews/:vacancyId/:applicationId/score-sheet` (p11; HR only, internal): header (agency logo, "Confiable Manpower Solutions Inc. Competency Score Sheet", Sheet no. = `CS-` + short application number, Printed date); applicant block (photo 48, name, position, client, initial interview date/time, interviewer, mobile/email); **Work experience** table (company, position, period, reason for leaving) + "Total experience · Matched skills"; the rated items per section with the stored labels (54) and 1–5 boxes; per section "Avg x.x · S%" with **S = WSM-01 section score** (2 dp); Matching · Interview (WSM) · Final (2 dp); signature lines (Interviewer signature, Date). Side "Sheet contents" checklist. Buttons **Edit ratings** (to the evaluation page while still editable), **Download PDF**, **Print**.
+- PDF: `GET /api/admin/applications/:id/score-sheet.pdf` (pdf-lib, same content, never stored). Print: the page's print CSS (no shell).
+- Work experience comes from the application's data version (44) so later edits do not change a printed sheet's history (the sheet says which version).
+
+**DB**: none. **ERD**: none. **DFD**: Fig. 10.0 (no Level 2) gains output "Score Sheet" to HR, reads D5 employment history + photo, D8, D9. **Algorithm**: none (shows stored WSM-01/FIN-01 values; mockup's 88 / 1 dp corrected, §1).
+**Tests**: api `scoreSheet.test.js` (staff only, 409 if not evaluated, content lines, labels from ratings, PDF bytes start `%PDF`); web page renders values and 2 dp.
+**Size** M · **Depends on** 44, 45, 48, 54. **Open questions**: Q12.
+
+---
+
+### 57 — Reports: endorsed and prospect pool by job role; report builder (filters, group by, columns); saved reports; CSV and PDF export (p12); replaces the placeholder
+
+**Current state**: `pages/admin/Reports.jsx` (period tabs, tiles, charts, table) on fixed `features/reports/sampleData.js:53` (`SAMPLE_PERIODS`; decisions 34, 40-4); `ReportCharts.jsx` (HTML/CSS); Export PDF / Excel enabled with no handler (`Reports.jsx:66-75`). No reports API.
+
+**Changes**
+- Page **Custom reports** (p12): **Report builder** card — Report type (Endorsed applicants · Prospect pool · Hires · Applications), From / To, Client, Job role, City/Municipality, Group by (Job role · Client · City · Month), Columns (Job role, Client, Endorsed, Prospect pool, Hired, Avg final score), **Run report**; **Saved reports** list (open, rename, delete); tiles (Endorsed applicants, Prospect pool, Hired "% of endorsed", Avg final score "Endorsed only"); bar chart "Endorsed and prospect pool by job role" (two series, existing chart style; dataviz palette check); table with totals; **Save report**, **Export CSV**, **Export PDF**.
+- API `modules/reports/`: `POST /api/admin/reports/run` (zod definition; whitelisted SQL per type and group, parameterized, no free SQL), `GET/POST/PATCH/DELETE /api/admin/saved-reports`, `POST /api/admin/reports/export.csv` and `.pdf` (pdf-lib table). Definitions (Q11): Endorsed = endorsement items created in range; Prospect pool = active `talent_pool` entries (available, account active, opted in if Q4 says so) grouped by the job role of their source application's vacancy; Hired = `hired` in range; Avg final = mean stored `final_score` of endorsed items.
+- `sampleData.js` and its tests removed; USER_GUIDE §9 / HANDOFF "Reports = placeholder" lines updated.
+
+**DB (proposed, #21)**: `saved_report`: `saved_report_id uuid pk`, `name text not null check (char_length(name) between 1 and 100)`, `definition jsonb not null`, `created_by uuid not null references user_account on delete cascade`, `created_at`, `updated_at`; unique `(created_by, lower(name))`.
+**ERD**: new entity `saved_report`. **DFD**: new process or 12.4 Monitor Applications extended: HR → "Report Definition", reads D3, D6, D8, D10, D11, → HR "Report / Export"; D12 or a new store for saved reports (Q27). **Algorithm**: none.
+**Tests**: api `reports.test.js` (each type × group SQL against fake queries, date bounds PH time, CSV escaping, PDF bytes, role, saved CRUD), web builder (runs, saves, exports call the API); old sample-data tests replaced with real-data tests (assertions at least as strict).
+**Size** L · **Depends on** 51 (job role), 47 (city). **Open questions**: Q4, Q11.
+
+---
+
+### 58 — Application board (Kanban): drag to move stages, email on every move, undo; only moves the status rules allow (p13, p15)
+
+**Current state**: no board; statuses move only through `apps/api/src/domain/statusMachine.js:24-69` (`MOVES`) and `transition()` :109; HR actions in screening (`screening.service.js:329-348` drop), interviews (`interviews.service.js:85-127`), evaluations (`evaluations.service.js:134-160`), ranking Notify (`ranking.service.js:80-143`), outcomes (`endorsements.service.js:119-257`). No drag-and-drop package.
+
+**Changes**
+- Page **Application board** `/admin/board` (p13): filters Vacancy, Client, City; "24 applicants · 3 slots"; search applicant; columns (Q14): Applied (waiting pool / not shortlisted) · Shortlisted · Initial interview · Evaluated · Endorsed / Final interview · For training · For requirements · For orientation · Deployed (+ closed outcomes collapsed). Card: initials/photo, name, job, date, matching %, badge (Below threshold, Resume edited, Docs verified, Docs requested, Invite sent, Awaiting client).
+- Drag rules (`features/board/moves.js` maps column pairs to the **existing** API action; the server still decides through `transition()`):
+  - allowed + no input → delayed commit (A4): Undo toast ~6 s, then the existing endpoint (e.g. `/endorsement-items/:id/advance`), then the email (55).
+  - allowed + needs input → opens the existing dialog/page (Schedule interview → 53 page; Evaluated → evaluation page; Endorse → Notify dialog; Not hired → outcome dialog; Drop → drop dialog). Cancel = undo.
+  - not allowed → the card snaps back with the reason ("The shortlist is automatic", "Evaluate first"…).
+- Phones (p15): stage chips + list; **tap a card → "Move to…"** sheet with only the valid targets.
+- Board settings (p13 button): skipped (Q14).
+
+**DB**: none (reads existing tables; `GET /api/admin/board?vacancyId=` new read endpoint). **ERD**: none. **DFD**: none (a new view over D6; moves use the existing processes 6.0–12.0). **Algorithm**: none.
+**External setup**: none. **New dependency**: `@dnd-kit/core` (web) — §3.
+**Tests**: web `moves.test.js` (every column pair → action / dialog / refusal, mirrors `MOVES`), `Board.test.jsx` (drag via keyboard sensor, Undo cancels the request, dialog path, phone "Move to"); api `board.test.js` (grouping, filters, role, no extra fields).
+**Size** L · **Depends on** 49, 53, 55. **Open questions**: Q14.
+
+---
+
+### 59 — Client accounts created by HR; client approves a vacancy before it is posted or pooled (DATA SIDE ONLY; UI later)
+
+**Current state**: roles `admin | hr | applicant` (`packages/shared/src/roles.js`, enum `user_role` `initial_schema.sql:11`); companies are not users (FINAL_DESIGN_DECISIONS "Client companies are not users"); HR creates staff only (`users.service.js:42`); publish = `draft → open` in `domain/vacancyStatus.js:13`, pool matching starts on publish (RANK-05).
+
+**Changes (data + API guard only; no screens)**
+- Role `client` (one company per client user). HR creates the account later (UI in a separate mockup); the API route can be built now behind a feature flag or left for the UI phase (Q13).
+- Vacancy approval: a vacancy of a company that **requires client approval** cannot be published until approved: new vacancy approval state `not_required | pending | approved | rejected`; `vacancyStatus.publish` checks it (409 "Waiting for client approval"); pool matching runs only after publish, so "posted or pooled" is covered.
+- Flag `company.requires_client_approval` (default false), so nothing changes until the UI exists.
+- RLS: unchanged rule 6 (browser never reads tables; the client will use the API).
+
+**DB (proposed, #17 enum value + #22 `v2_client_accounts`)**
+- #17: `alter type public.user_role add value 'client'` (alone, committed first).
+- `company_user`: `user_account_id uuid primary key references user_account on delete cascade`, `company_id uuid not null references company on delete restrict`, `created_by uuid references user_account on delete set null`, `created_at`.
+- `company.requires_client_approval boolean not null default false`.
+- New enum `client_approval_status` = `not_required | pending | approved | rejected`.
+- `job_vacancy.client_approval_status client_approval_status not null default 'not_required'`, `job_vacancy.client_approval_requested_at timestamptz null`, `job_vacancy.client_approved_at timestamptz null`, `job_vacancy.client_approved_by uuid null references user_account on delete set null`, `job_vacancy.client_rejection_reason text null check (char_length(client_rejection_reason) <= 500)`.
+- `handle_confirmed_auth_user()` already reads the role from `app_metadata.vera_role` → `client` works without change.
+
+**ERD**: new entity `company_user` (user_account 1–1, company 1–N); 5 attributes on job_vacancy; `company.requires_client_approval`. **DFD**: **major**: Client becomes a system user (Context Fig. 12: Client → "Vacancy Approval", ← "Vacancy for Approval"); 2.0 Manage Company and Job Profiles: new sub-flow "Client Approval"; 1.3 Manage User Accounts creates client accounts; FINAL_DESIGN_DECISIONS "Client companies are not users" superseded. **Algorithm**: none.
+**Tests**: api `vacancyStatus.test.js` (publish blocked while pending/rejected when required; unchanged when not required), `companies.test.js` (flag), migration static test (enum value alone in its file).
+**Size** M (data + guard) · **Depends on** none; UI later. **Open questions**: Q13.
+
+---
+
+### 60 — Full-width layout, no empty areas
+
+**Current state**: `apps/web/src/layouts/AppShell.jsx:31` `<main className="mx-auto w-full max-w-content flex-1 p-4 md:p-6">` and footer :34 (`--container-content: 1440px`, `index.css:92`); page caps `VacancyEdit.jsx:85` (max-w-5xl), `Setup.jsx:65` (max-w-4xl), auth pages 440 px; most pages single column; UI_REDESIGN §2.3 "content max-w-content 1440px".
+
+**Changes**: remove the 1440 px cap from `main` and the footer; pages use the v2 mockup grids (main column + right side panel from `xl`, e.g. Skills Bank, Resume history, Capture check, Settings, Score sheet, Reports); forms use 2–3 column field grids from `lg`; tables stretch; long text keeps a readable measure inside its card (`max-w-prose` on paragraphs only). Print pages and the auth card keep their widths. UI_REDESIGN §2.3 / §3.1 updated (v2 rules section), its "visual only / no new dependency" rule replaced by the v2 rules for the v2 build.
+**DB / ERD / DFD / Algorithm**: none. **Tests**: AppShell test (no max-w-content), existing page tests unchanged. **Size** S · **Depends on** none (Day 1).
+
+---
+
+### 61 — Mobile view fixes (p15)
+
+**Current state**: drawer below 1200 px (`AppShell.jsx:17-26`, `--breakpoint-desktop: 75rem`), hamburger `Header.jsx:39-41`; tables only scroll sideways (`components/shared/DataTable.jsx:71`); dialogs `max-h-[calc(100dvh-2rem)]` in some, `100vh` in `CompanyFormDialog` / `ScheduleInterviewDialog`; no bottom navigation; no card fallback for tables.
+
+**Changes** (p15): **bottom tab bar** below `md` — applicant: Profile · Jobs · Applications · Documents; HR: Home · Screening · Board · Reports (the drawer keeps every item); `DataTable` gets a `mobileCard` render prop used by Resume Screening, Applicant Management, Board, Job list, Email log; filters become chips + a **Filters** sheet; dialogs become bottom sheets on phones (declaration, confirms); all dialogs `100dvh`; 44 px targets; no horizontal page scroll at 360 px (manual check on the 5 p15 screens + DevTools widths 360/390/768).
+**DB / ERD / DFD / Algorithm**: none. **Tests**: web `BottomNav.test.jsx` (items per role, active item), DataTable card mode, sheet variant of ConfirmDialog. **Size** M · **Depends on** 60, 58 (board phone view), 47 (filters). **Open questions**: Q8.
+
+---
+
+## 3. Library choices
+
+| Need | Choice | Why | Installed? |
+|---|---|---|---|
+| OCR | **Tesseract 5 via `pytesseract`** (+ **`Pillow`**) in apps/svc; scanned PDF pages rendered by **PyMuPDF** (`get_pixmap(dpi=300)`) | `image_to_data` gives **per-word confidence** directly (decision 43); English model; standard, citable in Chapter 3. EasyOCR (torch already present) gives line boxes, not words, and downloads ~100 MB of models; PaddleOCR is heavier | **NEW**: `pytesseract`, `Pillow` (pip; Pillow is not in the venv); **Tesseract binary** (system install, both machines). PyMuPDF installed |
+| DOCX | **`python-docx`** in apps/svc | pure Python, reads paragraphs and tables in order; extraction stays in the svc (rule: svc owns extraction) | **NEW** (pip) |
+| Google Calendar | **no SDK**: `fetch` (Node 24) to the Calendar REST API + OAuth token endpoint; own `lib/ics.js` | three calls (insert/patch/delete) and one token refresh; `googleapis` is very large for that; readable code for the panel | nothing new |
+| Email (app) | **Brevo transactional HTTP API via `fetch`** (`lib/mailer.js`) | no dependency; attachments (base64 .ics); message id for later delivery statuses | nothing new |
+| Email (auth) | **Brevo SMTP relay set in Supabase Auth** | decision 41: Supabase custom SMTP + OTP template | nothing new (dashboard) |
+| Kanban drag and drop | **`@dnd-kit/core`** in apps/web | keyboard and touch sensors, screen-reader announcements (accessibility rule), small, no DOM reparenting; native HTML5 DnD has no touch/keyboard support; `react-beautiful-dnd` is archived | **NEW** (web) |
+| PDF (score sheet, report export) | **`pdf-lib`** | already used for the packet | installed (api) |
+| CSV | hand-written escaping | trivial | nothing new |
+| PSGC / ZIP | data files from PSA and PHLPost converted by a script | reference data, no library | nothing new |
+
+New dependencies to approve: `pytesseract`, `Pillow`, `python-docx` (svc) · `@dnd-kit/core` (web) · Tesseract binary (system).
+
+## 4. Risks (ranked)
+
+1. **Scope vs time.** ≈ 27.5 developer-days in 8 build days. Without the cut line (Q20) Days 7–8 will not finish and Days 9–10 get eaten.
+2. **Algorithm and thesis consistency.** New or changed registered steps (EXT-05/06/07, MAT-06, RANK-01 location, RANK-06, MAT-01 input from confirmed data, WSM-01 variable items) change who passes and some matching numbers; ALGORITHM.md, the worked-example tests, Chapter 3 and the defense handout must move together (rule 11). Alias mapping and OCR change scores only for affected resumes; unedited text PDFs keep today's numbers (to be pinned by a test).
+3. **Google OAuth in "Testing" mode**: refresh tokens expire after 7 days and only test users can connect; a Google Workspace "Internal" app or app verification avoids it (Q2). Meet creation needs a real user calendar (no plain service account).
+4. **Email deliverability**: Brevo sender/domain verification (SPF/DKIM), free-tier daily limit, Supabase custom-SMTP rate limits; OTP mails in spam block sign-up.
+5. **Rule 5 change (A1)**: recompute + shortlist refresh on edit touches the locked-slot logic and the resume-replacement race (HANDOFF §4); needs careful locking (vacancy row lock, svc before the transaction).
+6. **OCR quality and setup**: Tesseract on both Windows machines; slow scans hit the 60 s svc timeout; poor scans give low scores (the capture check must make this visible).
+7. **Editable competency profile**: removes the fixed-15 assumptions in shared, zod, tests and check scripts (s14 compares 15 ratings); WSM-03 reuse across item sets must stay explainable.
+8. **Status-machine safety on the board**: every drag must go through the existing endpoints; a client-side move table that drifts from `MOVES` would show wrong targets (test mirrors `MOVES`).
+9. **Privacy**: photos, OCR text, consent evidence, email logs are PII; no PII in logs (rule 9), signed URLs only, `public-assets` must never hold applicant files.
+10. **Manuscript load**: new external entity (Google Calendar), Client as a user (59), new stores, many ERD entities; the redraw list grows (Day 10).
+
+## 5. Per-decision summary
+
+| Decision | Size | DB | Depends on |
+|---|---|---|---|
+| 41 Brevo SMTP + 6-digit code | S | no (Supabase settings) | 42, 55 |
+| 42 3-step sign-up + consent evidence | M | yes | 41, 49 |
+| 43 PDF/DOCX/JPG/PNG + OCR + capture check | L | yes | — |
+| 44 Review, versions, diff, flag, recompute | L | yes | 43, 45, 49, 50 |
+| 45 Employment history | M | yes | 43, 44, 49 |
+| 46 PSGC address | M | yes | — |
+| 47 Vacancy cities + location prescreen + job filters | M | yes | 46, 51 |
+| 48 Profile photo | S | yes | 49 |
+| 49 Confirm on every submit + declaration | M | uses 42's table | 42 |
+| 50 Skills bank + alias mapping | L | yes | — |
+| 51 Job roles, templates, past postings | M | yes | 50, 52 |
+| 52 Reapply rules | M | yes | 51 |
+| 53 Google Calendar + Meet + settings | L | yes | 55, 49 |
+| 54 Editable competency profile | M | yes | 49 |
+| 55 Applicant emails, templates, log | L | yes | — |
+| 56 Score sheet PDF/print | M | no | 44, 45, 48, 54 |
+| 57 Reports builder + saved + export | L | yes | 47, 51 |
+| 58 Application board | L | no | 49, 53, 55 |
+| 59 Client accounts (data only) | M | yes | — |
+| 60 Full width | S | no | — |
+| 61 Mobile | M | no | 60, 58, 47 |
+
+Total ≈ 3 S + 10 M + 8 L ≈ **27.5 developer-days** against **8 build days** (§B): see §4 Risk 1 and Q20.
+
+## A. All proposed DB changes, grouped into migrations (apply order)
+
+Each file needs the owner's yes before it is written; the owner applies it in the Supabase SQL Editor; verification queries go into DATABASE_SCHEMA §7.
+
+| # | File (proposed) | Contents | Used from |
+|---|---|---|---|
+| 17 | `20261204000000_v2_enum_values.sql` | `alter type user_role add value 'client'` (alone; Postgres needs it committed before use) | Day 8 (59) |
+| 18 | `20261204010000_v2_foundation.sql` | `email_template` (+ seed rows); `notification.email_attempts`, `notification.email_template_key`, pending index; `audit_log`; `system_setting` rows `calendar_settings`, `interview_default_reminders`, `default_reapply_rule`; storage bucket `public-assets` (public, 1 MB, png/svg) | Day 1 |
+| 19 | `20261205000000_v2_applicant_data.sql` | enums `consent_kind`, `data_version_kind`; `consent_record`; `user_account.talent_pool_opt_in`; replace `handle_confirmed_auth_user()` (consent copy); `applicant.province_code, city_code, barangay_code, barangay, zip_code, photo_path, photo_updated_at, current_data_version_id`; `employment_history`; `employment_gap_note`; `applicant_data_version` (+ v1 backfill); `application.data_version_id`; `resume_extraction.extraction_source, ocr_confidence`; bucket `resumes` mime types + new bucket `photos` (private, 2 MB, jpeg/png) | Days 2–5 |
+| 20 | `20261206000000_v2_vacancy_catalog.sql` | `skill_category`, `skill`, `skill_alias`, `job_vacancy_skill`, `applicant_skill`, `unmapped_skill_term`; `job_role`, `vacancy_template`, `vacancy_template_skill`; `job_vacancy.job_role_id, created_from_template_id`; `job_vacancy_city`; enums `reapply_wait_unit`, `reapply_scope`, `reapply_counts_from`; `company_reapply_rule`; `job_vacancy.reapply_*` (6 columns, defaults = today's rule); `reapply_exception`; `competency_section.default_weight` (+ backfill); `competency_rating.competency_label` (+ backfill, then not null) | Days 3–6 |
+| 21 | `20261208000000_v2_interviews_reports.sql` | `google_calendar_connection`; `interview_schedule.calendar_event_id, meeting_link_source, calendar_synced_at, reminders_minutes`; `saved_report` | Days 7–8 |
+| 22 | `20261208010000_v2_client_accounts.sql` | `company_user`; `company.requires_client_approval`; enum `client_approval_status`; `job_vacancy.client_approval_status, client_approval_requested_at, client_approved_at, client_approved_by, client_rejection_reason` (needs #17 committed) | Day 8 |
+
+All new tables: RLS on, no policies (rule 6); `updated_at` trigger where mutable; DATABASE_SCHEMA §2–§4 and the ERD updated in the same change.
+
+## B. 10-day build order (Day 1 = first build day)
+
+Each day = one or more tasks (plan → approval → build → tests → lint → changed files). Days 9–10 are reserved.
+
+| Day | Build | Migration applied (after yes) |
+|---|---|---|
+| 1 | **Foundations**: 60 full width; 61 shell part (bottom tab bar, sheet variant of ConfirmDialog, `100dvh`); 49 shared `useConfirmedSubmit` + `DeclarationDialog` and the confirm on every existing form; 55 core (outbox in `notify()`, Brevo mailer, worker, footer, templates seeded) | #18 |
+| 2 | 41 + 42 sign-up wizard, OTP, consent evidence; 48 profile photo; 46 PSGC address (data files + geo API + form) | #19 |
+| 3 | 50 skills bank (+ MAT-06 mapping, import); 51 job roles + templates + past postings; settings page shell (tabs) | #20 |
+| 4 | 47 vacancy cities + RANK-01 location + applicant job filters; 52 reapply rules (RANK-06, settings tab, vacancy fields, early reapply) | — |
+| 5 | 43 svc multi-format extraction (EXT-05 OCR, EXT-06 DOCX) + capture check screen; 45 svc work-history extraction (EXT-07) | — |
+| 6 | 44 review extracted data, versions, diff, HR resume history, recompute before interview; 45 employment history page | — |
+| 7 | 53 Google Calendar (OAuth, settings tab, schedule page, Meet, .ics, reschedule sync, dashboard Join); 55 templates tab + email log; 54 competency profile page | #21 |
+| 8 | 56 score sheet (page + PDF); 57 reports builder + saved reports + CSV/PDF; 58 board (+ phone "Move to"); 59 data side; 61 remaining mobile cards | #17, #22 |
+| 9 | **Full test**: `pnpm test`, `pnpm lint`, `pnpm algo:check` / `algo:map` / `algo:snippets`; edit check scripts (s11–s18, p1–p4 + new `check-v2-*.ps1` for email outbox, reapply, recompute, board moves) — owner runs them on a throwaway reset; manual mobile pass (p15 widths) | — |
+| 10 | **Docs and manuscript alignment**: PRD, TRD (env, deps), APP_FLOW (§5 moves, new screens), DATABASE_SCHEMA + ERD, ALGORITHM §2/§4/§5/§8 (EXT-05/06/07, MAT-06, RANK-01, RANK-06, WSM-01 rubric text), UI_REDESIGN v2 rules, USER_GUIDE, FINAL_DESIGN_DECISIONS rows 41–61 + diagram table, CHANGELOG v2, HANDOFF; DFD/Use Case/ERD redraw list | — |
+
+Day 8 is overfull and Days 1–7 are tight (≈ 27.5 developer-days of work in 8 days; §4 Risk 1). Recommended cut line if the owner agrees (Q20): build the **simplest version** of 57 (no saved reports, CSV only), 58 (phone "Move to" + desktop drag, no Undo window on dialog moves), 59 (enum + `company_user` + flag only), and move 43's OCR to Day 9 morning if Tesseract setup slips.
+
+## C. Open questions
+
+1. **Calendar account**: one agency Google account connected in Settings (p8, "hr.interviews@…", interviewer added as a guest) or each HR's own calendar (decision text "HR's calendar")? *Proposed: one agency account.*
+2. Is the agency on **Google Workspace** (Internal OAuth app) or consumer Gmail (Testing mode, 7-day tokens, or app verification)?
+3. **Brevo sender**: can `confiablemanpower.ph` be verified (SPF/DKIM), or use a Brevo-verified single sender? Which address is the no-reply sender?
+4. **Talent-pool opt-in** (42): if unchecked, does a failed applicant still get a pool entry, and are they skipped by pool matching (RANK-05) and the rematch (RANK-04)? Counted in "Prospect pool" (57)? *Proposed: entry kept for HR, skipped by RANK-05 invitations and the reports' prospect pool; rematch still offered (it is the applicant's own ongoing process).*
+5. **Location rule** (47): prescreen failure (→ pool, notice) as proposed, or block Apply up front? Old profiles without a PSGC city: must they complete the address before applying? *Proposed: prescreen; address required before the next apply.*
+6. **PSGC / ZIP data**: OK to use the PSA PSGC publication and a PHLPost ZIP list as committed JSON? NCR as one "Metro Manila" province-level choice?
+7. **Reason-for-leaving list** (45): proposed Still employed here · End of contract · Better opportunity · Resigned (personal reasons) · Relocation · Health reasons · Company closed / laid off · Other.
+8. **My Applications** (mockup nav, p15 bottom bar): new page, or the existing My applications card on My Profile?
+9. **Navigation**: rename "Company Management" → "Company List" (mockups)? New items Application Board, Skills Bank, System Settings; Competency profile reached from Interview Assessment?
+10. **Who edits** the skills bank, templates, reapply rules, competency profile, email templates and calendar settings: HR and admin, or admin only (mockups show HR Staff)?
+11. **Report definitions** (57): confirm "Prospect pool" = active, available pool entries by the job role of their last application, and the date field for each report type.
+12. **Photo and score sheet audience**: the packet (client) gets the photo; the score sheet (with matching/final scores, client name) stays internal to HR — confirm.
+13. **Client approval** (59): keep `company.requires_client_approval = false` for every company until the client UI exists? Build the "create client account" API now or with the UI?
+14. **Board columns** (58): the list in 58 OK? "Board settings" button skipped?
+15. **Packet with a non-PDF resume** (43): DOCX resumes cannot be merged without a converter; OK to add a cover note "Original resume: file.docx" (and embed JPG/PNG as image pages)? Or require HR to download the original separately?
+16. **"Every application update" emails** (55): only notices that VERA already shows the applicant (not silent system moves like the shortlist refresh)? *Proposed: yes.*
+17. **Completeness %** (p2 capture check, p3 profile): define the fields counted. *Proposed: equal weight per checklist item shown.*
+18. Mockup p11 "Avg 4.4 · 88" corrected to WSM-01 (85.00) and 2 dp — confirm.
+19. Mockup p10 note about "maximum score" replaced (§1) — confirm.
+20. **Cut line** (§B): accept the simplified 57 / 58 / 59 and the Day 9 fallback for OCR?
+21. **Mobile number at sign-up** (42): stored in auth metadata and copied to `applicant.contact_number` at Setup — OK? Should the code be sent by SMS later (not planned)?
+22. **What counts as a version** (44): every profile save (address, mobile) or only resume data (file, skills, work history, education)? p6's diff includes Mobile number → *proposed: every confirmed-data save; recompute only when skills or work history change.*
+23. Should the applicant be told when an edit changed their matching score (they never see scores today)? *Proposed: no.*
+24. **Consent/declaration evidence in the DFD**: draw it (D1 flows) or keep it implicit?
+25. **OCR language**: English only (CLAUDE.md "English PDFs") — confirm; Filipino resumes still refused.
+26. **Confirm exceptions** (49): Mark all read, filters, search, Save draft — no confirm? *Proposed: confirm only actions that send or change data for someone else or submit a form; Save draft and Mark all read excluded.*
+27. **New DFD stores**: put the skills bank, templates and saved reports inside D3 / D12, or add D13 Skills Bank and D14 Reports?
+28. **Default section weights** (54): A 30 / B 30 / C 40 (p10, the worked example) as the backfill?

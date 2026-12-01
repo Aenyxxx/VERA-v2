@@ -1,6 +1,34 @@
-# VERA — Handoff (updated Oct 25, 2026; decisions 37–40 and the UI redesign built and committed, `master` = `bdb284e`)
+# VERA — Handoff (updated Dec 2, 2026; v2 planning; see the top section; master = 22f47af before this commit)
 
 Short, factual status for the next session. Rules and conventions: `CLAUDE.md`. Decisions: `docs/FINAL_DESIGN_DECISIONS.md`. How the app works now: `docs/USER_GUIDE.md`.
+
+## v2 session, Dec 2, 2026 (PC → laptop switch)
+
+**Read this section first.** Everything below it (§1 onward) is the v1 state of Oct 25 and stays as the record.
+
+1. **Repo state.** Repo **VERA-v2**, branch `master` = `origin/master` = `22f47af`. Commits since `f119a32` (the last v1 commit, the tagged state):
+   - `5070e52` fix(web): remove the unused `DialogDescription` import in `ArchiveVacanciesDialog` (`pnpm lint` clean again).
+   - `22f47af` docs baseline: CLAUDE.md rule 2 (WSM-01), ROADMAP §5 superseded, TRD Python 3.13 and unused deps, README / GETTING_STARTED `py -3.13 -m venv`, HANDOFF lint note, CHANGELOG lines and the "v2 (post-defense)" section.
+   - **v1** = tag **`v1-defense`** in github.com/Aenyxxx/VERA (points at `f119a32`; never changed).
+   - `docs/V2_PANEL_CHANGES.md`, `docs/design/v2/` (the mockups) and this HANDOFF update: committed and pushed in the commit after `22f47af` (plan, mockups, this handoff).
+2. **Database.** A **v1 backup** was taken with `pg_dump` (`private-notes/backup/v1-db-2026-12-02.dump`, git-excluded). The owner then ran the **fresh-start reset** with `supabase/scripts/reset-all-for-final-test.sql` (keeps **admin@vera.test** and **hr.vera@email.test**). This settles the §3 TODO, as reported by the owner. **VERA-v2 uses the same Supabase project as v1.** Applied migrations are still #1–#16 (§2).
+3. **v2 plan.** `docs/V2_PANEL_CHANGES.md` (decisions **41–61**), mockups in `docs/design/v2/` (`panel-feedback-mockups.pdf` p1–p15, `schedule-interview.png`).
+   - **Settled answers A1–A4** (doc §0):
+     - A1: recompute matching before the interview only.
+     - A2: rule 4 stays, so applicants never see the company.
+     - A3: the reapply "applies to" gains "any failed outcome" as the default.
+     - A4: board Undo is a delayed commit.
+   - **Open questions Q1–Q28** (doc §C) are **NOT yet recorded**. The reviewer proposed answers, and the owner still has to confirm **Q2** (Google Workspace vs consumer Gmail for the Calendar OAuth app) and **Q3** (Brevo sender: verified `confiablemanpower.ph` domain or a single sender).
+4. **Build status.** **Nothing of decisions 41–61 is built.** No v2 migration has been written or applied. **Next step:**
+   - Record the Q answers (in `docs/V2_PANEL_CHANGES.md` and FINAL_DESIGN_DECISIONS once confirmed).
+   - Then **Day 1**: 60 full width, 61 shell part, 49 confirmations, 55 email core.
+   - Migration **#18** `v2_foundation` is written only after the owner's yes to its exact list.
+5. **Laptop setup needs.** These are git-ignored, so copy them by hand:
+   - `apps/api/.env`, `apps/web/.env`, `apps/svc/.env`
+   - `private-notes/`. It is excluded only through the PC's `.git/info/exclude`, so add `private-notes/` to the laptop's `.git/info/exclude` as well.
+   - `apps/svc/data/`
+   - Rebuild the svc venv: `py -3.13 -m venv .venv` in `apps/svc`, then install from `private-notes/svc-v1-freeze.txt`.
+   - **Tesseract 5** will be needed from decision 43 (OCR; `TESSERACT_CMD` in `apps/svc/.env`).
 
 ## 1. Project status
 
