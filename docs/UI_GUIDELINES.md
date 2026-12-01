@@ -93,7 +93,6 @@
   /* layout */
   --spacing-sidebar: 232px;
   --spacing-header: 56px;
-  --container-content: 1440px;
 
   /* type scale (DESIGN.md typography) */
   --text-display: 36px;      --text-display--line-height: 1.2;
@@ -146,7 +145,9 @@
 }
 ```
 
-Usage: `text-page-title font-bold`, `bg-nav`, `text-resume bg-resume-soft`, `rounded-sm`, `w-sidebar`, `h-header`, `max-w-content`.
+Usage: `text-page-title font-bold`, `bg-nav`, `text-resume bg-resume-soft`, `rounded-sm`, `w-sidebar`, `h-header`.
+
+**Content width (decision 60, Dec 2, 2026):** the 1440px content cap (`--container-content`, `max-w-content`) is removed; pages use the full width beside the sidebar. The width rules are in [UI_REDESIGN.md §6](./UI_REDESIGN.md#6-v2-layout-rules-decision-60).
 
 ---
 
@@ -237,7 +238,7 @@ Labels live in `packages/shared/src/labels.js` (`@vera/shared`); components neve
 
 - Sidebar 232px navy (`bg-nav`), emblem ~80px + "VERA" at top, destinations, Log out at the bottom (red exit icon, readable label; same wording as the header menu); scrolls on short screens.
 - Header 56px white: page context left; notification bell (real unread count), avatar initials, name + role, account menu right.
-- Main: `p-6`, panel gaps 24px, `max-w-content`. Detail pages keep the parent nav item active.
+- Main: `p-6`, panel gaps 24px, full width beside the sidebar (no content cap since decision 60, UI_REDESIGN §6). Detail pages keep the parent nav item active.
 
 **HR / Admin navigation (reconciled)**
 

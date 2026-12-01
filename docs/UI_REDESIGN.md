@@ -58,7 +58,7 @@ Token **names** are the ones UI_GUIDELINES §2 introduced (pages and tests use t
 
 ### 2.3 Radius, spacing, shadows
 - Radius: `sm` 6px (small controls), `md` 8px (buttons, inputs, badges), `lg` 12px (menus, toasts), `xl` 16px (cards, tables, dialogs, metric tiles, empty states).
-- Spacing: Tailwind's 4px scale. Page padding 16px (phone) / 24px (≥ md); card padding 16 / 24px; gaps 8 / 12 / 16 / 24px. Sidebar `w-sidebar` 256px; top bar `h-header` 56px; content `max-w-content` 1440px.
+- Spacing: Tailwind's 4px scale. Page padding 16px (phone) / 24px (≥ md); card padding 16 / 24px; gaps 8 / 12 / 16 / 24px. Sidebar `w-sidebar` 256px; top bar `h-header` 56px; content full width beside the sidebar (no 1440px cap since decision 60, §6).
 - Shadows (navy-tinted): `shadow-card` (cards, tables, tiles), `shadow-raised` (menus, toasts, hovered tiles), `shadow-dialog` (dialogs, sheets), `shadow-glow` (blue glow: **only** primary-button hover and the active nav item).
 
 ### 2.4 Typography
@@ -230,3 +230,24 @@ Images are in `docs/design/pages/`. Phase 0 reviewed only **01, 02, 15, 33**; ea
 **Found in 37–38 (My Documents):** the page icon, the "Upload your resume and manage your supporting documents." description and the date panel (decision 36) · "Supporting Documents" capitalisation (keep the **Supporting documents** tab and VERA's labels) · **Upload Supporting Documents** wording and its place on the Supporting tab only (keep **Upload document** in the page header, on every tab) · the banner texts "One resume is required. Upload one file at a time." and "Supporting documents are optional. Upload one file at a time." (keep VERA's two info notes) · the **Required** pill on the resume row · uppercase column headers and no Status column (keep Document, File, Uploaded and Status with the verification badge) · the blue file name and the bracketed size "(1.2 MB)" (the file name stays body text, the size below it) · the two-line date (keep the one-line date and time) · the warning triangle with "Reupload required" under the buttons (the status badge and HR's remarks show in the Status column) · **Delete** / **Remove** buttons (VERA has no delete; a document is replaced by uploading it again) · "Reupload" wording (keep **Re-upload**, next to **View**) · the mockup has no **Requests** tab (VERA keeps Requests from HR, FR-DOC-03) · the sample names, files and dates. Borrowed: the soft blue info panel, the document icon tiles, the blue **View**.
 
 **General:** the mockups' top bar has no page label — VERA keeps it (PDF §5) · mockup footer "Confiable Recruitment and Employment System" — use the real name · any sample names, numbers, photos or counts in the mockups are illustrations, never data.
+
+---
+
+## 6. v2 layout rules (decision 60)
+
+Built Dec 2, 2026 (V2_PANEL_CHANGES decision 60). Replaces the 1440px content rule of §2.3. §1 rules 1–2 (visual only, no new dependency) governed the v1 redesign. The v2 build follows `docs/V2_PANEL_CHANGES.md`, decision by decision.
+
+1. **No content cap.** `main` and the footer in `layouts/AppShell.jsx` use the full width beside the sidebar (`w-full`, no `max-w-*`, no `mx-auto`). The `--container-content` token and the `max-w-content` class are gone.
+2. **Padding unchanged:** 16px on phones, 24px from `md`; gaps 16 / 24px.
+3. **No page caps either.** A page does not wrap itself in `max-w-*` + `mx-auto` (the vacancy form lost its `max-w-5xl`).
+4. **Tables stretch** to the content width; narrow screens still scroll inside the table container (§3.2), never the page.
+5. **Forms** use 2–3 column field grids from `lg` (the vacancy form: Job description and Requirements 2, Qualifications and Selection Settings 3). One-field rows stay full width.
+6. **Long text keeps a readable measure:** a free-text paragraph that can grow wide gets `max-w-prose` (the applicant job description). It applies to the paragraph, not to its card. Short helper text keeps `max-w-md` (EmptyState, FileDropzone errors).
+7. **New v2 pages** (Skills Bank, Resume history, Capture check, System Settings, Score sheet, Reports builder) use a main column plus a right side panel from `xl` when they are built.
+8. **Widths that stay:**
+   - the auth cards (Login and Sign up 440px, AuthCallback 420px);
+   - print pages (EndorsementPrint `max-w-4xl`; the score sheet print page of decision 56 follows the same rule);
+   - dialogs and sheets (dialog 560px default, review sheet 480px, company drawer 440px, the phone drawer);
+   - search inputs (`max-w-md` / `max-w-sm`: a control width, not a page cap);
+   - cell truncation (`max-w-56`) and tooltips.
+9. **Setup** (`pages/applicant/Setup.jsx`) keeps its `max-w-4xl` for now. Decisions 42, 43 (capture check), 46 and 48 rebuild Setup and the profile form, and they apply rules 1–7 there.

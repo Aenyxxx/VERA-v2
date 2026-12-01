@@ -89,7 +89,7 @@
   /* layout */
   --spacing-sidebar: 256px;
   --spacing-header: 56px;
-  --container-content: 1440px;
+  /* no content max-width: pages use the full width beside the sidebar (decision 60, UI_REDESIGN §6) */
 
   /* type scale (DESIGN.md typography) */
   --text-display: 36px;      --text-display--line-height: 1.2;

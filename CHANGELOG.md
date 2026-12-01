@@ -15,6 +15,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`f119a32` in this repository's history, Oct 27, 2026). Everything from **[Unreleased]** below downward is v1; v2 changes go in this section.
 
+### Changed
+- Decision 60 (v2, Dec 2, 2026): **full-width layout**. The shell's 1440px content cap is removed from main and the footer (`max-w-content` and the `--container-content` token are gone), and the vacancy form page loses its own `max-w-5xl`. The applicant job description keeps a readable measure (`max-w-prose`). Setup, the auth cards, print pages and dialogs keep their widths. Web only: no API, DB or behaviour change. Rules in UI_REDESIGN §6.
+
 ### Fixed
 - Removed the unused `DialogDescription` import in `ArchiveVacanciesDialog` (`5070e52`); `pnpm lint` is clean again.
 

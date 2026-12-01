@@ -139,7 +139,7 @@ export function JobDetail({ job }) {
 
       <div className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-2">
         <JobSection icon={FileText} title="Job description">
-          <p className="whitespace-pre-line text-body text-text">{job.jobDescription}</p>
+          <p className="max-w-prose whitespace-pre-line text-body text-text">{job.jobDescription}</p>
           {experienceTitle && (
             <div className="mt-4">
               <h3 className="text-body font-semibold text-heading">Experience: {experienceTitle}</h3>

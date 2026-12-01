@@ -138,6 +138,16 @@ describe("Job detail (applicant)", () => {
     expect(screen.queryByText("No work experience required")).not.toBeInTheDocument();
   });
 
+  it("decision 60: the description paragraph keeps a readable measure on the full-width page", async () => {
+    serve(JOB);
+    renderAt("/applicant/jobs/v1");
+    await screen.findByRole("heading", { name: "Cashier", level: 1 });
+
+    const description = screen.getByText("Handles payments at the counter.");
+    expect(description.tagName).toBe("P");
+    expect(description).toHaveClass("max-w-prose", "whitespace-pre-line");
+  });
+
   it("never shows age, gender, or a company, even if the API sent them (TC-26, RA 10911)", async () => {
     serve({
       ...JOB,

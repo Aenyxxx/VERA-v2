@@ -82,7 +82,7 @@ export default function VacancyEdit() {
   }
 
   return (
-    <div className="mx-auto max-w-5xl">
+    <div>
       <PageHeader
         title={id ? `Edit ${vacancy.data.jobTitle}` : "Create job vacancy"}
         description={id ? vacancy.data.companyName : undefined}
