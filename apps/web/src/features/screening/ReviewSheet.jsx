@@ -484,7 +484,15 @@ export function ReviewSheet({ applicationId, onClose }) {
                 <Fact label="Education">{EDUCATION_LEVEL_LABELS[data.applicant.educationLevel]}</Fact>
                 <Fact label="Height">{data.applicant.heightCm ? `${data.applicant.heightCm} cm` : null}</Fact>
                 <Fact label="Address">
-                  {[data.applicant.addressLine, data.applicant.city, data.applicant.province].filter(Boolean).join(", ")}
+                  {/* decision 46: street, barangay, city, province ZIP */}
+                  {[
+                    [data.applicant.addressLine, data.applicant.barangay, data.applicant.city, data.applicant.province]
+                      .filter(Boolean)
+                      .join(", "),
+                    data.applicant.zipCode,
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
                 </Fact>
               </dl>
             </Section>

@@ -166,7 +166,8 @@ export function ApplyDialog({ open, onOpenChange, job }) {
         onSuccess: (data) => setResult(data),
         onError: (error) => {
           toast.error(error.message);
-          if (error.status === 404 || error.status === 409) onOpenChange(false); // closed, already applied, …
+          // closed, already applied, …; decision 46 / A9: the address must be completed on My Profile first
+          if (error.status === 404 || error.status === 409 || error.code === "ADDRESS_INCOMPLETE") onOpenChange(false);
         },
       },
     );

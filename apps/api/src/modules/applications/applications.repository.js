@@ -4,12 +4,18 @@ import { APPLICATION_SOURCE, REQUEST_STATUS } from "@vera/shared";
 import { pool } from "../../db/pool.js";
 import { atFailedCompany, BLOCKS_APPLYING_STATUSES, FAILED_STATUSES } from "../../domain/eligibility.js";
 
-/** Profile fields for prescreen + the current resume and its stored extraction, or null before setup. */
+/**
+ * Profile fields for prescreen + the current resume and its stored extraction, or null before setup. Decision 46 /
+ * A9: addressComplete (province, city, barangay and ZIP set) from applicant, since v_applicant_profile has no codes.
+ */
 export async function findApplicantForApply(userId, db = pool) {
   const { rows } = await db.query(
     `select p.applicant_id as "applicantId", p.age, p.gender, p.education_level as "educationLevel",
-            p.height_cm::float as "heightCm", r.resume_id as "resumeId", x.sections
+            p.height_cm::float as "heightCm", r.resume_id as "resumeId", x.sections,
+            (a.province_code is not null and a.city_code is not null and a.barangay_code is not null
+             and a.zip_code is not null) as "addressComplete"
        from public.v_applicant_profile p
+       join public.applicant a on a.applicant_id = p.applicant_id
        left join public.resume r on r.applicant_id = p.applicant_id and r.is_current
        left join public.resume_extraction x on x.resume_id = r.resume_id
       where p.user_account_id = $1`,

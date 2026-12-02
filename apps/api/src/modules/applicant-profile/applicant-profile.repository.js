@@ -4,11 +4,13 @@ export async function insertApplicant(client, applicantId, userId, p) {
   await client.query(
     `insert into public.applicant
        (applicant_id, user_account_id, first_name, middle_name, last_name, suffix, contact_number,
-        birthdate, gender, height_cm, address_line, city, province, education_level)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+        birthdate, gender, height_cm, address_line, city, province, education_level,
+        province_code, city_code, barangay_code, barangay, zip_code)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
     [
       applicantId, userId, p.firstName, p.middleName, p.lastName, p.suffix, p.contactNumber,
       p.birthdate, p.gender, p.heightCm ?? null, p.addressLine, p.city, p.province, p.educationLevel,
+      p.provinceCode, p.cityCode, p.barangayCode, p.barangay, p.zipCode,
     ],
   );
 }
@@ -45,6 +47,8 @@ const PROFILE_COLUMNS = `
   a.last_name as "lastName", a.suffix, a.contact_number as "contactNumber",
   to_char(a.birthdate, 'YYYY-MM-DD') as "birthdate", a.gender, a.height_cm::float as "heightCm",
   a.address_line as "addressLine", a.city, a.province, a.education_level as "educationLevel",
+  a.province_code as "provinceCode", a.city_code as "cityCode", a.barangay_code as "barangayCode", a.barangay,
+  a.zip_code as "zipCode",
   u.email`;
 
 /** The applicant's profile + account email, or null when the profile is not confirmed yet. */
@@ -65,11 +69,13 @@ export async function updateProfile(db, userId, p) {
     `update public.applicant
         set first_name = $2, middle_name = $3, last_name = $4, suffix = $5, contact_number = $6,
             birthdate = $7, gender = $8, height_cm = $9, address_line = $10, city = $11, province = $12,
-            education_level = $13
+            education_level = $13, province_code = $14, city_code = $15, barangay_code = $16, barangay = $17,
+            zip_code = $18
       where user_account_id = $1`,
     [
       userId, p.firstName, p.middleName, p.lastName, p.suffix, p.contactNumber,
       p.birthdate, p.gender, p.heightCm ?? null, p.addressLine, p.city, p.province, p.educationLevel,
+      p.provinceCode, p.cityCode, p.barangayCode, p.barangay, p.zipCode,
     ],
   );
   return rowCount > 0;

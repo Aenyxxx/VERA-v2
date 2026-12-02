@@ -8,6 +8,7 @@ import { extractResume } from "../../lib/svcClient.js";
 import { insertExtraction, insertResume } from "../applicant-profile/applicant-profile.repository.js";
 import { lockApplicant } from "../applications/applications.repository.js";
 import { findApplicantId } from "../documents/documents.repository.js";
+import { matchAddress } from "../geo/geo.data.js";
 import { hasApplicantProfile } from "../me/me.repository.js";
 
 import {
@@ -60,7 +61,9 @@ export async function parseResume({ userId, email, file }) {
   };
   if (replacing) return result;
   // The account email is the login and cannot be changed here (FR-PROF-05); the resume's email is ignored.
-  return { profile: { ...extraction.profile, email }, ...result };
+  // Decision 46: the extracted province / city names pre-select the PSGC dropdowns (null when no match).
+  const profile = extraction.profile ?? {};
+  return { profile: { ...profile, ...matchAddress(profile.province, profile.city), email }, ...result };
 }
 
 /**

@@ -16,6 +16,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`f119a32` in this repository's history, Oct 27, 2026). Everything from **[Unreleased]** below downward is v1; v2 changes go in this section.
 
 ### Database
+- Decision 46 (v2, Dec 2, 2026; owner yes): migration `20261205006000_v2_applicant_address.sql` (#19c).
+  - `applicant.province_code`, `city_code`, `barangay_code` (PSGC codes; Metro Manila = `1300000000`), `barangay` (name), `zip_code` (check `^[0-9]{4}$`); index `applicant_city_code_idx`. No backfill (older profiles complete the address before their next apply).
+  - **Not yet applied:** the owner runs it in the SQL Editor before starting the new API code.
+  - ERD: 5 attributes on `applicant`.
 - Decision 48 (v2, Dec 2, 2026; owner yes): migration `20261205005000_v2_applicant_photo.sql` (#19b).
   - `applicant.photo_path`, `applicant.photo_updated_at` (null = no photo; checks: path format `<applicant_id>/<uuid>.jpg|png`, both set or both null). No backfill.
   - New private Storage bucket `photos` (2 MB, `image/jpeg` / `image/png`).
@@ -35,6 +39,11 @@ v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`
   - ERD: entity `email_template`, attribute `notification.email_attempts`.
 
 ### Added
+- Decision 46 (v2, Dec 2, 2026): **PSGC address** (A9, A10).
+  - Setup and My Profile: House number / street, then **Province → City / municipality → Barangay** dropdowns (whole Philippines; NCR = Metro Manila; independent cities under their geographic province) and a typed **4-digit ZIP code**. The resume's province / city pre-select the dropdowns.
+  - Data: PSA PSGC 3Q 2026 (published 30 Sep 2026) built by `scripts/build-psgc.mjs` into `apps/api/data/psgc/` (84 provinces, 1,642 cities / municipalities, 42,010 barangays); `scripts/psgc-independent-cities.json` (18 cities, owner-approved).
+  - API: `GET /api/geo/provinces`, `/api/geo/provinces/:code/cities`, `/api/geo/cities/:code/barangays` (any signed-in role, cached); the profile checks that the codes nest and writes the names from them; apply refuses with **400 `ADDRESS_INCOMPLETE`** until the address is complete.
+  - My Profile banner **"Complete your address"** for older profiles; HR's review sheet and the printable endorsement show the barangay and ZIP.
 - Decision 48 (v2, Dec 2, 2026): **profile photo** (p3).
   - My Profile **Profile photo** card: JPG or PNG, up to 2 MB, at least 400 × 400 px; Upload photo and Remove ask first. The browser re-draws the photo before upload (upright, EXIF/GPS removed, JPG).
   - Setup uploads the chosen photo right after Confirm profile.

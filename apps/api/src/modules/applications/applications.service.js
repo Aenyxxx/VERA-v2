@@ -17,7 +17,7 @@ import { prescreen } from "../../domain/prescreen.js";
 import { meetsThreshold, refreshShortlist, storedMatchingScore } from "../../domain/shortlist.js";
 import { assertInitial } from "../../domain/statusMachine.js";
 import { assertTransition as assertVacancyTransition } from "../../domain/vacancyStatus.js";
-import { businessRule, conflict, notFound } from "../../lib/errors.js";
+import { AppError, businessRule, conflict, notFound } from "../../lib/errors.js";
 import { matchResume } from "../../lib/svcClient.js";
 import { insertDeclaration } from "../consents/consents.repository.js";
 import { lockVacancy, setVacancyStatus } from "../vacancies/vacancies.repository.js";
@@ -49,6 +49,10 @@ const POOL_REASON_FOR = {
 const alreadyApplied = () => conflict("You already applied for this job.");
 // BR-19: never say which company or why (CLAUDE.md rule 4); the job list already hides these vacancies.
 const notAvailable = () => notFound("This job is not available for your application.");
+// Decision 46 / A9: 400 with its own code, so the web can point the applicant to My Profile.
+export const ADDRESS_INCOMPLETE_MESSAGE =
+  "Complete your address on My Profile (province, city or municipality, barangay and ZIP code) before applying.";
+const addressIncomplete = () => new AppError(400, "ADDRESS_INCOMPLETE", ADDRESS_INCOMPLETE_MESSAGE);
 
 /** BR-17: one ongoing application at a time; hired blocks applying until training_failed. */
 function assertFreeToApply(blocking) {
@@ -72,6 +76,8 @@ export async function applyToVacancy(userId, { vacancyId, applicantType, attachD
   // 1. Reads and the slow svc call happen before the transaction (CLAUDE.md rule 7).
   const applicant = await findApplicantForApply(userId);
   if (!applicant) throw conflict("Confirm your profile before applying.");
+  // Decision 46 / A9: an older profile without the PSGC address completes it first (no svc call, nothing written).
+  if (!applicant.addressComplete) throw addressIncomplete();
   if (!applicant.resumeId || !hasText(applicant.sections)) {
     // Decision 16: the applicant can replace the resume in My Documents.
     throw conflict("We could not read your resume details. Please replace your resume in My Documents, then apply again.");

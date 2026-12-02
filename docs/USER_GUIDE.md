@@ -60,6 +60,8 @@ Client companies are **not** users. HR records what the client says (final inter
 - **Profile photo (v2, decision 48):** a clear, front-facing photo with a plain background; it appears on the endorsement packet and the printable endorsement the client receives, and HR sees it next to your name. VERA turns the photo upright and removes the camera and location data before uploading it (it is saved as a JPG). Wrong type, over 2 MB or under 400 × 400 px: the message says which, and nothing is sent.
 - **Talent pool choice (A8):** My Profile → **Talent pool** shows the choice; changing it asks first. Only applicants who keep it on get job invitations from the applicant pool when a new job is published; applying to jobs yourself is not affected.
 - **Contact number:** required when the profile is confirmed or saved (v2). An older profile without one still opens; the next save asks for it.
+- **Address (v2, decision 46):** **House number / street** (typed), then **Province → City / municipality → Barangay** (dropdowns for the whole Philippines; Metro Manila is one choice; a highly urbanized city such as Angeles or Cebu City is listed under its province) and the **ZIP code** (4 digits, typed). Changing the province clears the city and barangay; changing the city clears the barangay. In Setup, the province and city read from the resume are already chosen when VERA recognizes them; check them, then pick the barangay and type the ZIP.
+  - **Older profiles** (made before v2) show **"Complete your address"** on My Profile. Apply is refused with "Complete your address on My Profile (province, city or municipality, barangay and ZIP code) before applying." until the address is saved.
 - **HR accounts** are created only by the Admin (**User Management → Add HR account**); HR cannot sign up. VERA sends no email: the admin gives the password to the HR staff member.
 - An account that the admin deactivated cannot sign in. An **applicant** account that HR or the admin deactivated from **Applicant Management** cannot sign in either (decision 39-4; before Oct 25 this was on the Applicant Pool, decision 37D).
 - **Log out**: the account menu in the header or the bottom of the sidebar (both **Log out**; on a phone, in the menu drawer). VERA asks first (decision 39-5): **Log out?** "You will need to sign in again to use VERA." Press **Log out** to sign out, or **Cancel** (or Escape) to stay signed in.
@@ -281,6 +283,7 @@ Vacancy statuses: **Draft**, **Active** (open), **Closed**, **Endorsing**, **Fil
 2. A **Deployed** (hired) applicant cannot apply anywhere; Deployed is final (training failed is recorded before it, at For training).
 3. Every other ending frees the applicant to apply again ("You can apply to other jobs").
 4. One application per vacancy, ever; there is no withdrawal.
+5. *(v2, decision 46 / A9)* The address must be complete (province, city or municipality, barangay and ZIP) before applying; an older profile completes it on My Profile first.
 
 ### 4.3 Application cap and shortlist size
 1. **Shortlist per group** = 2 × slots (Experienced and First-time are shortlisted separately; the final ranking combines them).

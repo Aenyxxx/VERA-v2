@@ -239,4 +239,18 @@ describe("ApplyDialog", () => {
     await vi.waitFor(() => expect(toast.error).toHaveBeenCalledWith("Applications for this job just closed."));
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
+
+  it("decision 46 / A9: an incomplete address (400 ADDRESS_INCOMPLETE) → the API's message and the dialog closes", async () => {
+    const message = "Complete your address on My Profile (province, city or municipality, barangay and ZIP code) before applying.";
+    api.post.mockRejectedValue(new ApiError(400, "ADDRESS_INCOMPLETE", message));
+    const user = userEvent.setup();
+    const onOpenChange = renderDialog();
+
+    await user.click(screen.getByRole("radio", { name: "Experienced" }));
+    await user.click(screen.getByRole("button", { name: "Submit application" }));
+    await confirmApplication(user);
+
+    await vi.waitFor(() => expect(toast.error).toHaveBeenCalledWith(message));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
 });

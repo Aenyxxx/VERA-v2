@@ -177,8 +177,10 @@ export async function getApplicationForHr(applicationId) {
       educationLevel: app.educationLevel,
       heightCm: app.heightCm,
       addressLine: app.addressLine,
+      barangay: app.barangay ?? null, // decision 46
       city: app.city,
       province: app.province,
+      zipCode: app.zipCode ?? null, // decision 46
     },
     matching:
       app.matchingScore == null

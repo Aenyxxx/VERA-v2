@@ -1,4 +1,4 @@
-import { AlertCircle, Pencil } from "lucide-react";
+import { AlertCircle, Pencil, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -84,6 +84,22 @@ export function ProfileCard() {
           </Button>
         )}
       </div>
+
+      {!data.cityCode && (
+        // decision 46 / A9: an older profile has no PSGC address yet; it is needed before the next application
+        <div role="status" className="mb-6 flex flex-col gap-3 rounded-md bg-warning-soft px-4 py-3 text-body text-warning sm:flex-row sm:items-center">
+          <TriangleAlert className="hidden size-5 shrink-0 sm:block" aria-hidden="true" />
+          <p className="flex-1">
+            <span className="font-semibold">Complete your address</span> — choose your province, city or municipality and
+            barangay, and enter your ZIP code. You need it before your next application.
+          </p>
+          {!editing && (
+            <Button variant="secondary" onClick={() => setEditing(true)}>
+              Edit profile
+            </Button>
+          )}
+        </div>
+      )}
 
       <ProfileForm
         // remount after a save or cancel so the fields show the stored values

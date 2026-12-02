@@ -1,0 +1,16 @@
+{
+  "source": "PSA PSGC 3Q 2026 (published 30 Sep 2026)",
+  "sourceFile": "PSGC-3Q-2026.csv",
+  "builtAt": "2026-12-02",
+  "rules": [
+    "NCR = one province-level entry, Metro Manila (1300000000)",
+    "independent cities under their geographic province (scripts/psgc-independent-cities.json)",
+    "BARMM Special Geographic Area = one province-level entry, Special Geographic Area (BARMM)",
+    "Manila sub-municipality barangays under the City of Manila, labelled with the district"
+  ],
+  "counts": {
+    "provinces": 84,
+    "cities": 1642,
+    "barangays": 42010
+  }
+}

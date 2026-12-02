@@ -39,8 +39,11 @@ export const profileSchema = z.object({
     .refine((value) => value === "" || (Number(value) >= 100 && Number(value) <= 250), "Height must be 100–250 cm")
     .transform((value) => (value === "" ? null : Number(value))),
   addressLine: required("house number and street", 200),
-  city: required("municipality or city"),
-  province: required("province"),
+  // Decision 46: PSGC codes from the dropdowns (the API checks the nesting and writes the names) + a 4-digit ZIP.
+  provinceCode: z.string().min(1, "Choose your province"),
+  cityCode: z.string().min(1, "Choose your city or municipality"),
+  barangayCode: z.string().min(1, "Choose your barangay"),
+  zipCode: z.string().trim().regex(/^[0-9]{4}$/, "Enter your 4-digit ZIP code"),
   educationLevel: z.enum(EDUCATION_LEVELS, "Select your highest education level"),
 });
 
@@ -57,8 +60,11 @@ export function toFormValues(profile = {}) {
     gender: text(profile.gender),
     heightCm: text(profile.heightCm),
     addressLine: text(profile.addressLine),
-    city: text(profile.city),
-    province: text(profile.province),
+    // decision 46: null codes (older profiles, or no match from the resume) start empty
+    provinceCode: text(profile.provinceCode),
+    cityCode: text(profile.cityCode),
+    barangayCode: text(profile.barangayCode),
+    zipCode: text(profile.zipCode),
     educationLevel: text(profile.educationLevel),
   };
 }

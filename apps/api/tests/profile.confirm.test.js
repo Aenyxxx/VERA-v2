@@ -46,9 +46,12 @@ const PROFILE = {
   birthdate: "2002-07-10",
   gender: "male",
   heightCm: 172.7,
-  addressLine: "Blk 5 Lot 3, Brgy. San Jose",
-  city: "Baliuag",
-  province: "Bulacan",
+  addressLine: "Blk 5 Lot 3",
+  // decision 46: PSGC codes (tests/fixtures/psgc): Bulacan → City of Baliwag → Sabang; the names come from the codes
+  provinceCode: "0301400000",
+  cityCode: "0301402000",
+  barangayCode: "0301402002",
+  zipCode: "3006",
   educationLevel: "senior_high",
 };
 
@@ -94,7 +97,8 @@ describe("POST /api/applicant/profile/confirm", () => {
     const applicantParams = txClient.query.mock.calls[0][1];
     expect(applicantParams).toEqual([
       applicantId, USER_ID, "Juan", null, "Dela Cruz", "Jr.", "0917-123-4567",
-      "2002-07-10", "male", 172.7, "Blk 5 Lot 3, Brgy. San Jose", "Baliuag", "Bulacan", "senior_high",
+      "2002-07-10", "male", 172.7, "Blk 5 Lot 3", "City of Baliwag", "Bulacan", "senior_high",
+      "0301400000", "0301402000", "0301402002", "Sabang", "3006", // decision 46: codes, barangay name, ZIP
     ]);
     const extractionParams = txClient.query.mock.calls[2][1];
     expect(extractionParams[0]).toBe("r-1");
@@ -173,5 +177,49 @@ describe("POST /api/applicant/profile/confirm", () => {
     expect(storage.moveFile).not.toHaveBeenCalled();
     expect(withTransaction).not.toHaveBeenCalled();
     expect(txClient.query).not.toHaveBeenCalled();
+  });
+
+  describe("decision 46: the PSGC address", () => {
+    it.each([
+      ["a city outside the chosen province", { cityCode: "0305416000" }, "cityCode", "Choose your city or municipality"],
+      ["a barangay outside the chosen city", { barangayCode: "0301410001" }, "barangayCode", "Choose your barangay"],
+      ["an unknown province code", { provinceCode: "0999900000" }, "provinceCode", "Choose your province"],
+      ["an unknown barangay code", { barangayCode: "0301402999" }, "barangayCode", "Choose your barangay"],
+      ["a malformed code", { cityCode: "Malolos" }, "cityCode", "Choose your city or municipality"],
+      ["no province", { provinceCode: undefined }, "provinceCode", "Choose your province"],
+      ["no barangay", { barangayCode: "" }, "barangayCode", "Choose your barangay"],
+      ["a 3-digit ZIP", { zipCode: "300" }, "zipCode", "Enter your 4-digit ZIP code"],
+      ["a ZIP with a letter", { zipCode: "30a6" }, "zipCode", "Enter your 4-digit ZIP code"],
+      ["no ZIP", { zipCode: undefined }, "zipCode", "Enter your 4-digit ZIP code"],
+    ])("%s → 400 on that field, nothing moved or written", async (_label, change, path, message) => {
+      const res = await confirm({ ...PROFILE, ...change });
+      expect(res.status).toBe(400);
+      expect(res.body.error.details).toEqual(expect.arrayContaining([{ path, message }]));
+      expect(storage.moveFile).not.toHaveBeenCalled();
+      expect(withTransaction).not.toHaveBeenCalled();
+    });
+
+    it("writes the names FROM the codes; names sent by the client are ignored", async () => {
+      const res = await confirm({ ...PROFILE, city: "Fake City", province: "Fake Province", barangay: "Fake" });
+      expect(res.status).toBe(201);
+      const params = txClient.query.mock.calls[0][1];
+      expect(params.slice(10, 13)).toEqual(["Blk 5 Lot 3", "City of Baliwag", "Bulacan"]);
+      expect(params.slice(14)).toEqual(["0301400000", "0301402000", "0301402002", "Sabang", "3006"]);
+    });
+
+    it("Metro Manila (NCR, A10) and an independent city under its geographic province are accepted", async () => {
+      let res = await confirm({ ...PROFILE, provinceCode: "1300000000", cityCode: "1380600000", barangayCode: "1380601001", zipCode: "1012" });
+      expect(res.status).toBe(201);
+      expect(txClient.query.mock.calls[0][1].slice(11, 13)).toEqual(["City of Manila", "Metro Manila"]);
+      expect(txClient.query.mock.calls[0][1][17]).toBe("Barangay 1 (Tondo I)");
+
+      vi.clearAllMocks();
+      pool.query.mockImplementation(fakeQueries({ draft: DRAFT }));
+      supabaseAdmin.auth.getUser.mockResolvedValue({ data: { user: { id: USER_ID } }, error: null });
+      txClient.query.mockImplementation(async (sql) => (sql.includes("insert into public.resume ") ? { rows: [{ resumeId: "r-1" }] } : { rows: [] }));
+      res = await confirm({ ...PROFILE, provinceCode: "0305400000", cityCode: "0330100000", barangayCode: "0330100001", zipCode: "2009" });
+      expect(res.status).toBe(201);
+      expect(txClient.query.mock.calls[0][1].slice(11, 13)).toEqual(["Angeles City", "Pampanga"]);
+    });
   });
 });

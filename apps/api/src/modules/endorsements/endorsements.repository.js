@@ -149,7 +149,8 @@ export async function findEndorsementForPrint(endorsementId, db = pool) {
             p.address_line as "addressLine", p.city, p.province,
             fe.matching_score as "matchingScore", fe.interview_score as "interviewScore",
             fe.overall_rating as "overallRating", m.matched_skills as "matchedSkills",
-            pa.photo_path as "photoPath" -- decision 48 (v_applicant_profile has no photo columns)
+            pa.photo_path as "photoPath", -- decision 48 (v_applicant_profile has no photo columns)
+            pa.barangay, pa.zip_code as "zipCode" -- decision 46
        from public.endorsement e
        join public.job_vacancy v on v.job_vacancy_id = e.job_vacancy_id
        join public.company c on c.company_id = e.company_id
@@ -190,7 +191,8 @@ export async function findEndorsementForPrint(endorsementId, db = pool) {
       age: r.age,
       gender: r.gender,
       educationLevel: r.educationLevel,
-      address: [r.addressLine, r.city, r.province].filter(Boolean).join(", "),
+      // decision 46: "street, barangay, city, province ZIP" (barangay / ZIP missing for profiles not yet completed)
+      address: [[r.addressLine, r.barangay, r.city, r.province].filter(Boolean).join(", "), r.zipCode].filter(Boolean).join(" "),
       matchedSkills: r.matchedSkills ?? [],
       matchingScore: num(r.matchingScore),
       interviewScore: num(r.interviewScore),

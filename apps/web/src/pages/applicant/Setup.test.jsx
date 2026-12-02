@@ -5,6 +5,8 @@ import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { geoResponse } from "@/test/geo";
+
 const auth = { session: { user: { id: "u1" } }, loading: false, signOut: vi.fn() };
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => auth }));
 vi.mock("@/lib/apiClient", async (importOriginal) => ({
@@ -42,6 +44,9 @@ const PARSED = {
     addressLine: "Blk 5 Lot 3, Brgy. San Jose",
     city: "Baliuag",
     province: "Bulacan",
+    // decision 46: the API matched the extracted names (Bulacan → City of Baliwag); barangay and ZIP are typed
+    provinceCode: "0301400000",
+    cityCode: "0301402000",
     educationLevel: "senior_high",
   },
   warnings: ["no dates found in experience (years counted as 0)"],
@@ -80,10 +85,20 @@ async function withObjectUrls(fn) {
   }
 }
 
+/** Decision 46: the barangay and ZIP the resume does not give (the province and city are pre-selected). */
+async function completeAddress(user) {
+  await screen.findByRole("option", { name: "Sabang" }); // the pre-selected city's barangays have loaded
+  await user.selectOptions(screen.getByLabelText("Barangay"), "0301402002");
+  await user.type(screen.getByLabelText("ZIP code"), "3006");
+}
+
 describe("Setup page", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    api.get.mockResolvedValue({ userId: "u1", email: "juan@vera.test", role: "applicant", hasProfile: false });
+    // /me, plus the PSGC lists of the address dropdowns (decision 46)
+    api.get.mockImplementation(
+      async (path) => geoResponse(path) ?? { userId: "u1", email: "juan@vera.test", role: "applicant", hasProfile: false },
+    );
   });
 
   it("uploads the resume and shows the pre-filled profile with the computed age (TC-12)", async () => {
@@ -164,7 +179,7 @@ describe("Setup page", () => {
       expect(api.post).toHaveBeenCalledTimes(1);
       expect(api.post.mock.calls[0][0]).toBe("/applicant/resume/parse");
       expect(api.put).not.toHaveBeenCalled();
-      expect(api.get.mock.calls.every(([path]) => path === "/me")).toBe(true);
+      expect(api.get.mock.calls.every(([path]) => path === "/me" || path.startsWith("/geo/"))).toBe(true); // + PSGC lists (46)
 
       // Remove (local) brings the initials back and frees the preview
       await user.click(screen.getByRole("button", { name: "Remove" }));
@@ -200,6 +215,7 @@ describe("Setup page", () => {
     await user.upload(screen.getByLabelText("Choose a PDF file"), resumePdf());
     await user.upload(await screen.findByLabelText("Choose a profile photo"), photoFile());
     await screen.findByRole("img", { name: "Profile photo preview" });
+    await completeAddress(user);
     await user.click(screen.getByRole("button", { name: "Confirm profile" }));
     const declaration = await screen.findByRole("dialog", { name: "Declaration" });
     await user.click(within(declaration).getByRole("checkbox", { name: DECLARATION_AGREE }));
@@ -246,6 +262,7 @@ describe("Setup page", () => {
     const user = userEvent.setup();
     const { router } = renderSetup();
     await user.upload(screen.getByLabelText("Choose a PDF file"), resumePdf());
+    await completeAddress(user);
     await user.click(await screen.findByRole("button", { name: "Confirm profile" }));
     const declaration = await screen.findByRole("dialog", { name: "Declaration" });
     await user.click(within(declaration).getByRole("checkbox", { name: DECLARATION_AGREE }));
@@ -279,6 +296,7 @@ describe("Setup page", () => {
     await user.type(firstName, "Juan");
     await user.clear(screen.getByLabelText("Last name"));
     await user.type(screen.getByLabelText("Last name"), "Dela Cruz");
+    await completeAddress(user);
     await user.click(screen.getByRole("button", { name: "Confirm profile" }));
     // decision 49: the declaration first
     const declaration = await screen.findByRole("dialog", { name: "Declaration" });
@@ -297,8 +315,11 @@ describe("Setup page", () => {
       gender: "male",
       heightCm: 172.7,
       addressLine: "Blk 5 Lot 3, Brgy. San Jose",
-      city: "Baliuag",
-      province: "Bulacan",
+      // decision 46: codes only (the API writes the names); no city / province text is sent
+      provinceCode: "0301400000",
+      cityCode: "0301402000",
+      barangayCode: "0301402002",
+      zipCode: "3006",
       educationLevel: "senior_high",
       declarationAccepted: true, // decision 49 Part B
     });
@@ -314,7 +335,7 @@ describe("Setup page", () => {
       expect(await screen.findByLabelText("First name")).toHaveValue("JUAN");
       expect(screen.getByLabelText("Last name")).toHaveValue("DELA CRUZ");
       expect(screen.getByLabelText("Contact number")).toHaveValue("0917-123-4567");
-      expect(screen.getByLabelText("Municipality / city")).toHaveValue("Baliuag");
+      await waitFor(() => expect(screen.getByLabelText("City / municipality")).toHaveValue("0301402000")); // from the resume
     } finally {
       auth.session = { user: { id: "u1" } };
     }
@@ -326,6 +347,7 @@ describe("Setup page", () => {
     renderSetup();
     await user.upload(screen.getByLabelText("Choose a PDF file"), resumePdf());
     expect(await screen.findByLabelText("Contact number")).toHaveAttribute("aria-required", "true");
+    await completeAddress(user);
     await user.click(screen.getByRole("button", { name: "Confirm profile" }));
     expect(await screen.findByText("Enter your contact number")).toBeInTheDocument();
     expect(screen.queryByRole("dialog", { name: "Declaration" })).not.toBeInTheDocument();
@@ -338,6 +360,7 @@ describe("Setup page", () => {
     const { router } = renderSetup();
 
     await user.upload(screen.getByLabelText("Choose a PDF file"), resumePdf());
+    await completeAddress(user);
     await user.click(await screen.findByRole("button", { name: "Confirm profile" }));
     let declaration = await screen.findByRole("dialog", { name: "Declaration" });
     expect(declaration).toHaveTextContent("I authorize Confiable Manpower Solutions Inc. to verify the information and documents I submit.");
@@ -358,14 +381,18 @@ describe("Setup page", () => {
   });
 
   it("keeps the applicant on the card with field errors when required fields are empty", async () => {
-    api.post.mockResolvedValueOnce({ ...PARSED, profile: { ...PARSED.profile, province: "", educationLevel: "" } });
+    // decision 46: no province matched from the resume → the dropdowns start empty
+    api.post.mockResolvedValueOnce({ ...PARSED, profile: { ...PARSED.profile, provinceCode: null, cityCode: null, educationLevel: "" } });
     const user = userEvent.setup();
     renderSetup();
 
     await user.upload(screen.getByLabelText("Choose a PDF file"), resumePdf());
     await user.click(await screen.findByRole("button", { name: "Confirm profile" }));
 
-    expect(await screen.findByText("Enter your province")).toBeInTheDocument();
+    expect(await screen.findByText("Choose your province")).toBeInTheDocument();
+    expect(screen.getByText("Choose your city or municipality")).toBeInTheDocument();
+    expect(screen.getByText("Choose your barangay")).toBeInTheDocument();
+    expect(screen.getByText("Enter your 4-digit ZIP code")).toBeInTheDocument();
     expect(screen.getByText("Select your highest education level")).toBeInTheDocument();
     expect(api.post).toHaveBeenCalledTimes(1); // only the parse
   });

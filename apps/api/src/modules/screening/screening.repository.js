@@ -96,6 +96,7 @@ export async function findApplicationForHr(applicationId, db = pool) {
             p.last_name as "lastName", p.suffix, p.email, p.contact_number as "contactNumber", p.age, p.gender,
             p.education_level as "educationLevel", p.height_cm::float as "heightCm",
             p.address_line as "addressLine", p.city, p.province,
+            pa.barangay, pa.zip_code as "zipCode", -- decision 46 (v_applicant_profile has no address codes)
             m.matching_score::float as "matchingScore", m.skills_score::float as "skillsScore",
             m.experience_score::float as "experienceScore", m.years_experience::float as "yearsExperience",
             m.matched_skills as "matchedSkills", m.missing_skills as "missingSkills",
@@ -105,6 +106,7 @@ export async function findApplicationForHr(applicationId, db = pool) {
        join public.job_vacancy v on v.job_vacancy_id = a.job_vacancy_id
        join public.company c on c.company_id = v.company_id
        join public.v_applicant_profile p on p.applicant_id = a.applicant_id
+       join public.applicant pa on pa.applicant_id = a.applicant_id
        left join public.matching_result m on m.application_id = a.application_id
       where a.application_id = $1`,
     [applicationId],

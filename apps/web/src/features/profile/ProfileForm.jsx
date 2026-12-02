@@ -13,6 +13,7 @@ import { Label } from "@/components/ui/label";
 import { ageFrom } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
+import { AddressFields } from "./AddressFields";
 import { profileSchema, toFormValues } from "./schemas";
 
 // Decision 39-1 (amends 35-3): the fields use the shared look of `ui/input` and SELECT_CLASS: editable = white (also
@@ -60,6 +61,7 @@ export function ProfileForm({
     register,
     handleSubmit,
     control,
+    setValue,
     formState: { errors },
   } = useForm({ resolver: zodResolver(profileSchema), defaultValues: toFormValues(profile) });
   // Decision 49 Part B: the ticked declaration goes with the save; the API stores it (consent_record).
@@ -124,15 +126,7 @@ export function ProfileForm({
           </Section>
 
           <Section title="Address">
-            <Field id="addressLine" label="House number / street" className="sm:col-span-2" error={errors.addressLine?.message}>
-              <Input autoComplete="street-address" {...input("addressLine")} />
-            </Field>
-            <Field id="city" label="Municipality / city" error={errors.city?.message}>
-              <Input autoComplete="address-level2" {...input("city")} />
-            </Field>
-            <Field id="province" label="Province" error={errors.province?.message}>
-              <Input autoComplete="address-level1" {...input("province")} />
-            </Field>
+            <AddressFields control={control} setValue={setValue} input={input} errors={errors} />
           </Section>
 
           <Section title="Education">

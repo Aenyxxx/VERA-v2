@@ -161,7 +161,7 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 - Web: `FileDropzone` `accept` per use (resume = 4 types); new **Capture check** screen (p2) in Setup and Replace resume: file card ("scanned PDF · 2 pages · uploaded …"), "What we read" text with low-confidence words highlighted (yellow), checklist (Personal information, Education, Work experience, Skills, Reason for leaving, N low-confidence words), Completeness % (equal weight per checklist item shown, A21), tips "For a cleaner scan", **Re-scan with higher quality** (= Replace file), **Review extracted details** → decision 44.
 - Storage: `resumes` bucket `allowed_mime_types` adds `application/vnd.openxmlformats-officedocument.wordprocessingml.document`, `image/jpeg`, `image/png`.
 
-**DB (proposed, #19c)**: `storage.buckets` row `resumes`: `allowed_mime_types` = the 4 types. `resume_extraction.extraction_source text not null default 'pdf_text' check (extraction_source in ('pdf_text','docx','ocr'))`, `resume_extraction.ocr_confidence jsonb null` (`{ mean, low: [...] }`).
+**DB (proposed, #19d)**: `storage.buckets` row `resumes`: `allowed_mime_types` = the 4 types. `resume_extraction.extraction_source text not null default 'pdf_text' check (extraction_source in ('pdf_text','docx','ocr'))`, `resume_extraction.ocr_confidence jsonb null` (`{ mean, low: [...] }`).
 **ERD**: 2 attributes on `resume_extraction`. **DFD**: Figure 13 5.0 Extract Resume Information: input "Resume File (PDF, DOCX, image)", output "Capture Check" to Applicant. **Algorithm**: new registry rows **EXT-05** (OCR + per-word confidence), **EXT-06** (DOCX text); EXT-01 renamed "File validation and PDF text extraction". Text PDFs give the **same text and the same scores** as today; scans (refused today) now get a score whose quality depends on OCR.
 **External setup**: install **Tesseract 5** (Windows: UB Mannheim installer) on every machine that runs the svc; env `TESSERACT_CMD` (path to `tesseract.exe`) in `apps/svc/.env`; pip `pytesseract`, `Pillow`, `python-docx` (new, flagged in §3).
 **Tests**: svc `test_file_validator.py` (each type, fake extension refused), `test_docx_text.py` (fixture DOCX built in the test with python-docx), `test_ocr.py` (rendered PNG of known words → words + confidences; skipped with a clear reason when Tesseract is missing, plus a pure unit test of the confidence filter), `test_extract_endpoint.py` (+ docx, png, scanned pdf); api `upload.test.js` (magic bytes per type), `resumes.test.js` (mime stored); web `CaptureCheck.test.jsx`.
@@ -184,7 +184,7 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 - HR: **Resume history** page `/admin/screening/:vacancyId/:applicationId/history` (p6): tiles First uploaded · Latest version · Changes since first upload (N across M edits) · Matching score ("Recomputed after vN" / "Frozen since interview"); timeline of versions; **What changed** table (field, before v1, now vN; strike-through / green); warning line; **Download v1**, **Download latest**, **Open latest resume** (short signed URLs). Screening list rows add **Resume uploaded** and **Last changed** ("Dec 1, 2026 · edited" / "· new file" / "No changes") and the flag badge "Changed after interview scheduled".
 - Rule changes written into CLAUDE.md rule 5, PRD FR-PROF / BR, APP_FLOW when built.
 
-**DB (proposed, #19c)**
+**DB (proposed, #19d)**
 - New enum `data_version_kind` = `upload | edit`.
 - New table `applicant_data_version`: `data_version_id uuid pk`, `applicant_id uuid not null references applicant on delete cascade`, `version_number integer not null check (version_number > 0)`, `kind data_version_kind not null`, `resume_id uuid not null references resume on delete restrict`, `snapshot jsonb not null` (confirmed data), `match_sections jsonb not null` (`{ skills, experience, … }` for /match), `changed_fields jsonb not null default '[]'` (diff vs the previous version, computed by the API), `created_by uuid references user_account on delete set null`, `created_at timestamptz not null default now()`, `unique (applicant_id, version_number)`. Index `(applicant_id, created_at desc)`.
 - `applicant.current_data_version_id uuid null references applicant_data_version on delete set null`.
@@ -208,7 +208,7 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 - Applicant page **Employment history** (p4, under My Profile): one card per job (Current job / Previous job, "From your resume" badge, Edit), **Reason for leaving** select (A11 list) + "Tell us more" (optional), **Add a job**, Summary (Total experience "6 yrs 9 mos", Jobs listed), **Gap in your history** card when a gap ≥ 2 months between jobs ("Needs a note", note optional), "Why we ask" note. Save = confirm + declaration (49) → new data version (44).
 - Total experience = merged months of the entries (overlaps once), shown to HR on the review sheet and score sheet (56); `years_experience` stays the svc value for old rows.
 
-**DB (proposed, #19c)**
+**DB (proposed, #19d)**
 - New table `employment_history`: `employment_id uuid pk`, `applicant_id uuid not null references applicant on delete cascade`, `job_title text not null`, `employer text not null`, `start_month date not null` (first of month), `end_month date null` (null = current), `reason_for_leaving text null check (reason_for_leaving in ('still_employed','end_of_contract','better_opportunity','resigned_personal','relocation','health','company_closed','other'))` (the A11 list in that order), `reason_detail text null check (char_length(reason_detail) <= 500)`, `duties text null`, `source text not null default 'resume' check (source in ('resume','applicant'))`, `sort_order smallint not null default 0`, `created_at`, `updated_at` (trigger `set_updated_at`), `check (end_month is null or end_month >= start_month)`.
 - New table `employment_gap_note`: `gap_note_id uuid pk`, `applicant_id uuid not null references applicant on delete cascade`, `gap_start date not null`, `gap_end date not null`, `note text not null check (char_length(note) between 1 and 500)`, `created_at`, `unique (applicant_id, gap_start, gap_end)`.
 - The current rows are the live data; each save also writes the snapshot into `applicant_data_version` (44).
@@ -221,6 +221,21 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 
 ### 46 — Address: house no./street text; Province, City/Municipality, Barangay, ZIP dropdowns (PSGC)
 
+**Status: Built (Dec 2, 2026).**
+- **Migration:** `20261205006000_v2_applicant_address.sql` (#19c, owner yes): `applicant.province_code`, `city_code`, `barangay_code`, `barangay`, `zip_code` (check `^[0-9]{4}$`), index on `city_code`. No backfill; `v_applicant_profile` unchanged (readers join `applicant`).
+- **Data (owner choices):** PSA **PSGC 3Q 2026** (published 30 Sep 2026; sheet "PSGC" saved as CSV UTF-8 into `scripts/psgc-source/`, git-ignored) → `scripts/build-psgc.mjs` → `apps/api/data/psgc/` (committed): 84 provinces (82 + **Metro Manila** `1300000000`, A10 + **Special Geographic Area (BARMM)**), 1,642 cities / municipalities, 42,010 barangays (~1.3 MB in all).
+  - The 18 cities PSGC places outside any province (17 HUCs incl. Lucena, plus Isabela City) sit under their **geographic** province from `scripts/psgc-independent-cities.json` (VERA's mapping, owner-approved; City of Cotabato stays under its PSGC parent).
+  - Manila's barangays are under the City of Manila, labelled with the district; the PSA footnote marker in "City of Lucenaa/" is removed (the build fails if that rule changes any other name).
+- **ZIP:** a required 4-digit text box (owner): PHLPost has no reliable downloadable list, so there is no ZIP list or `/zips` endpoint.
+- **API:**
+  - `GET /api/geo/provinces`, `/provinces/:code/cities`, `/cities/:code/barangays` (any signed-in role; in memory; `Cache-Control` 1 day; malformed code 400, unknown 404).
+  - Profile zod: the codes exist and nest; the names (province, city, barangay) are written from the codes; ZIP 4 digits.
+  - Resume parse: the extracted province / city names pre-select the codes (name match; never scored).
+  - Apply: **400 `ADDRESS_INCOMPLETE`** until province, city, barangay and ZIP are set (A9), before matching.
+  - HR review sheet and printable endorsement show "street, barangay, city, province ZIP".
+- **Web:** House number / street, then Province → City / municipality → Barangay (children reset when a parent changes) and the ZIP code, on Setup and My Profile; My Profile banner **"Complete your address"** for older profiles; Apply shows the message and closes.
+- **Open (Day 9):** `scripts/check-*.ps1` still send `city` / `province` text in profile bodies; they need the codes when the check scripts are edited.
+
 **Current state**: `applicant.address_line text not null` ("house no. / street"), `city text not null`, `province text not null` (`initial_schema.sql:168-186`); zod `applicant-profile.schemas.js:15-36` (`addressLine` max 200); web `features/profile/ProfileForm.jsx:83-132` (free text). svc EXT-04 extracts `addressLine`, `city`, `province` (`extractors/profile.py:126-144`, province list `regex.py:368-392`).
 
 **Changes**
@@ -229,7 +244,7 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 - Web: `ProfileForm` — House no./Street (text), then 4 dependent native selects (`SELECT_CLASS`); the extracted city/province pre-select by name match.
 - Existing profiles: codes null → "Complete your address" banner; required before the next apply (A9).
 
-**DB (proposed, #19c)**: `applicant.province_code text null`, `applicant.city_code text null`, `applicant.barangay_code text null`, `applicant.barangay text null`, `applicant.zip_code text null check (zip_code ~ '^[0-9]{4}$')`. Index `applicant(city_code)`. `address_line` keeps meaning house no./street; `city` / `province` keep the names. No row changes.
+**DB (#19c `20261205006000_v2_applicant_address.sql`, written and approved Dec 2, 2026; as proposed)**: `applicant.province_code text null`, `applicant.city_code text null`, `applicant.barangay_code text null`, `applicant.barangay text null`, `applicant.zip_code text null check (zip_code ~ '^[0-9]{4}$')`. Index `applicant(city_code)`. `address_line` keeps meaning house no./street; `city` / `province` keep the names. No row changes.
 **ERD**: 5 attributes on `applicant`. **DFD**: none (same Profile flow; PSGC is reference data inside 5.0/4.0). **Algorithm**: none (EXT-04 name match only pre-fills; never scored).
 **External setup**: download the PSGC publication (PSA) and a PHLPost ZIP list once; a script `scripts/build-psgc.mjs` converts them to JSON (committed). **Tests**: api `geo.test.js` (nesting, unknown code 400, names from codes), profile schema tests; web dependent selects test.
 **Size** M · **Depends on** none → 47. **Answers**: A9 (Q5), A10 (Q6).
@@ -632,7 +647,7 @@ New dependencies to approve: `pytesseract`, `Pillow`, `python-docx` (svc) · `@d
 | 43 PDF/DOCX/JPG/PNG + OCR + capture check | L | yes | — |
 | 44 Review, versions, diff, flag, recompute | L | yes | 43, 45, 49, 50 |
 | 45 Employment history | M | yes | 43, 44, 49 |
-| 46 PSGC address | M | yes | — |
+| 46 PSGC address — **built (Dec 2, 2026)** | M | yes (`20261205006000_v2_applicant_address.sql`) | — |
 | 47 Vacancy cities + location prescreen + job filters | M | yes | 46, 51 |
 | 48 Profile photo — **built (Dec 2, 2026)** | S | yes (`20261205005000_v2_applicant_photo.sql`) | 49 |
 | 49 Confirm on every submit + declaration — **Part A and Part B built (Dec 2, 2026)** | M | uses 42's table (Part B) | 42 |
@@ -661,7 +676,8 @@ Each file needs the owner's yes before it is written; the owner applies it in th
 | 18 | `20261204010000_v2_foundation.sql` (**written Dec 2, 2026; owner yes**) | `email_template` (+ 27 seed rows, RLS, `{client_name}` check); `notification.email_attempts`. *(Smaller than first planned: `email_template_key` and the pending index dropped; `audit_log`, the `system_setting` rows and `public-assets` moved to their first user, see below and decision 55)* | Day 1 |
 | 19a | `20261205000000_v2_applicant_consent.sql` (**written Dec 2, 2026; owner yes**) | enum `consent_kind`; `consent_record` (RLS); `user_account.talent_pool_opt_in` (default false, no backfill); `handle_confirmed_auth_user()` replaced (also writes the 3 sign-up consent rows; triggers unchanged) | Day 2 (41, 42, 49 Part B) |
 | 19b | `20261205005000_v2_applicant_photo.sql` (**written Dec 2, 2026; owner yes**) | `applicant.photo_path`, `applicant.photo_updated_at` (checks: path format, set together); new private bucket `photos` (2 MB, jpeg/png) | Day 2 (48) |
-| 19c | `20261205010000_v2_applicant_data.sql` (planned; sorts after 19a and 19b; the photo parts moved to 19b) | enum `data_version_kind`; `applicant.province_code, city_code, barangay_code, barangay, zip_code, current_data_version_id`; `employment_history`; `employment_gap_note`; `applicant_data_version` (+ v1 backfill); `application.data_version_id`; `resume_extraction.extraction_source, ocr_confidence`; bucket `resumes` mime types | Days 2–5 |
+| 19c | `20261205006000_v2_applicant_address.sql` (**written Dec 2, 2026; owner yes**) | `applicant.province_code, city_code, barangay_code, barangay, zip_code` (ZIP check `^[0-9]{4}$`), index `applicant_city_code_idx` | Day 2 (46) |
+| 19d | `20261205010000_v2_applicant_data.sql` (planned; sorts after 19a–19c; the photo parts moved to 19b, the address parts to 19c) | enum `data_version_kind`; `applicant.current_data_version_id`; `employment_history`; `employment_gap_note`; `applicant_data_version` (+ v1 backfill); `application.data_version_id`; `resume_extraction.extraction_source, ocr_confidence`; bucket `resumes` mime types | Days 2–5 |
 | 20 | `20261206000000_v2_vacancy_catalog.sql` | `skill_category`, `skill`, `skill_alias`, `job_vacancy_skill`, `applicant_skill`, `unmapped_skill_term`; `job_role`, `vacancy_template`, `vacancy_template_skill`; `job_vacancy.job_role_id, created_from_template_id`; `job_vacancy_city`; enums `reapply_wait_unit`, `reapply_scope`, `reapply_counts_from`; `company_reapply_rule`; `job_vacancy.reapply_*` (6 columns, defaults = today's rule); `reapply_exception`; `competency_section.default_weight` (+ backfill A 30 / B 30 / C 40, A32); `competency_rating.competency_label` (+ backfill, then not null); `audit_log` (moved from #18); `system_setting` row `default_reapply_rule` (moved from #18) | Days 3–6 |
 | 21 | `20261208000000_v2_interviews.sql` | `google_calendar_connection`; `interview_schedule.calendar_event_id, meeting_link_source, calendar_synced_at, reminders_minutes`; `system_setting` rows `calendar_settings`, `interview_default_reminders` (moved from #18) (`saved_report` removed by the cut line, A24) | Day 7 |
 | 22 | `20261208010000_v2_client_accounts.sql` | `company_user`; `company.requires_client_approval`; enum `client_approval_status`; `job_vacancy.client_approval_status, client_approval_requested_at, client_approved_at, client_approved_by, client_rejection_reason` (needs #17 committed) | Day 8 |
@@ -675,7 +691,7 @@ Each day = one or more tasks (plan → approval → build → tests → lint →
 | Day | Build | Migration applied (after yes) |
 |---|---|---|
 | 1 | **Foundations**: 60 full width; 61 shell part (bottom tab bar, sheet variant of ConfirmDialog, `100dvh`); 49 shared `useConfirmedSubmit` + `DeclarationDialog` and the confirm on every existing form; 55 core (outbox in `notify()`, Gmail SMTP mailer via nodemailer (A7), worker, footer, templates seeded) | #18 |
-| 2 | 41 + 42 sign-up wizard, OTP, consent evidence (**built Dec 2, 2026**, with 49 Part B); 48 profile photo (**built Dec 2, 2026**); 46 PSGC address (data files + geo API + form) | #19a, #19b (written), #19c |
+| 2 | 41 + 42 sign-up wizard, OTP, consent evidence (**built Dec 2, 2026**, with 49 Part B); 48 profile photo (**built Dec 2, 2026**); 46 PSGC address (data files + geo API + form; **built Dec 2, 2026**) | #19a, #19b, #19c (written), #19d |
 | 3 | 50 skills bank (+ MAT-06 mapping, import); 51 job roles + templates + past postings; settings page shell (tabs) | #20 |
 | 4 | 47 vacancy cities + RANK-01 location + applicant job filters; 52 reapply rules (RANK-06, settings tab, vacancy fields, early reapply) | — |
 | 5 | 43 svc multi-format extraction (EXT-05 OCR, EXT-06 DOCX) + capture check screen (OCR moves to Day 9 morning if the Tesseract setup slips, A24); 45 svc work-history extraction (EXT-07) | — |

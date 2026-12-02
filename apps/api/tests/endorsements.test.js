@@ -671,6 +671,28 @@ describe("decision 48: photos on the Outcomes view and the printable endorsement
     expect(JSON.stringify(res.body)).not.toContain("photoPath");
   });
 
+  it("decision 46: the printable endorsement address is 'street, barangay, city, province ZIP' (older profiles: without them)", async () => {
+    const candidate = (n, extra) => ({
+      endorsementId: ENDORSEMENT_ID, sentAt: "2026-10-10T06:00:00Z", sentBy: null, vacancyId: VACANCY_ID, jobTitle: "Cashier",
+      companyName: "Kabayan Mart", itemId: ITEM(n), applicationId: id(n), rank: n, firstName: "Ana", lastName: `Cruz ${n}`,
+      matchedSkills: [], addressLine: "Blk 5 Lot 3", city: "City of Baliwag", province: "Bulacan", ...extra,
+    });
+    const base = pool.query.getMockImplementation();
+    pool.query.mockImplementation(async (sql, params) =>
+      sql.includes('as "contactEmail"') && sql.includes("where e.endorsement_id = $1::uuid")
+        ? { rows: [candidate(1, { barangay: "Sabang", zipCode: "3006" }), candidate(2, { barangay: null, zipCode: null })] }
+        : base(sql, params),
+    );
+    const res = await call("get", `/api/admin/endorsements/print/${ENDORSEMENT_ID}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.candidates.map((c) => c.address)).toEqual([
+      "Blk 5 Lot 3, Sabang, City of Baliwag, Bulacan 3006",
+      "Blk 5 Lot 3, City of Baliwag, Bulacan",
+    ]);
+    expect(pool.query.mock.calls.find(([s]) => s.includes("where e.endorsement_id = $1::uuid"))[0]).toContain('pa.barangay, pa.zip_code as "zipCode"');
+  });
+
   it("printable endorsement: reads applicant.photo_path (the view has no photo columns) and returns photoUrl per candidate", async () => {
     signAll();
     const candidate = (n, photoPath) => ({

@@ -28,9 +28,15 @@ const STORED = {
   gender: "male",
   heightCm: 172.7,
   addressLine: "Blk 5 Lot 3",
-  city: "Baliuag",
+  city: "City of Baliwag",
   province: "Bulacan",
   educationLevel: "senior_high",
+  // decision 46: the PSGC codes, the barangay name and the ZIP
+  provinceCode: "0301400000",
+  cityCode: "0301402000",
+  barangayCode: "0301402002",
+  barangay: "Sabang",
+  zipCode: "3006",
   email: "applicant@vera.test",
 };
 
@@ -44,8 +50,10 @@ const EDIT = {
   gender: "male",
   heightCm: 172.7,
   addressLine: "45 Mabini St.",
-  city: "Malolos",
-  province: "Bulacan",
+  provinceCode: "0301400000", // decision 46: Bulacan → City of Malolos → Atlag (tests/fixtures/psgc)
+  cityCode: "0301410000",
+  barangayCode: "0301410002",
+  zipCode: "3000",
   educationLevel: "senior_high",
 };
 
@@ -102,7 +110,8 @@ describe("PATCH /api/applicant/profile (TC-15)", () => {
     const [userId, , , , , , , , , addressLine, city] = updates[0].params;
     expect(userId).toBe(USER_ID);
     expect(addressLine).toBe("45 Mabini St.");
-    expect(city).toBe("Malolos");
+    expect(city).toBe("City of Malolos"); // decision 46: the name from the code
+    expect(updates[0].params.slice(13)).toEqual(["0301400000", "0301410000", "0301410002", "Atlag", "3000"]);
     expect(updates[0].params[2]).toBeNull(); // empty middle name stored as null
   });
 
@@ -113,9 +122,17 @@ describe("PATCH /api/applicant/profile (TC-15)", () => {
   });
 
   it("validates like the setup form", async () => {
-    const res = await patch({ ...EDIT, birthdate: "2999-01-01", province: "" });
+    const res = await patch({ ...EDIT, birthdate: "2999-01-01", provinceCode: "" });
     expect(res.status).toBe(400);
-    expect(res.body.error.details.map((d) => d.path).sort()).toEqual(["birthdate", "province"]);
+    expect(res.body.error.details.map((d) => d.path).sort()).toEqual(["birthdate", "provinceCode"]);
+    expect(updates).toHaveLength(0);
+  });
+
+  it("decision 46: an older profile saved without the PSGC address → 400 on the address fields (A9: completed on the next save)", async () => {
+    const { provinceCode: _p, cityCode: _c, barangayCode: _b, zipCode: _z, ...oldStyle } = EDIT;
+    const res = await patch({ ...oldStyle, city: "Malolos", province: "Bulacan" });
+    expect(res.status).toBe(400);
+    expect(res.body.error.details.map((d) => d.path)).toEqual(expect.arrayContaining(["provinceCode", "cityCode", "barangayCode", "zipCode"]));
     expect(updates).toHaveLength(0);
   });
 

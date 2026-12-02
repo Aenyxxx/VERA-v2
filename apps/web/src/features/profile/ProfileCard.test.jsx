@@ -4,6 +4,8 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { geoResponse } from "@/test/geo";
+
 vi.mock("@/lib/apiClient", async (importOriginal) => ({
   ...(await importOriginal()),
   api: { get: vi.fn(), patch: vi.fn() },
@@ -31,11 +33,21 @@ const PROFILE = {
   gender: "male",
   heightCm: 172.7,
   addressLine: "Blk 5 Lot 3",
-  city: "Baliuag",
+  city: "City of Baliwag",
   province: "Bulacan",
+  // decision 46: the PSGC address (src/test/geo.js)
+  provinceCode: "0301400000",
+  cityCode: "0301402000",
+  barangayCode: "0301402002",
+  barangay: "Sabang",
+  zipCode: "3006",
   educationLevel: "senior_high",
   email: "juan@vera.test",
 };
+
+/** The profile, its photo link (decision 48) and the PSGC lists of the address dropdowns (decision 46). */
+const routes = (profile = PROFILE, photoUrl = null) => async (path) =>
+  geoResponse(path) ?? (path === "/applicant/profile/photo/url" ? { url: photoUrl } : profile);
 
 function renderCard() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -49,8 +61,7 @@ function renderCard() {
 describe("ProfileCard", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // decision 48: the header avatar also reads the photo link
-    api.get.mockImplementation(async (path) => (path === "/applicant/profile/photo/url" ? { url: null } : PROFILE));
+    api.get.mockImplementation(routes());
   });
 
   it("shows the stored profile read-only", async () => {
@@ -62,9 +73,7 @@ describe("ProfileCard", () => {
   });
 
   it("decision 31/35: initials avatar (first + last name) and no Upload photo in view mode", async () => {
-    api.get.mockImplementation(async (path) =>
-      path === "/applicant/profile/photo/url" ? { url: null } : { ...PROFILE, firstName: "Ana Marie", lastName: "Santos" },
-    );
+    api.get.mockImplementation(routes({ ...PROFILE, firstName: "Ana Marie", lastName: "Santos" }));
     const { container } = render(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <ProfileCard />
@@ -77,15 +86,14 @@ describe("ProfileCard", () => {
     expect(screen.queryByRole("button", { name: "Upload photo" })).not.toBeInTheDocument();
     expect(screen.queryByText("Coming soon")).not.toBeInTheDocument();
     expect(container.querySelectorAll('input[type="file"]')).toHaveLength(0);
-    // only the profile and its photo link are read (decision 48); nothing is uploaded from this card
-    expect(api.get.mock.calls.map(([path]) => path).sort()).toEqual(["/applicant/profile", "/applicant/profile/photo/url"]);
+    // only the profile, its photo link (decision 48) and the PSGC lists (decision 46) are read; nothing is uploaded
+    const reads = api.get.mock.calls.map(([path]) => path).filter((path) => !path.startsWith("/geo/"));
+    expect(reads.sort()).toEqual(["/applicant/profile", "/applicant/profile/photo/url"]);
     expect(api.patch).not.toHaveBeenCalled();
   });
 
   it("decision 48: the header avatar shows the saved photo instead of the initials", async () => {
-    api.get.mockImplementation(async (path) =>
-      path === "/applicant/profile/photo/url" ? { url: "https://storage.test/photos/p1/x.jpg" } : PROFILE,
-    );
+    api.get.mockImplementation(routes(PROFILE, "https://storage.test/photos/p1/x.jpg"));
     const { container } = render(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <ProfileCard />
@@ -149,21 +157,27 @@ describe("ProfileCard", () => {
     await waitFor(() => expect(api.patch).toHaveBeenCalledOnce());
     const [path, body] = api.patch.mock.calls[0];
     expect(path).toBe("/applicant/profile");
-    expect(body).toMatchObject({ addressLine: "45 Mabini St.", city: "Baliuag", heightCm: 172.7 });
+    expect(body).toMatchObject({
+      addressLine: "45 Mabini St.", provinceCode: "0301400000", cityCode: "0301402000", barangayCode: "0301402002", zipCode: "3006", heightCm: 172.7,
+    });
     expect(body).not.toHaveProperty("email");
+    expect(body).not.toHaveProperty("city"); // decision 46: the API writes the names from the codes
+    expect(body).not.toHaveProperty("province");
 
     await waitFor(() => expect(screen.getByLabelText("House number / street")).toBeDisabled());
     expect(screen.getByLabelText("House number / street")).toHaveValue("45 Mabini St.");
   });
 
   it("decision 49: Save changes asks for the declaration; Go back sends nothing; Confirm is off until ticked, then saves once", async () => {
-    api.patch.mockResolvedValue({ ...PROFILE, city: "Malolos" });
+    api.patch.mockResolvedValue({ ...PROFILE, city: "City of Malolos", cityCode: "0301410000", barangayCode: "0301410002", barangay: "Atlag" });
     const user = userEvent.setup();
     renderCard();
 
     await user.click(await screen.findByRole("button", { name: "Edit profile" }));
-    await user.clear(screen.getByLabelText("Municipality / city"));
-    await user.type(screen.getByLabelText("Municipality / city"), "Malolos");
+    await screen.findByRole("option", { name: "City of Malolos" });
+    await user.selectOptions(screen.getByLabelText("City / municipality"), "0301410000");
+    await screen.findByRole("option", { name: "Atlag" });
+    await user.selectOptions(screen.getByLabelText("Barangay"), "0301410002");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
 
     let declaration = await screen.findByRole("dialog", { name: "Declaration" });
@@ -172,7 +186,7 @@ describe("ProfileCard", () => {
     await user.click(within(declaration).getByRole("button", { name: "Go back" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Declaration" })).not.toBeInTheDocument());
     expect(api.patch).not.toHaveBeenCalled();
-    expect(screen.getByLabelText("Municipality / city")).toHaveValue("Malolos"); // still editing, nothing lost
+    expect(screen.getByLabelText("City / municipality")).toHaveValue("0301410000"); // still editing, nothing lost
 
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     declaration = await screen.findByRole("dialog", { name: "Declaration" });
@@ -183,9 +197,9 @@ describe("ProfileCard", () => {
     await user.click(confirm);
 
     await waitFor(() => expect(api.patch).toHaveBeenCalledOnce());
-    expect(api.patch.mock.calls[0][1]).toMatchObject({ city: "Malolos" });
+    expect(api.patch.mock.calls[0][1]).toMatchObject({ cityCode: "0301410000", barangayCode: "0301410002" });
     expect(api.patch.mock.calls[0][1]).toHaveProperty("declarationAccepted", true); // Part B: the API stores it
-    await waitFor(() => expect(screen.getByLabelText("Municipality / city")).toBeDisabled());
+    await waitFor(() => expect(screen.getByLabelText("City / municipality")).toBeDisabled());
     expect(api.patch).toHaveBeenCalledOnce();
   });
 
@@ -194,12 +208,73 @@ describe("ProfileCard", () => {
     renderCard();
 
     await user.click(await screen.findByRole("button", { name: "Edit profile" }));
-    await user.clear(screen.getByLabelText("Municipality / city"));
-    await user.type(screen.getByLabelText("Municipality / city"), "Malolos");
+    await screen.findByRole("option", { name: "City of Malolos" });
+    await user.selectOptions(screen.getByLabelText("City / municipality"), "0301410000");
     await user.click(screen.getByRole("button", { name: "Cancel" }));
 
-    expect(screen.getByLabelText("Municipality / city")).toHaveValue("Baliuag");
+    await waitFor(() => expect(screen.getByLabelText("City / municipality")).toHaveValue("0301402000"));
+    expect(screen.getByLabelText("Barangay")).toHaveValue("0301402002");
     expect(api.patch).not.toHaveBeenCalled();
+  });
+
+  it("decision 46: the stored address shows in the dropdowns (view mode, disabled) with the ZIP", async () => {
+    renderCard();
+    await waitFor(() => expect(screen.getByLabelText("Barangay")).toHaveValue("0301402002"));
+    expect(screen.getByLabelText("Province")).toHaveValue("0301400000");
+    expect(screen.getByLabelText("City / municipality")).toHaveValue("0301402000");
+    expect(screen.getByRole("option", { name: "Sabang", selected: true })).toBeInTheDocument();
+    expect(screen.getByLabelText("ZIP code")).toHaveValue("3006");
+    for (const label of ["Province", "City / municipality", "Barangay", "ZIP code"]) expect(screen.getByLabelText(label)).toBeDisabled();
+    expect(screen.queryByText("Complete your address")).not.toBeInTheDocument(); // complete: no banner
+  });
+
+  it("decision 46: a new province clears the city and barangay; a new city clears the barangay", async () => {
+    const user = userEvent.setup();
+    renderCard();
+    await user.click(await screen.findByRole("button", { name: "Edit profile" }));
+    await screen.findByRole("option", { name: "Sabang" });
+
+    await user.selectOptions(screen.getByLabelText("City / municipality"), "0301410000");
+    expect(screen.getByLabelText("Barangay")).toHaveValue(""); // reset
+    await screen.findByRole("option", { name: "Atlag" }); // the new city's barangays
+
+    await user.selectOptions(screen.getByLabelText("Province"), "0305400000");
+    expect(screen.getByLabelText("City / municipality")).toHaveValue("");
+    expect(screen.getByLabelText("Barangay")).toHaveValue("");
+    expect(screen.getByLabelText("Barangay")).toBeDisabled(); // until a city is chosen
+    await screen.findByRole("option", { name: "Angeles City" }); // HUC under its geographic province
+
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Choose your city or municipality")).toBeInTheDocument();
+    expect(screen.getByText("Choose your barangay")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Declaration" })).not.toBeInTheDocument();
+    expect(api.patch).not.toHaveBeenCalled();
+  });
+
+  it("decision 46: the ZIP must be 4 digits", async () => {
+    const user = userEvent.setup();
+    renderCard();
+    await user.click(await screen.findByRole("button", { name: "Edit profile" }));
+    await user.clear(screen.getByLabelText("ZIP code"));
+    await user.type(screen.getByLabelText("ZIP code"), "30a");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Enter your 4-digit ZIP code")).toBeInTheDocument();
+    expect(api.patch).not.toHaveBeenCalled();
+  });
+
+  it("decision 46 / A9: an older profile without the PSGC address shows the 'Complete your address' banner", async () => {
+    const OLD = { ...PROFILE, city: "Baliuag", provinceCode: null, cityCode: null, barangayCode: null, barangay: null, zipCode: null };
+    api.get.mockImplementation(routes(OLD));
+    const user = userEvent.setup();
+    renderCard();
+    const banner = await screen.findByRole("status");
+    expect(banner).toHaveTextContent("Complete your address — choose your province, city or municipality and barangay, and enter your ZIP code.");
+    expect(banner).toHaveTextContent("You need it before your next application.");
+    expect(screen.getByLabelText("Province")).toHaveValue("");
+
+    await user.click(within(banner).getByRole("button", { name: "Edit profile" }));
+    expect(screen.getByLabelText("Province")).toBeEnabled();
+    expect(within(screen.getByRole("status")).queryByRole("button", { name: "Edit profile" })).not.toBeInTheDocument();
   });
 
   it("shows an error with retry when the profile cannot load", async () => {

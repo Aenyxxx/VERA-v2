@@ -3,6 +3,7 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     include: ["tests/**/*.test.js"],
+    setupFiles: ["tests/setup.js"], // decision 46: the PSGC fixture
     // Fake values so src/config/env.js validates; db and Supabase are mocked in each test.
     env: {
       NODE_ENV: "test",

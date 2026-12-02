@@ -86,6 +86,7 @@ beforeEach(() => {
     heightCm: 158,
     resumeId: RESUME_ID,
     sections: SECTIONS,
+    addressComplete: true, // decision 46 / A9: province, city, barangay and ZIP set
   };
   vacancyRow = { ...CASHIER };
   applied = false;
@@ -166,6 +167,24 @@ describe("POST /api/applicant/applications", () => {
     );
     expect(matchResume).not.toHaveBeenCalled();
     expect(withTransaction).not.toHaveBeenCalled();
+  });
+
+  it("decision 46 / A9: an older profile without the PSGC address → 400 ADDRESS_INCOMPLETE before anything else", async () => {
+    applicantRow.addressComplete = false;
+    const res = await post();
+    expect(res.status).toBe(400);
+    expect(res.body.error).toEqual({
+      code: "ADDRESS_INCOMPLETE",
+      message: "Complete your address on My Profile (province, city or municipality, barangay and ZIP code) before applying.",
+    });
+    expect(matchResume).not.toHaveBeenCalled();
+    expect(withTransaction).not.toHaveBeenCalled();
+    expect(pool.query.mock.calls.some(([sql]) => sql.includes("from public.job_vacancy"))).toBe(false); // checked first
+    const [applicantSql] = pool.query.mock.calls.find(([sql]) => sql.includes('as "addressComplete"'));
+    expect(applicantSql).toContain("join public.applicant a on a.applicant_id = p.applicant_id");
+    expect(applicantSql.replace(/\s+/g, " ")).toContain(
+      "(a.province_code is not null and a.city_code is not null and a.barangay_code is not null and a.zip_code is not null)",
+    );
   });
 
   it("returns 404 when the vacancy is not open", async () => {

@@ -59,7 +59,8 @@ describe("POST /api/applicant/resume/parse", () => {
 
     expect(res.status).toBe(200);
     expect(res.body.data).toEqual({
-      profile: { ...EXTRACTION.profile, email: "applicant@vera.test" },
+      // decision 46: no province / city extracted → no codes to pre-select
+      profile: { ...EXTRACTION.profile, provinceCode: null, cityCode: null, email: "applicant@vera.test" },
       warnings: [],
       fileName: "resume.pdf",
       yearsExperience: 2.5,
@@ -72,6 +73,18 @@ describe("POST /api/applicant/resume/parse", () => {
     );
     expect(extractResume.mock.invocationCallOrder[0]).toBeLessThan(storage.uploadFile.mock.invocationCallOrder[0]);
     expect(queries.some((sql) => sql.includes("insert into public.resume_draft"))).toBe(true);
+  });
+
+  it.each([
+    ["Bulacan", "Malolos", { provinceCode: "0301400000", cityCode: "0301410000" }], // "City of Malolos" in PSGC
+    ["NCR", "Quezon City", { provinceCode: "1300000000", cityCode: "1381300000" }], // NCR → Metro Manila (A10)
+    ["Pampanga", "Angeles City", { provinceCode: "0305400000", cityCode: "0330100000" }], // HUC under its province
+    ["Bulacan", "Baliuag", { provinceCode: "0301400000", cityCode: null }], // old spelling: the applicant picks
+  ])("decision 46: the extracted %s / %s pre-select the PSGC codes", async (province, city, codes) => {
+    extractResume.mockResolvedValue({ ...EXTRACTION, profile: { ...EXTRACTION.profile, province, city } });
+    const res = await upload();
+    expect(res.status).toBe(200);
+    expect(res.body.data.profile).toMatchObject({ province, city, ...codes });
   });
 
   it("removes the previous draft file when a new resume is parsed", async () => {

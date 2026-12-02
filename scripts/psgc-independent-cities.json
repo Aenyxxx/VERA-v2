@@ -1,0 +1,20 @@
+{
+  "1430300000": { "name": "City of Baguio", "province": "1401100000", "provinceName": "Benguet" },
+  "0330100000": { "name": "City of Angeles", "province": "0305400000", "provinceName": "Pampanga" },
+  "0331400000": { "name": "City of Olongapo", "province": "0307100000", "provinceName": "Zambales" },
+  "0431200000": { "name": "City of Lucena", "province": "0405600000", "provinceName": "Quezon" },
+  "1731500000": { "name": "City of Puerto Princesa", "province": "1705300000", "provinceName": "Palawan" },
+  "0631000000": { "name": "City of Iloilo", "province": "0603000000", "provinceName": "Iloilo" },
+  "1830200000": { "name": "City of Bacolod", "province": "1804500000", "provinceName": "Negros Occidental" },
+  "0730600000": { "name": "City of Cebu", "province": "0702200000", "provinceName": "Cebu" },
+  "0731100000": { "name": "City of Lapu-Lapu", "province": "0702200000", "provinceName": "Cebu" },
+  "0731300000": { "name": "City of Mandaue", "province": "0702200000", "provinceName": "Cebu" },
+  "0831600000": { "name": "City of Tacloban", "province": "0803700000", "provinceName": "Leyte" },
+  "0990101000": { "name": "City of Isabela", "province": "1900700000", "provinceName": "Basilan" },
+  "0931700000": { "name": "City of Zamboanga", "province": "0907300000", "provinceName": "Zamboanga del Sur" },
+  "1030500000": { "name": "City of Cagayan De Oro", "province": "1004300000", "provinceName": "Misamis Oriental" },
+  "1030900000": { "name": "City of Iligan", "province": "1003500000", "provinceName": "Lanao del Norte" },
+  "1130700000": { "name": "City of Davao", "province": "1102400000", "provinceName": "Davao del Sur" },
+  "1230800000": { "name": "City of General Santos", "province": "1206300000", "provinceName": "South Cotabato" },
+  "1630400000": { "name": "City of Butuan", "province": "1600200000", "provinceName": "Agusan del Norte" }
+}

@@ -65,6 +65,7 @@ erDiagram
 ```
 *`email_template` (v2, decision 55, migration #18) is keyed by `template_key` = `notification.notification_type`; it has no foreign key to `notification`.*
 *`applicant` gains two attributes in v2 (decision 48, `20261205005000`): `photo_path`, `photo_updated_at`; no new entity or relationship (the file is in the `photos` bucket).*
+*`applicant` gains five more (decision 46, `20261205006000`): `province_code`, `city_code`, `barangay_code`, `barangay`, `zip_code`. The PSGC lists are reference JSON in the API (`apps/api/data/psgc/`), not tables, so no new entity.*
 
 ---
 
@@ -74,7 +75,7 @@ erDiagram
 
 **`user_account`** — one row per Supabase Auth user, created by trigger **only after the email is confirmed**.
 - `role` ∈ `admin | hr | applicant`. Set from `auth.users.raw_app_meta_data.vera_role` (only the service role can write app_metadata). Default `applicant`.
-- `auth_provider` ∈ `email | google`. `full_name` is for staff. *(v2, decision 42: applicants who sign up with the wizard also get it, "First Last" from the sign-up metadata.)*
+- `auth_provider` ∈ `email | google`. `full_name` is for staff. *(v2, decision 42 owner change 2: sign-up sends no names, so applicants' `full_name` stays null, as in v1.)*
 - *v2, decision 42 / A8 (migration `20261205000000_v2_applicant_consent.sql`):* **`talent_pool_opt_in boolean not null default false`**, the applicant's current talent-pool choice (sign-up box, then the My Profile toggle). RANK-05 pool invitations go only to `true`. Existing accounts: false.
 
 **`consent_record`** (v2, decisions 42 / 49 Part B) — append-only consent evidence.
@@ -97,6 +98,10 @@ erDiagram
 **`applicant`** — the confirmed profile. Created only when the applicant confirms the auto-filled card.
 - Fields: names, `suffix`, `contact_number`, `birthdate`, `gender`, `height_cm` (optional), `address_line`, `city` (municipality), `province`, `education_level`.
 - Age: `v_applicant_profile.age`.
+- *v2, decision 46 (migration `20261205006000_v2_applicant_address.sql`):* the address is **`address_line`** (house number / street, typed) + **`province_code`**, **`city_code`**, **`barangay_code`** (PSGC 10-digit codes chosen from the dropdowns) + **`barangay`** (name) + **`zip_code`** (4 digits, typed; check `applicant_zip_code_format`). Index `applicant_city_code_idx` (decision 47 matches vacancy cities on it).
+  - `city`, `province` and `barangay` hold the **names written by the API from the codes** (`apps/api/data/psgc/`, PSA PSGC 3Q 2026); a name sent by the client is ignored.
+  - **`province_code` is VERA's placement, not always a PSGC parent:** for NCR it is the synthetic **`1300000000` "Metro Manila"** (A10); for highly urbanized and other independent cities (18, e.g. Angeles, Cebu City, Lucena, Isabela City) it is the **geographic** province from `scripts/psgc-independent-cities.json` (VERA's owner-approved mapping), although PSGC places those cities outside any province; for the BARMM Special Geographic Area it is `1999900000` "Special Geographic Area (BARMM)". `city_code` and `barangay_code` are always real PSGC codes.
+  - Older profiles have the codes null: the API refuses apply (400 `ADDRESS_INCOMPLETE`) until they are set (A9). **`v_applicant_profile` does not include these columns** (same reason as the photo below): readers join `public.applicant` (apply check, HR review sheet, printable endorsement).
 - *v2, decision 48 (migration `20261205005000_v2_applicant_photo.sql`):* **`photo_path text null`** (the profile photo in the private Storage bucket `photos`, `<applicant_id>/<uuid>.jpg|png`, checked by `applicant_photo_path_format`) and **`photo_updated_at timestamptz null`** (when it was uploaded). Both are null (no photo, initials shown) or both are set (`applicant_photo_set_together`). The API replaces the file first, then the row under a row lock, and removes the old file after COMMIT; the browser only ever gets 10-minute signed URLs. **`v_applicant_profile` does not include these columns** (it expanded `a.*` when it was created and was not recreated): queries that need the photo join `public.applicant` (e.g. the printable endorsement).
 
 **`resume_draft`** — holds an uploaded PDF + svc extraction between *upload & parse* and *confirm*. One row per user, replaced on every parse, deleted on confirm. Used for first setup **and** resume replacement.
@@ -745,6 +750,16 @@ select (select count(*) from information_schema.columns
        (select count(*) from public.applicant where photo_path is not null)                         as with_photo;    -- 0
 ```
 Expected: `2`, `2`, `false/2097152/image/jpeg,image/png`, `0`. After one upload on My Profile, `with_photo` is `1` and Storage shows one file under `photos/<applicant_id>/`; after a replace still one file; after Remove, `0` and no file. **Erasing an applicant by hand** (owner's procedure) must also delete `photos/<applicant_id>/` from Storage.
+
+**Verifying `20261205006000_v2_applicant_address.sql`** (v2, decision 46; approved by the owner Dec 2, 2026). Run it in the SQL Editor **before** starting the new API code: the API reads and writes the address codes. Then run:
+```sql
+select (select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'applicant'
+          and column_name in ('province_code', 'city_code', 'barangay_code', 'barangay', 'zip_code')) as address_cols, -- 5
+       (select count(*) from pg_constraint where conname = 'applicant_zip_code_format')                 as zip_check,    -- 1
+       (select count(*) from pg_indexes where schemaname = 'public' and indexname = 'applicant_city_code_idx') as city_idx, -- 1
+       (select count(*) from public.applicant where city_code is null)                                  as to_complete;  -- = existing applicants
+```
+Expected: `5`, `1`, `1`, and `to_complete` = the number of applicants (no backfill). After a Setup with the new form, the row holds the three codes, the names written from them (e.g. `City of Malolos`, `Bulacan`, the barangay) and the ZIP.
 
 **Checking the document types (decision 29; no migration, read-only)** — run once before the final test:
 ```sql

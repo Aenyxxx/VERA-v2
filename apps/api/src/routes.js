@@ -14,6 +14,7 @@ import { dashboardRouter } from "./modules/dashboard/dashboard.routes.js";
 import { documentRequestsRouter, documentsRouter } from "./modules/documents/documents.routes.js";
 import { endorsementsRouter } from "./modules/endorsements/endorsements.routes.js";
 import { evaluationsRouter } from "./modules/evaluations/evaluations.routes.js";
+import { geoRouter } from "./modules/geo/geo.routes.js";
 import { healthRouter } from "./modules/health/health.routes.js";
 import { adminInterviewsRouter, applicantInterviewsRouter } from "./modules/interviews/interviews.routes.js";
 import { adminInvitationsRouter } from "./modules/invitations/invitations.routes.js";
@@ -33,6 +34,7 @@ export const routes = Router();
 routes.use("/health", healthRouter); // public
 routes.use("/me", meRouter);
 routes.use("/notifications", authenticate, requireRole(...Object.values(ROLES)), notificationsRouter); // every role, own feed only
+routes.use("/geo", authenticate, requireRole(...Object.values(ROLES)), geoRouter); // decision 46: PSGC lists, any signed-in role
 
 // Applicant area (TRD §6.2)
 const applicant = Router();

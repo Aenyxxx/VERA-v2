@@ -31,6 +31,9 @@ ls-venv/
 
 #data
 data/
+# decision 46: the PSGC reference JSON is committed; the PSA source CSV is not
+!/apps/api/data/
+scripts/psgc-source/
 
 
 # Shared editor settings (VERA-ALGO highlighting)

@@ -507,3 +507,20 @@ describe("decision 48: photos on the screening views", () => {
     expect(signedUrls).not.toHaveBeenCalled();
   });
 });
+
+describe("decision 46: the review sheet address", () => {
+  it("adds the barangay and ZIP from applicant (the view has no address codes); null for a profile not yet completed", async () => {
+    appRow = hrApp({ barangay: "Sabang", zipCode: "3006", city: "City of Baliwag" });
+    let res = await hr("get", `/api/admin/applications/${APP_ID}`);
+    expect(res.body.data.applicant).toMatchObject({
+      addressLine: "1 Rizal St", barangay: "Sabang", city: "City of Baliwag", province: "Bulacan", zipCode: "3006",
+    });
+    const [sql] = pool.query.mock.calls.find(([q]) => q.includes("join public.v_applicant_profile p"));
+    expect(sql).toContain("join public.applicant pa on pa.applicant_id = a.applicant_id");
+    expect(sql).toContain('pa.barangay, pa.zip_code as "zipCode"');
+
+    appRow = hrApp();
+    res = await hr("get", `/api/admin/applications/${APP_ID}`);
+    expect(res.body.data.applicant).toMatchObject({ barangay: null, zipCode: null });
+  });
+});
