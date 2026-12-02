@@ -304,17 +304,17 @@ describe("Setup page", () => {
     });
   });
 
-  it("decision 42: the names and mobile typed at sign-up pre-fill the card (they win over the resume reader)", async () => {
+  it("decision 42 owner change 2: no sign-up pre-fill; even with names and mobile in the metadata, the card shows the resume's values", async () => {
     auth.session = { user: { id: "u1", user_metadata: { first_name: "Ana", last_name: " Cruz ", mobile: "0918 555 0101" } } };
     try {
       api.post.mockResolvedValueOnce(PARSED);
       const user = userEvent.setup();
       renderSetup();
       await user.upload(screen.getByLabelText("Choose a PDF file"), resumePdf());
-      expect(await screen.findByLabelText("First name")).toHaveValue("Ana");
-      expect(screen.getByLabelText("Last name")).toHaveValue("Cruz");
-      expect(screen.getByLabelText("Contact number")).toHaveValue("0918 555 0101");
-      expect(screen.getByLabelText("Municipality / city")).toHaveValue("Baliuag"); // the rest still from the resume
+      expect(await screen.findByLabelText("First name")).toHaveValue("JUAN");
+      expect(screen.getByLabelText("Last name")).toHaveValue("DELA CRUZ");
+      expect(screen.getByLabelText("Contact number")).toHaveValue("0917-123-4567");
+      expect(screen.getByLabelText("Municipality / city")).toHaveValue("Baliuag");
     } finally {
       auth.session = { user: { id: "u1" } };
     }

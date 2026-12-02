@@ -1,22 +1,20 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { PRIVACY_NOTICE, TERMS } from "@vera/shared";
-import { Loader2, LockKeyhole, Mail, Phone } from "lucide-react";
+import { LockKeyhole, Mail } from "lucide-react";
 import { useState } from "react";
-import { Controller, useForm } from "react-hook-form";
+import { useForm } from "react-hook-form";
 
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { FieldError } from "@/components/shared/FieldError";
-import { useConfirmedSubmit } from "@/components/shared/useConfirmedSubmit";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { supabase } from "@/lib/supabase";
-import { cn } from "@/lib/utils";
 
-import { consentSchema, detailsSchema, PASSWORD_RULE } from "./schemas";
-import { PRIVACY_CONSENT, SIGN_UP_STEPS, signUpPayload, TALENT_POOL_CONSENT, TERMS_CONSENT } from "./signUp";
+import { PASSWORD_RULE, signUpSchema } from "./schemas";
+import { PRIVACY_CONSENT, signUpPayload, TALENT_POOL_CONSENT, TERMS_CONSENT } from "./signUp";
 import { VerifyCodeStep } from "./VerifyCodeStep";
 
 // Decorative icon inside the start of an input (design 01).
@@ -31,38 +29,6 @@ function messageFor(error) {
   }
   if (/password/i.test(error.message)) return error.message;
   return "We couldn't create your account. Please try again.";
-}
-
-function Stepper({ step }) {
-  return (
-    <ol aria-label="Sign-up steps" className="mb-6 flex items-start justify-between gap-2">
-      {SIGN_UP_STEPS.map((label, index) => {
-        const number = index + 1;
-        const state = number < step ? "done" : number === step ? "current" : "next";
-        return (
-          <li
-            key={label}
-            aria-current={state === "current" ? "step" : undefined}
-            className="flex flex-1 flex-col items-center gap-1.5 text-center"
-          >
-            <span
-              className={cn(
-                "flex size-8 items-center justify-center rounded-full font-heading text-body font-bold",
-                state === "current" && "bg-primary text-primary-foreground ring-4 ring-primary-soft",
-                state === "done" && "bg-primary-soft text-primary",
-                state === "next" && "bg-surface-subtle text-muted-foreground",
-              )}
-            >
-              {number}
-            </span>
-            <span className={cn("text-label-sm", state === "current" ? "font-semibold text-heading" : "text-muted-foreground")}>
-              {label}
-            </span>
-          </li>
-        );
-      })}
-    </ol>
-  );
 }
 
 function TextField({ id, label, error, hint, icon: Icon, register, ...props }) {
@@ -93,34 +59,23 @@ function TextField({ id, label, error, hint, icon: Icon, register, ...props }) {
   );
 }
 
-/** Step 1: names, email, mobile and password. Nothing is sent yet. */
-function DetailsStep({ defaultValues, onNext }) {
+/**
+ * The sign-up form (owner change 2, Dec 2, 2026: email and password only, as in v1; names and the contact number are
+ * typed in Setup). Create account opens the consent pop-up; nothing is sent yet.
+ */
+function DetailsForm({ defaultValues, onNext }) {
   const {
     register,
     handleSubmit,
     formState: { errors },
   } = useForm({
-    resolver: zodResolver(detailsSchema),
-    defaultValues: defaultValues ?? { firstName: "", lastName: "", email: "", mobile: "", password: "", confirmPassword: "" },
+    resolver: zodResolver(signUpSchema),
+    defaultValues: defaultValues ?? { email: "", password: "", confirmPassword: "" },
   });
 
   return (
     <form noValidate onSubmit={handleSubmit(onNext)} className="flex flex-col gap-4">
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <TextField id="firstName" label="First name" autoComplete="given-name" register={register("firstName")} error={errors.firstName?.message} />
-        <TextField id="lastName" label="Last name" autoComplete="family-name" register={register("lastName")} error={errors.lastName?.message} />
-      </div>
       <TextField id="email" label="Email address" type="email" autoComplete="email" icon={Mail} register={register("email")} error={errors.email?.message} />
-      <TextField
-        id="mobile"
-        label="Mobile number"
-        type="tel"
-        autoComplete="tel"
-        icon={Phone}
-        hint="Used only for application updates."
-        register={register("mobile")}
-        error={errors.mobile?.message}
-      />
       <TextField
         id="password"
         label="Password"
@@ -141,7 +96,7 @@ function DetailsStep({ defaultValues, onNext }) {
         error={errors.confirmPassword?.message}
       />
       <Button type="submit" className="mt-2 w-full">
-        Continue
+        Create account
       </Button>
     </form>
   );
@@ -168,123 +123,114 @@ function LegalText({ doc, label }) {
   );
 }
 
-function ConsentBox({ control, name, error, children }) {
+function ConsentBox({ checked, onChange, children }) {
   return (
-    <Controller
-      control={control}
-      name={name}
-      render={({ field }) => (
-        <div className="flex flex-col gap-1.5">
-          <Label className="items-start gap-3 py-1 font-normal leading-normal">
-            <Checkbox
-              className="mt-0.5"
-              checked={field.value}
-              onCheckedChange={(checked) => field.onChange(checked === true)}
-              aria-invalid={Boolean(error)}
-            />
-            <span>{children}</span>
-          </Label>
-          {error && <FieldError id={`${name}-error`} message={error} />}
-        </div>
-      )}
-    />
+    <Label className="items-start gap-3 py-1 font-normal leading-normal">
+      <Checkbox className="mt-0.5" checked={checked} onCheckedChange={(next) => onChange(next === true)} />
+      <span>{children}</span>
+    </Label>
   );
 }
 
-/** Step 2: the notice and the terms (tabs), two required agreements, the optional talent pool; Create account asks first. */
-function ConsentStep({ details, onBack, onCreated }) {
-  const [formError, setFormError] = useState("");
-  const [creating, setCreating] = useState(false);
-  const {
-    control,
-    handleSubmit,
-    formState: { errors },
-  } = useForm({ resolver: zodResolver(consentSchema), defaultValues: { privacy: false, terms: false, talentPool: false } });
+const NO_CONSENT = { privacy: false, terms: false, talentPool: false };
 
-  const confirm = useConfirmedSubmit(async (consent) => {
-    setFormError("");
+/**
+ * Owner change to decision 42 (Dec 2, 2026): the "Data Privacy Notice and Consent" pop-up (a bottom sheet on phones).
+ * It is the decision 49 confirmation: Agree and continue stays disabled until the privacy and terms boxes are ticked,
+ * then signs up once; Cancel sends nothing and leaves the form filled. The boxes start unticked each time it opens.
+ */
+function ConsentDialog({ details, open, onClose, onCreated }) {
+  const [consent, setConsent] = useState(NO_CONSENT);
+  const [creating, setCreating] = useState(false);
+  const [error, setError] = useState("");
+  const tick = (name) => (value) => setConsent((current) => ({ ...current, [name]: value }));
+
+  async function agree() {
+    setError("");
     setCreating(true);
-    const { error } = await supabase.auth.signUp(signUpPayload(details, consent));
+    const { error: failure } = await supabase.auth.signUp(signUpPayload(details, consent));
     setCreating(false);
     // An already-registered email also lands here without an error, so the form never reveals who has an account.
-    if (error) setFormError(messageFor(error));
-    else onCreated(details.email);
-  });
+    if (failure) setError(messageFor(failure));
+    else onCreated();
+  }
 
   return (
-    <>
-      <form noValidate onSubmit={handleSubmit(confirm.ask)} className="flex flex-col gap-4">
-        {formError && (
-          <p role="alert" className="rounded-md bg-error-soft px-3 py-2 text-body text-error">
-            {formError}
-          </p>
-        )}
-        <Tabs defaultValue="privacy" className="min-w-0">
-          <TabsList aria-label="Legal texts">
-            <TabsTrigger value="privacy">Data Privacy Notice</TabsTrigger>
-            <TabsTrigger value="terms">Terms and Conditions</TabsTrigger>
-          </TabsList>
-          <TabsContent value="privacy">
-            <LegalText doc={PRIVACY_NOTICE} label="Data Privacy Notice" />
-          </TabsContent>
-          <TabsContent value="terms">
-            <LegalText doc={TERMS} label="Terms and Conditions" />
-          </TabsContent>
-        </Tabs>
-
-        <ConsentBox control={control} name="privacy" error={errors.privacy?.message}>
+    <ConfirmDialog
+      open={open}
+      onOpenChange={(next) => {
+        if (next || creating) return; // closing is ignored while the account is being created
+        setConsent(NO_CONSENT);
+        setError("");
+        onClose();
+      }}
+      title="Data Privacy Notice and Consent"
+      description={`Read the notice and the terms. When you agree, we send a 6-digit code to ${details?.email ?? "your email"} to verify it.`}
+      confirmLabel="Agree and continue"
+      pending={creating}
+      confirmDisabled={!(consent.privacy && consent.terms)}
+      error={error}
+      onConfirm={agree}
+    >
+      <Tabs defaultValue="privacy" className="min-w-0">
+        <TabsList aria-label="Legal texts">
+          <TabsTrigger value="privacy">Data Privacy Notice</TabsTrigger>
+          <TabsTrigger value="terms">Terms and Conditions</TabsTrigger>
+        </TabsList>
+        <TabsContent value="privacy">
+          <LegalText doc={PRIVACY_NOTICE} label="Data Privacy Notice" />
+        </TabsContent>
+        <TabsContent value="terms">
+          <LegalText doc={TERMS} label="Terms and Conditions" />
+        </TabsContent>
+      </Tabs>
+      <div className="flex flex-col gap-1">
+        <ConsentBox checked={consent.privacy} onChange={tick("privacy")}>
           {PRIVACY_CONSENT}
         </ConsentBox>
-        <ConsentBox control={control} name="terms" error={errors.terms?.message}>
+        <ConsentBox checked={consent.terms} onChange={tick("terms")}>
           {TERMS_CONSENT}
         </ConsentBox>
-        <ConsentBox control={control} name="talentPool">
+        <ConsentBox checked={consent.talentPool} onChange={tick("talentPool")}>
           {TALENT_POOL_CONSENT} <span className="text-muted-foreground">(Optional. You can change this later.)</span>
         </ConsentBox>
-
-        <div className="mt-2 flex flex-col-reverse gap-3 sm:flex-row">
-          <Button type="button" variant="secondary" className="sm:flex-1" onClick={onBack} disabled={creating}>
-            Back
-          </Button>
-          <Button type="submit" className="sm:flex-1" disabled={creating}>
-            {creating && <Loader2 className="animate-spin" aria-hidden="true" />}
-            Create account
-          </Button>
-        </div>
-      </form>
-      <ConfirmDialog
-        {...confirm.confirmProps}
-        title="Create your account?"
-        description={`We send a 6-digit code to ${details.email}. Enter it on the next step to verify your email.`}
-        confirmLabel="Create account"
-      />
-    </>
+      </div>
+    </ConfirmDialog>
   );
 }
 
 /**
- * Applicant sign-up wizard (decisions 41 and 42, mockup p1): 1 Your details · 2 Privacy notice and consent ·
- * 3 Verify your email (a 6-digit code, no link). The account (user_account) is created only once the code is verified
- * (DB trigger), which also stores the consent evidence (consent_record). Old confirmation links still open /auth/callback.
+ * Applicant sign-up (decisions 41 and 42; owner changes Dec 2, 2026: like v1 plus a consent pop-up): one form (email
+ * and password) → Create account opens the Data Privacy Notice and Consent pop-up (the decision 49 confirmation) →
+ * Agree and continue signs up and shows the 6-digit code screen (no link). The account (user_account) is created only once the code is
+ * verified (DB trigger), which also stores the consent evidence (consent_record). Old confirmation links still open
+ * /auth/callback.
  */
 export function SignUpForm() {
-  const [step, setStep] = useState(1);
   const [details, setDetails] = useState(null);
+  const [consenting, setConsenting] = useState(false);
+  const [verifying, setVerifying] = useState(false);
+
+  if (verifying) return <VerifyCodeStep email={details.email} onStartOver={() => setVerifying(false)} />;
 
   return (
     <div>
-      <Stepper step={step} />
-      {step === 1 && (
-        <DetailsStep
-          defaultValues={details}
-          onNext={(values) => {
-            setDetails(values);
-            setStep(2);
-          }}
-        />
-      )}
-      {step === 2 && <ConsentStep details={details} onBack={() => setStep(1)} onCreated={() => setStep(3)} />}
-      {step === 3 && <VerifyCodeStep email={details.email} onStartOver={() => setStep(1)} />}
+      <DetailsForm
+        defaultValues={details}
+        onNext={(values) => {
+          setDetails(values);
+          setConsenting(true);
+        }}
+      />
+      <ConsentDialog
+        details={details}
+        open={consenting}
+        onClose={() => setConsenting(false)}
+        onCreated={() => {
+          setConsenting(false);
+          setVerifying(true);
+        }}
+      />
     </div>
   );
 }

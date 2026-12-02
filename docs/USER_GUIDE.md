@@ -46,17 +46,17 @@ Client companies are **not** users. HR records what the client says (final inter
 - **Log in** page: **Email address**, **Password**, **Remember me**, then **Log in**.
   - With **Remember me** ticked, the browser keeps you signed in after it is closed; otherwise you are signed out when the browser closes.
   - Wrong details show "Incorrect email or password."
-- **Applicants** create their own account in **3 steps** (v2, decisions 41 / 42):
-  1. **Your details:** First name, Last name, Email address, **Mobile number** (required; "Used only for application updates."), Password, Confirm password → **Continue**.
-  2. **Privacy notice and consent:**
+- **Applicants** create their own account with **one form, a consent pop-up and an email code** (v2, decisions 41 / 42; owner change Dec 2, 2026):
+  1. **The form:** Email address, Password, Confirm password → **Create account** (as in v1; the names and the contact number are entered later in Setup). Missing or wrong fields show their message and nothing opens.
+  2. **The "Data Privacy Notice and Consent" pop-up** (a bottom sheet on phones):
      - Read the **Data Privacy Notice** and the **Terms and Conditions** (tabs, version 1.0).
      - Tick both required boxes; tick **Keep my profile in the talent pool for future job openings** if you want job invitations (optional).
-     - **Create account** → "Create your account?" → **Create account**.
+     - **Agree and continue** (it works only once both required boxes are ticked) creates the account and sends the code. **Cancel** closes the pop-up without sending anything; the form keeps what you typed.
   3. **Verify your email:**
      - Enter the **6-digit code** from the email, then **Verify**. If it is not in the inbox, check the spam folder.
-     - **Resend code** works 60 s after each send. **Wrong email? Start over** goes back to step 1.
+     - **Resend code** works 60 s after each send. **Wrong email? Start over** goes back to the form, still filled in.
 
-  After verifying, the applicant is signed in and goes to Setup, where the typed names and mobile number are already filled in. Old confirmation links (accounts created before v2) still work.
+  After verifying, the applicant is signed in and goes to Setup, where VERA fills the profile from the resume (names, contact number and the rest) for the applicant to check; the contact number is required. Old confirmation links (accounts created before v2) still work.
 - **Profile photo (v2, decision 48):** a clear, front-facing photo with a plain background; it appears on the endorsement packet and the printable endorsement the client receives, and HR sees it next to your name. VERA turns the photo upright and removes the camera and location data before uploading it (it is saved as a JPG). Wrong type, over 2 MB or under 400 × 400 px: the message says which, and nothing is sent.
 - **Talent pool choice (A8):** My Profile → **Talent pool** shows the choice; changing it asks first. Only applicants who keep it on get job invitations from the applicant pool when a new job is published; applying to jobs yourself is not affected.
 - **Contact number:** required when the profile is confirmed or saved (v2). An older profile without one still opens; the next save asks for it.

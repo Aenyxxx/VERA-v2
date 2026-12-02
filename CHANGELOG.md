@@ -68,6 +68,8 @@ v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`
   - Nothing new is sent or stored; Part B (API + `consent_record`) comes with decision 42.
 
 ### Changed
+- Decision 42, owner change 2 (v2, Dec 2, 2026): the sign-up form asks only **email and password** (as v1; names and contact number are entered in Setup, contact number still required on save). The metadata carries only the consent evidence (no `full_name`, `first_name`, `last_name`, `mobile`; `user_account.full_name` stays null as in v1). Setup no longer pre-fills from sign-up. Web only; no API / DB / trigger / DFD change.
+- Decision 42, owner change (v2, Dec 2, 2026): sign-up is **one form plus a "Data Privacy Notice and Consent" pop-up** (tabs, privacy and terms required, talent pool optional; **Agree and continue** / **Cancel**), then the 6-digit code screen. The pop-up replaces the wizard's step 2 and the "Create your account?" confirm (it is the decision 49 confirmation). Same Supabase payload; web only, no API / DB / DFD change.
 - Decision 60 (v2, Dec 2, 2026): **full-width layout**. The shell's 1440px content cap is removed from main and the footer (`max-w-content` and the `--container-content` token are gone), and the vacancy form page loses its own `max-w-5xl`. The applicant job description keeps a readable measure (`max-w-prose`). Setup, the auth cards, print pages and dialogs keep their widths. Web only: no API, DB or behaviour change. Rules in UI_REDESIGN §6.
 
 ### Fixed

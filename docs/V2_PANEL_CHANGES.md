@@ -107,17 +107,19 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 
 **Status: Built (Dec 2, 2026).**
 - **Wizard** (`SignUpForm.jsx`), steps 1–3:
-  - **Step 1:** names, email, **mobile (required, owner)** and password.
-  - **Step 2:** Data Privacy Notice / Terms tabs with versions; privacy + terms required; talent pool optional.
-  - **Create account** asks first (49). The metadata holds `full_name` (owner: `user_account.full_name`), `first_name`, `last_name`, `mobile`, and `consent` (accepted flags, versions, sha-256 hashes, opt-in, user agent).
+  - **Step 1:** names, email, **mobile (required, owner)** and password. *(Superseded by owner change 2: email and password only.)*
+  - **Step 2:** Data Privacy Notice / Terms tabs with versions; privacy + terms required; talent pool optional. *(Now the pop-up, owner change 1.)*
+  - **Create account** asks first (49). The metadata holds `full_name` (owner: `user_account.full_name`), `first_name`, `last_name`, `mobile`, and `consent` (accepted flags, versions, sha-256 hashes, opt-in, user agent). *(Owner change 2: only `consent` now.)*
   - **Step 3:** the code (41).
 - **Texts:** `packages/shared/src/legal.js` holds `PRIVACY_NOTICE` (p1 verbatim), `TERMS` (**drafted from VERA's rules; owner to review**) and `DECLARATION`, each v1.0 with a hash pinned by `apps/api/tests/legal.test.js`.
 - **Migration:** `20261205000000_v2_applicant_consent.sql` (owner yes). Existing accounts: opt-in false, no consent rows.
-- **Setup** pre-fills first / last name and the contact number from the metadata.
+- **Setup** pre-fills first / last name and the contact number from the metadata. *(Removed by owner change 2.)*
 - **Talent pool:**
   - My Profile **Talent pool** card + `PATCH /api/applicant/consents/talent-pool` (consent row each change); `/api/me` returns `talentPoolOptIn`.
   - **RANK-05 skips applicants who did not opt in** (A8, first check, re-checked under the lock).
 - **Owner change (Dec 2, 2026):** the profile's **contact number is required** on every save (Setup confirm, profile save; 7–20 characters). Older rows without one still load.
+- **Owner change (Dec 2, 2026), sign-up layout:** one sign-up form (no stepper); **Create account** opens the **Data Privacy Notice and Consent** pop-up (`ConfirmDialog`, a bottom sheet on phones: the two tabs, the two required boxes, the optional talent pool; **Agree and continue**, disabled until both required boxes are ticked, and **Cancel**, which sends nothing and keeps the form filled). The pop-up replaces step 2 and the "Create your account?" confirm (it is the decision 49 confirmation); then the code screen (41). Same `signUp` payload; no API, database, trigger or DFD change.
+- **Owner change 2 (Dec 2, 2026), sign-up fields:** the sign-up form asks only **Email, Password, Confirm password** (as v1; same password rule and mismatch check); the names and the contact number are entered in **Setup**, as in v1 (the contact number stays required on save). The metadata carries only the `consent` object (no `full_name` / `first_name` / `last_name` / `mobile`), so `user_account.full_name` stays null as in v1; Setup no longer pre-fills from sign-up (`withSignUpDetails` no longer used; `features/profile/signUpDetails.js` to be deleted). Amends A25 (mobile at sign-up). Pop-up, code screen and consent evidence unchanged; no API, database, trigger or DFD change.
 
 **Current state**
 - One form: email, password, confirm password, one consent checkbox (`SignUpForm.jsx:159-160`, "Data Privacy Act of 2012 (RA 10173)"); zod `features/auth/schemas.js:6-20` (`consent: z.literal(true)`). The consent time goes only into Supabase `user_metadata.privacy_consent_at` (`SignUpForm.jsx:50-57`); nothing in an app table. No Terms page. Names and mobile are typed later in Setup (`pages/applicant/Setup.jsx`).

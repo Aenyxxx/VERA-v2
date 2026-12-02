@@ -11,7 +11,6 @@ import { useConfirmProfile, useParseResume, useUploadProfilePhoto } from "@/feat
 import { initials } from "@/features/profile/initials";
 import { ProfileForm } from "@/features/profile/ProfileForm";
 import { ProfilePhotoPicker } from "@/features/profile/ProfilePhotoPicker";
-import { withSignUpDetails } from "@/features/profile/signUpDetails";
 import { useAuth } from "@/hooks/useAuth";
 import { useMe } from "@/hooks/useMe";
 import { cn } from "@/lib/utils";
@@ -48,7 +47,7 @@ export default function Setup() {
   const uploadPhoto = useUploadProfilePhoto();
   const [parsed, setParsed] = useState(null);
   const [photo, setPhoto] = useState(null); // the prepared photo (Blob) or null
-  const profile = parsed ? withSignUpDetails(parsed.profile, session?.user?.user_metadata) : null;
+  const profile = parsed?.profile ?? null; // filled from the resume only (decision 42 owner change 2: no sign-up pre-fill)
 
   function startOver() {
     setParsed(null);
