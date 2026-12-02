@@ -340,6 +340,18 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 
 ### 50 — Skills bank: categories, aliases, applicant counts, unmapped resume terms; vacancy skills chosen from the bank (p7, p14)
 
+**Status: Part A built (Dec 2, 2026); Part B with decision 44.**
+- **Migration:** `20261206000000_v2_skills_bank.sql` (#20a, owner yes): `skill_category`, `skill`, `skill_alias`, `job_vacancy_skill` (unique names / wording ignoring case, a used skill cannot be deleted, named FK `job_vacancy_skill_skill_fk`, RLS). No seed rows. **No `audit_log`** (owner: stays planned for 54 / 55).
+- **Skills Bank page** `/admin/skills` (nav item before Recruitment Reports, A13; HR and admin, A14):
+  - tiles Skills in the bank · Categories · Vacancies using them · Vacancies not linked to the bank;
+  - table Skill (+ "Also read as") · Category · **Used by vacancies** (until job roles exist, 51) · Status · Edit; search (name or wording), category and status filters, server paging;
+  - side panel: name, category (or a new one), "Also read as" chips, the vacancies using it; Save asks first; **Delete only when unused, else Deactivate / Activate**;
+  - **Import list** (CSV `skill, category, aliases`; wordings split by `;` or `|`): preview of every line (new skill, new wording, already in the bank, skipped with the reason), then import after a confirm; lines with a problem are skipped.
+- **Rules (API, ignoring case, under one advisory lock):** skill names unique; wording unique across the bank; wording is never a skill name (its own included); a skill is never named like existing wording.
+- **Vacancy form:** Required skills = **clickable chips from the bank** (owner): with an empty search every active skill shows grouped by category (click adds, click again removes); typing searches name or wording; chosen skills in order above; "+ Add a skill to the bank" opens the panel. The API writes `required_skills` from the names, one per line, so **the svc input and the scores are unchanged** (no algorithm change). Locked after publishing as before. A vacancy made before the bank shows **"Not linked to the bank"** with its typed text (a draft picks from the bank before saving).
+- **`seed:demo`:** adds "Retail" + the 8 demo skills (insert-only) and links newly created demo vacancies (identical `required_skills` text).
+- **Part B (with 44, not built):** `applicant_skill`, `unmapped_skill_term`, MAT-06 alias mapping in matching, the Applicants / Talent pool columns and tiles, "Applicants with this skill", Review terms, the job-role filter (51).
+
 **Current state**: vacancy skills are typed text, one per line: `job_vacancy.required_skills text not null` (`initial_schema.sql:289`), form `VacancyForm.jsx:160` ("One skill per line."); svc splits on commas/lines (MAT-01, `algorithm.py:127-147`); EXT-02 standardizes a 7-entry map (`apps/svc/app/standardizers/resume.py`). No skill table, no applicant skill list.
 
 **Changes**
@@ -651,7 +663,7 @@ New dependencies to approve: `pytesseract`, `Pillow`, `python-docx` (svc) · `@d
 | 47 Vacancy cities + location prescreen + job filters | M | yes | 46, 51 |
 | 48 Profile photo — **built (Dec 2, 2026)** | S | yes (`20261205005000_v2_applicant_photo.sql`) | 49 |
 | 49 Confirm on every submit + declaration — **Part A and Part B built (Dec 2, 2026)** | M | uses 42's table (Part B) | 42 |
-| 50 Skills bank + alias mapping | L | yes | — |
+| 50 Skills bank + alias mapping — **Part A built (Dec 2, 2026); Part B with 44** | L | yes (`20261206000000_v2_skills_bank.sql`; Part B in #20b) | — |
 | 51 Job roles, templates, past postings | M | yes | 50, 52 |
 | 52 Reapply rules | M | yes | 51 |
 | 53 Google Calendar + Meet + settings | L | yes | 55, 49 |
@@ -678,7 +690,8 @@ Each file needs the owner's yes before it is written; the owner applies it in th
 | 19b | `20261205005000_v2_applicant_photo.sql` (**written Dec 2, 2026; owner yes**) | `applicant.photo_path`, `applicant.photo_updated_at` (checks: path format, set together); new private bucket `photos` (2 MB, jpeg/png) | Day 2 (48) |
 | 19c | `20261205006000_v2_applicant_address.sql` (**written Dec 2, 2026; owner yes**) | `applicant.province_code, city_code, barangay_code, barangay, zip_code` (ZIP check `^[0-9]{4}$`), index `applicant_city_code_idx` | Day 2 (46) |
 | 19d | `20261205010000_v2_applicant_data.sql` (planned; sorts after 19a–19c; the photo parts moved to 19b, the address parts to 19c) | enum `data_version_kind`; `applicant.current_data_version_id`; `employment_history`; `employment_gap_note`; `applicant_data_version` (+ v1 backfill); `application.data_version_id`; `resume_extraction.extraction_source, ocr_confidence`; bucket `resumes` mime types | Days 2–5 |
-| 20 | `20261206000000_v2_vacancy_catalog.sql` | `skill_category`, `skill`, `skill_alias`, `job_vacancy_skill`, `applicant_skill`, `unmapped_skill_term`; `job_role`, `vacancy_template`, `vacancy_template_skill`; `job_vacancy.job_role_id, created_from_template_id`; `job_vacancy_city`; enums `reapply_wait_unit`, `reapply_scope`, `reapply_counts_from`; `company_reapply_rule`; `job_vacancy.reapply_*` (6 columns, defaults = today's rule); `reapply_exception`; `competency_section.default_weight` (+ backfill A 30 / B 30 / C 40, A32); `competency_rating.competency_label` (+ backfill, then not null); `audit_log` (moved from #18); `system_setting` row `default_reapply_rule` (moved from #18) | Days 3–6 |
+| 20a | `20261206000000_v2_skills_bank.sql` (**written Dec 2, 2026; owner yes**) | `skill_category`, `skill`, `skill_alias`, `job_vacancy_skill` (decision 50 Part A; no seed rows, no `audit_log`) | Day 3 (50 Part A) |
+| 20b | `20261206010000_v2_vacancy_catalog.sql` (planned; renamed so it sorts after 20a) | `applicant_skill`, `unmapped_skill_term` (50 Part B); `job_role`, `vacancy_template`, `vacancy_template_skill`; `job_vacancy.job_role_id, created_from_template_id`; `job_vacancy_city`; enums `reapply_wait_unit`, `reapply_scope`, `reapply_counts_from`; `company_reapply_rule`; `job_vacancy.reapply_*` (6 columns, defaults = today's rule); `reapply_exception`; `competency_section.default_weight` (+ backfill A 30 / B 30 / C 40, A32); `competency_rating.competency_label` (+ backfill, then not null); `audit_log` (moved from #18); `system_setting` row `default_reapply_rule` (moved from #18) | Days 3–6 |
 | 21 | `20261208000000_v2_interviews.sql` | `google_calendar_connection`; `interview_schedule.calendar_event_id, meeting_link_source, calendar_synced_at, reminders_minutes`; `system_setting` rows `calendar_settings`, `interview_default_reminders` (moved from #18) (`saved_report` removed by the cut line, A24) | Day 7 |
 | 22 | `20261208010000_v2_client_accounts.sql` | `company_user`; `company.requires_client_approval`; enum `client_approval_status`; `job_vacancy.client_approval_status, client_approval_requested_at, client_approved_at, client_approved_by, client_rejection_reason` (needs #17 committed) | Day 8 |
 
@@ -692,7 +705,7 @@ Each day = one or more tasks (plan → approval → build → tests → lint →
 |---|---|---|
 | 1 | **Foundations**: 60 full width; 61 shell part (bottom tab bar, sheet variant of ConfirmDialog, `100dvh`); 49 shared `useConfirmedSubmit` + `DeclarationDialog` and the confirm on every existing form; 55 core (outbox in `notify()`, Gmail SMTP mailer via nodemailer (A7), worker, footer, templates seeded) | #18 |
 | 2 | 41 + 42 sign-up wizard, OTP, consent evidence (**built Dec 2, 2026**, with 49 Part B); 48 profile photo (**built Dec 2, 2026**); 46 PSGC address (data files + geo API + form; **built Dec 2, 2026**) | #19a, #19b, #19c (written), #19d |
-| 3 | 50 skills bank (+ MAT-06 mapping, import); 51 job roles + templates + past postings; settings page shell (tabs) | #20 |
+| 3 | 50 skills bank (+ MAT-06 mapping, import; **Part A built Dec 2, 2026**, MAT-06 with 44); 51 job roles + templates + past postings; settings page shell (tabs) | #20a (written), #20b |
 | 4 | 47 vacancy cities + RANK-01 location + applicant job filters; 52 reapply rules (RANK-06, settings tab, vacancy fields, early reapply) | — |
 | 5 | 43 svc multi-format extraction (EXT-05 OCR, EXT-06 DOCX) + capture check screen (OCR moves to Day 9 morning if the Tesseract setup slips, A24); 45 svc work-history extraction (EXT-07) | — |
 | 6 | 44 review extracted data, versions, diff, HR resume history, recompute before interview; 45 employment history page | — |

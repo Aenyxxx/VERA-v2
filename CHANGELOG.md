@@ -16,6 +16,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`f119a32` in this repository's history, Oct 27, 2026). Everything from **[Unreleased]** below downward is v1; v2 changes go in this section.
 
 ### Database
+- Decision 50 Part A (v2, Dec 2, 2026; owner yes): migration `20261206000000_v2_skills_bank.sql` (#20a).
+  - New tables `skill_category`, `skill` (active / inactive), `skill_alias` ("Also read as"), `job_vacancy_skill` (a vacancy's skills, ordered); names and wording unique ignoring case; a used skill cannot be deleted (`job_vacancy_skill_skill_fk`); RLS on, no policies; no seed rows.
+  - **Not yet applied:** the owner runs it in the SQL Editor before starting the new API code.
+  - ERD: 4 new entities.
 - Decision 46 (v2, Dec 2, 2026; owner yes): migration `20261205006000_v2_applicant_address.sql` (#19c).
   - `applicant.province_code`, `city_code`, `barangay_code` (PSGC codes; Metro Manila = `1300000000`), `barangay` (name), `zip_code` (check `^[0-9]{4}$`); index `applicant_city_code_idx`. No backfill (older profiles complete the address before their next apply).
   - **Not yet applied:** the owner runs it in the SQL Editor before starting the new API code.
@@ -39,6 +43,11 @@ v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`
   - ERD: entity `email_template`, attribute `notification.email_attempts`.
 
 ### Added
+- Decision 50 Part A (v2, Dec 2, 2026): **Skills Bank** (p7, p14; A13, A14).
+  - Page `/admin/skills` (HR and admin): tiles, list with search / category / status filters and paging, skill side panel (wording chips, Save asks first, Delete only when unused else Deactivate), **Import list** (CSV with a line-by-line preview).
+  - API `/api/admin/skills` (+ `/summary`, `/options`, `/:id`, `/:id/status`, `/import/preview`, `/import`) and `/api/admin/skill-categories`; names and wording unique ignoring case, wording never a skill name, checked under one lock.
+  - Vacancy form: **Required skills = clickable chips from the bank**, grouped by category, with search and "+ Add a skill to the bank"; the API takes `skillIds` and writes `required_skills` from the names (matching input and scores unchanged). Older vacancies show "Not linked to the bank".
+  - `seed:demo` adds the demo skills (insert-only). Part B (MAT-06 mapping, applicant counts, unmapped terms) comes with decision 44.
 - Decision 46 (v2, Dec 2, 2026): **PSGC address** (A9, A10).
   - Setup and My Profile: House number / street, then **Province → City / municipality → Barangay** dropdowns (whole Philippines; NCR = Metro Manila; independent cities under their geographic province) and a typed **4-digit ZIP code**. The resume's province / city pre-select the dropdowns.
   - Data: PSA PSGC 3Q 2026 (published 30 Sep 2026) built by `scripts/build-psgc.mjs` into `apps/api/data/psgc/` (84 provinces, 1,642 cities / municipalities, 42,010 barangays); `scripts/psgc-independent-cities.json` (18 cities, owner-approved).

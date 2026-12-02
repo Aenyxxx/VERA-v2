@@ -1,6 +1,6 @@
 // Vacancy form (FR-VAC-01, BR-01..03). Mirrors apps/api/src/modules/vacancies/vacancies.schemas.js.
 // Inputs hold strings; the transforms produce the API payload. Weights are kept per section code (A, B, C; S9b).
-import { EDUCATION_LEVELS, GENDER_REQUIREMENT, SECTION_CODES } from "@vera/shared";
+import { EDUCATION_LEVELS, GENDER_REQUIREMENT, MAX_VACANCY_SKILLS, SECTION_CODES } from "@vera/shared";
 import { z } from "zod";
 
 const text = (label, max) => z.string().trim().min(1, `Enter the ${label}`).max(max);
@@ -45,7 +45,11 @@ export const vacancyFormSchema = z
   .object({
     companyId: z.string().min(1, "Select a company"),
     ...postingFields,
-    requiredSkills: text("required skills", 3000),
+    // decision 50 Part A: picked from the skills bank (the API writes required_skills from the names)
+    skillIds: z
+      .array(z.string())
+      .min(1, "Choose at least one skill")
+      .max(MAX_VACANCY_SKILLS, `At most ${MAX_VACANCY_SKILLS} skills`),
     experienceRequirement: optionalText(3000),
     minAge: optionalNumber,
     maxAge: optionalNumber,
@@ -112,7 +116,7 @@ export function newVacancyValues({ matchingThreshold, capMultiplier }) {
     keyResponsibilities: "",
     deploymentLocation: "",
     employmentType: "",
-    requiredSkills: "",
+    skillIds: [],
     experienceRequirement: "",
     minAge: "",
     maxAge: "",
@@ -131,7 +135,8 @@ export function newVacancyValues({ matchingThreshold, capMultiplier }) {
 /** API vacancy → form values. */
 export function toFormValues(vacancy) {
   const keys = Object.keys(newVacancyValues({}));
-  const values = Object.fromEntries(keys.filter((k) => k !== "weights").map((k) => [k, str(vacancy[k])]));
+  const values = Object.fromEntries(keys.filter((k) => k !== "weights" && k !== "skillIds").map((k) => [k, str(vacancy[k])]));
+  values.skillIds = (vacancy.skills ?? []).map((s) => s.skillId); // decision 50: [] for a vacancy made before the bank
   values.weights = Object.fromEntries(SECTION_CODES.map((code) => [code, str(vacancy.sectionWeights.find((w) => w.sectionCode === code)?.weight)]));
   return values;
 }

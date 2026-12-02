@@ -4,6 +4,7 @@ import { Link, useParams } from "react-router-dom";
 
 import { EmptyState } from "@/components/shared/EmptyState";
 import { StatusBadge } from "@/components/shared/StatusBadge";
+import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -11,6 +12,7 @@ import { CompanyAvatar } from "@/features/companies/CompanyAvatar";
 import { PoolInvitationsTab } from "@/features/invitations/PoolInvitationsTab";
 import { RankingTab } from "@/features/ranking/RankingTab";
 import { useVacancy } from "@/features/vacancies/api";
+import { SkillList } from "@/features/vacancies/SkillPicker";
 import { VacancyStatusActions } from "@/features/vacancies/VacancyStatusActions";
 import { formatDateTime } from "@/lib/format";
 
@@ -64,7 +66,19 @@ function Details({ v }) {
           </div>
         </Panel>
         <Panel title="Requirements (used for matching)" icon={ListChecks}>
-          <Item label="Required skills">{v.requiredSkills}</Item>
+          <Item label="Required skills">
+            {/* decision 50 Part A: the bank skills in order, or the typed text of a vacancy made before the bank */}
+            {v.skillsLinked ? (
+              <SkillList skills={v.skills} />
+            ) : (
+              <>
+                <Badge variant="secondary" className="mb-1">
+                  Not linked to the bank
+                </Badge>
+                <span className="block">{v.requiredSkills}</span>
+              </>
+            )}
+          </Item>
           <Item label="Experience requirement">{v.experienceRequirement}</Item>
         </Panel>
         <Panel title="Qualifications (prescreen)" icon={GraduationCap}>

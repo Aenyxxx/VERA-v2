@@ -11,10 +11,28 @@ const COMPANY_IDS = { "kabayan mart": KABAYAN, claygo: CLAYGO };
 const HR_ID = "99999999-9999-4999-8999-999999999999";
 const byTitle = (title) => DEMO_VACANCIES.find((v) => v.jobTitle === title);
 
-/** existingCompanies / existingVacancies: lower-case names already in the database. */
-function fakeClient({ existingCompanies = [], existingVacancies = [] } = {}) {
+const CASHIER_SKILLS = [
+  "Handling cash and giving correct change",
+  "Operating a cash register or POS",
+  "Serving and assisting customers",
+  "Counting and balancing the cash drawer",
+];
+const STORE_CREW_SKILLS = [
+  "Stocking and arranging items on shelves",
+  "Keeping the store clean and organized",
+  "Assisting customers in finding items",
+  "Working under pressure during busy hours",
+];
+const ALL_SKILLS = [...CASHIER_SKILLS, ...STORE_CREW_SKILLS].map((name) => name.toLowerCase());
+const CATEGORY_ID = "77777777-7777-4777-8777-777777777777";
+const skillId = (n) => `66666666-6666-4666-8666-${String(n).padStart(12, "0")}`;
+
+/** existingCompanies / existingVacancies / existingSkills: lower-case names already in the database. */
+function fakeClient({ existingCompanies = [], existingVacancies = [], existingSkills = [], existingCategory = false } = {}) {
   const calls = [];
   let nextVacancy = 0;
+  let nextSkill = 0;
+  const skillIds = new Map(existingSkills.map((name, i) => [name, skillId(100 + i)]));
   return {
     calls,
     query: vi.fn(async (sql, params) => {
@@ -27,7 +45,21 @@ function fakeClient({ existingCompanies = [], existingVacancies = [] } = {}) {
       if (sql.includes("select 1 from public.job_vacancy")) {
         return { rows: existingVacancies.includes(`${params[0]}/${params[1].toLowerCase()}`) ? [{}] : [] };
       }
-      if (sql.includes("insert into public.job_vacancy")) return { rows: [{ vacancyId: `vac-${(nextVacancy += 1)}` }] };
+      if (/insert into public\.job_vacancy\s+\(/.test(sql)) return { rows: [{ vacancyId: `vac-${(nextVacancy += 1)}` }] };
+      // decision 50 Part A: the skills bank
+      if (sql.includes("from public.skill_category where lower(name)")) {
+        return { rows: existingCategory ? [{ categoryId: CATEGORY_ID, name: "Retail" }] : [] };
+      }
+      if (sql.includes("insert into public.skill_category")) return { rows: [{ categoryId: CATEGORY_ID, name: params[0] }] };
+      if (sql.includes("from public.skill where lower(name)")) {
+        const id = skillIds.get(params[0].toLowerCase());
+        return { rows: id ? [{ skillId: id }] : [] };
+      }
+      if (sql.includes("insert into public.skill ")) {
+        const id = skillId((nextSkill += 1));
+        skillIds.set(params[0].toLowerCase(), id);
+        return { rows: [{ skillId: id }] };
+      }
       return { rows: [], rowCount: 1 };
     }),
   };
@@ -36,9 +68,11 @@ function fakeClient({ existingCompanies = [], existingVacancies = [] } = {}) {
 describe("demo data", () => {
   it("passes the same validation as the company and vacancy forms (BR-02, BR-03, weights = 100)", () => {
     for (const c of DEMO_COMPANIES) expect(() => companySchema.parse(c)).not.toThrow();
-    for (const { companyName, ...v } of DEMO_VACANCIES) {
+    for (const { companyName, requiredSkills, ...v } of DEMO_VACANCIES) {
       expect(DEMO_COMPANIES.map((c) => c.companyName)).toContain(companyName);
-      expect(() => vacancySchema.parse({ ...v, companyId: "55555555-5555-4555-8555-555555555555" })).not.toThrow();
+      // decision 50 Part A: the form sends bank skill ids (one per line of the demo text)
+      const skillIds = requiredSkills.split("\n").map((_, i) => skillId(i + 1));
+      expect(() => vacancySchema.parse({ ...v, skillIds, companyId: "55555555-5555-4555-8555-555555555555" })).not.toThrow();
       expect(v.applicationCap).toBeGreaterThanOrEqual(v.slotsNeeded * 4);
       expect(weightTotal(v.sectionWeights)).toBe(100);
     }
@@ -103,13 +137,15 @@ describe("seedDemo", () => {
     expect(log).toEqual([
       "company Kabayan Mart: created",
       "company ClayGo: created",
+      "skill category Retail: created",
+      "skills: 8 created, 0 existing",
       "vacancy Cashier (Kabayan Mart): created and published",
       "vacancy Store Crew (ClayGo): created and published",
     ]);
     for (const c of client.calls.filter((call) => call.sql.startsWith("insert into public.company"))) {
       expect(c.params.at(-1)).toBe(HR_ID);
     }
-    const vacancies = client.calls.filter((c) => c.sql.startsWith("insert into public.job_vacancy"));
+    const vacancies = client.calls.filter((c) => c.sql.startsWith("insert into public.job_vacancy (")); // not job_vacancy_skill
     expect(vacancies.map((c) => [c.params[0], c.params[1], c.params.at(-1)])).toEqual([
       [KABAYAN, "Cashier", HR_ID],
       [CLAYGO, "Store Crew", HR_ID],
@@ -131,11 +167,13 @@ describe("seedDemo", () => {
     expect(log).toEqual([
       "company Kabayan Mart: exists, left unchanged",
       "company ClayGo: exists, left unchanged",
+      "skill category Retail: created",
+      "skills: 8 created, 0 existing",
       "vacancy Cashier (Kabayan Mart): exists, left unchanged",
       "vacancy Store Crew (ClayGo): created and published",
     ]);
     expect(client.calls.some((c) => c.sql.startsWith("insert into public.company"))).toBe(false);
-    const inserted = client.calls.filter((c) => c.sql.startsWith("insert into public.job_vacancy"));
+    const inserted = client.calls.filter((c) => c.sql.startsWith("insert into public.job_vacancy (")); // not job_vacancy_skill
     expect(inserted.map((c) => c.params[0])).toEqual([CLAYGO]);
     // Only the new vacancy is touched: no update/delete aimed at an existing row.
     for (const w of client.calls.filter((c) => /^(update|delete)/.test(c.sql))) expect(w.params[0]).toBe("vac-1");
@@ -145,8 +183,39 @@ describe("seedDemo", () => {
     const client = fakeClient({
       existingCompanies: ["kabayan mart", "claygo"],
       existingVacancies: [`${KABAYAN}/cashier`, `${CLAYGO}/store crew`],
+      existingSkills: ALL_SKILLS, // decision 50 Part A: the skills and the category exist too
+      existingCategory: true,
     });
     await seedDemo(client, HR_ID);
     expect(client.calls.filter((c) => /^(insert|update|delete)/.test(c.sql))).toEqual([]);
+  });
+
+  it("decision 50 Part A: adds the 8 demo skills to the bank once (Retail) and links each NEW vacancy in order; required_skills unchanged", async () => {
+    const client = fakeClient();
+    await seedDemo(client, HR_ID);
+
+    const skills = client.calls.filter((c) => c.sql.startsWith("insert into public.skill ("));
+    expect(skills.map((c) => c.params[0])).toEqual([...CASHIER_SKILLS, ...STORE_CREW_SKILLS]);
+    expect(skills.every((c) => c.params[1] === CATEGORY_ID && c.params[2] === HR_ID)).toBe(true);
+    expect(client.calls[0].sql).not.toContain("pg_advisory"); // the companies come first
+    expect(client.calls.some((c) => c.sql.includes("pg_advisory_xact_lock(hashtext('vera.skills_bank'))"))).toBe(true);
+
+    const vacancies = client.calls.filter((c) => c.sql.startsWith("insert into public.job_vacancy ("));
+    expect(vacancies.map((c) => c.params[4])).toEqual([CASHIER_SKILLS.join("\n"), STORE_CREW_SKILLS.join("\n")]); // byte-identical text
+    const links = client.calls.filter((c) => c.sql.startsWith("insert into public.job_vacancy_skill"));
+    expect(links.map((c) => c.params)).toEqual([
+      ...CASHIER_SKILLS.map((_, i) => ["vac-1", skillId(i + 1), i]),
+      ...STORE_CREW_SKILLS.map((_, i) => ["vac-2", skillId(i + 5), i]),
+    ]);
+  });
+
+  it("decision 50 Part A: existing skills are reused, never changed; an existing vacancy is not linked", async () => {
+    const client = fakeClient({ existingVacancies: [`${KABAYAN}/cashier`], existingSkills: [ALL_SKILLS[0]], existingCategory: true });
+    const log = await seedDemo(client, HR_ID);
+    expect(log).toContain("skill category Retail: exists, left unchanged");
+    expect(log).toContain("skills: 7 created, 1 existing");
+    expect(client.calls.some((c) => /^update public\.skill/.test(c.sql))).toBe(false);
+    const links = client.calls.filter((c) => c.sql.startsWith("insert into public.job_vacancy_skill"));
+    expect(links.every((c) => c.params[0] === "vac-1")).toBe(true); // only the new Store Crew vacancy
   });
 });

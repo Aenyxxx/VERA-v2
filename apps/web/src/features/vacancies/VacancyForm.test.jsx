@@ -1,9 +1,39 @@
 // Vacancy form (FR-VAC-01, BR-01..03; TC-23, TC-24) with Competency Profile section weights (S9b).
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { VacancyForm } from "./VacancyForm";
+vi.mock("@/lib/apiClient", async (importOriginal) => ({
+  ...(await importOriginal()),
+  api: { list: vi.fn(), get: vi.fn(), post: vi.fn(), patch: vi.fn() },
+}));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
+const { api } = await import("@/lib/apiClient");
+const { VacancyForm } = await import("./VacancyForm");
+
+// Decision 50 Part A: the skills bank the picker shows (active skills, ordered by category then name).
+const BANK = [
+  { skillId: "s1", name: "Cash handling", categoryId: "c1", categoryName: "Customer-facing", aliases: ["till operation"] },
+  { skillId: "s3", name: "Customer service", categoryId: "c1", categoryName: "Customer-facing", aliases: [] },
+  { skillId: "s2", name: "POS system operation", categoryId: "c2", categoryName: "Technical", aliases: ["cash register"] },
+];
+const CATEGORIES = [
+  { categoryId: "c1", name: "Customer-facing", skillCount: 2 },
+  { categoryId: "c2", name: "Technical", skillCount: 1 },
+];
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  api.list.mockImplementation(async (path) => {
+    const search = new URL(path, "http://x").searchParams.get("search")?.toLowerCase() ?? "";
+    const data = BANK.filter((s) => !search || s.name.toLowerCase().includes(search) || s.aliases.some((a) => a.includes(search)))
+      .map((s) => ({ skillId: s.skillId, name: s.name, categoryId: s.categoryId, categoryName: s.categoryName }));
+    return { data, meta: { truncated: false } };
+  });
+  api.get.mockImplementation(async (path) => (path === "/admin/skill-categories" ? CATEGORIES : undefined));
+});
 
 const RUBRIC = [
   {
@@ -24,7 +54,12 @@ function renderForm(props = {}) {
   const onSubmit = vi.fn(async () => {});
   // fast typing: the form has many fields
   const user = userEvent.setup({ delay: null });
-  render(<VacancyForm mode="new" defaults={DEFAULTS} rubric={RUBRIC} companies={COMPANIES} onSubmit={onSubmit} {...props} />);
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <VacancyForm mode="new" defaults={DEFAULTS} rubric={RUBRIC} companies={COMPANIES} onSubmit={onSubmit} {...props} />
+    </QueryClientProvider>,
+  );
   return { user, onSubmit };
 }
 
@@ -48,7 +83,9 @@ async function fillCashier(user, { c = "40" } = {}) {
   await set(user, "Job title", "Cashier");
   await set(user, "Description", "Handles payments at the counter.");
   await set(user, "Key responsibilities", "Process payments");
-  await set(user, "Required skills", "Cash handling\nPOS system operation");
+  // decision 50 Part A: click the skills in the bank (browse list, grouped by category)
+  await user.click(await screen.findByRole("button", { name: "Cash handling" }));
+  await user.click(screen.getByRole("button", { name: "POS system operation" }));
   await set(user, "Slots needed", "2");
   await set(user, "Endorsement count", "3");
   await set(user, "Passing score (%)", "75");
@@ -90,7 +127,9 @@ describe("VacancyForm", () => {
     renderForm();
     expect(screen.getByRole("heading", { name: "Selection Settings" })).toBeInTheDocument();
     expect(screen.getByText("Set how much each section counts. Weights must total 100%.")).toBeInTheDocument();
-    expect(screen.getByText("One skill per line.")).toBeInTheDocument();
+    // decision 50 Part A: the "One skill per line." hint is gone with the textarea; the picker explains the clicks
+    expect(screen.queryByText("One skill per line.")).not.toBeInTheDocument();
+    expect(screen.getByText("Click a skill to add it; click it again to remove it. Matching reads the skills in this order.")).toBeInTheDocument();
     expect(screen.getByLabelText("Matching threshold (%)")).toBeInTheDocument();
     for (const removed of [
       /Pipeline settings/,
@@ -143,12 +182,14 @@ describe("VacancyForm", () => {
       minAge: null,
       genderRequirement: "any",
       minEducationLevel: null,
+      skillIds: ["s1", "s2"], // decision 50 Part A: bank skills in the clicked order (no requiredSkills text)
       sectionWeights: [
         { sectionCode: "A", weight: 30 },
         { sectionCode: "B", weight: 30 },
         { sectionCode: "C", weight: 40 },
       ],
     });
+    expect(payload).not.toHaveProperty("requiredSkills");
     // Decision 11: no minimum years field, nothing sent
     expect(payload).not.toHaveProperty("minYearsExperience");
     expect(screen.queryByLabelText(/Minimum years/i)).not.toBeInTheDocument();
@@ -243,7 +284,10 @@ describe("VacancyForm", () => {
     };
     const { user, onSubmit } = renderForm({ mode: "published", vacancy });
 
-    expect(screen.getByLabelText("Required skills")).toBeDisabled();
+    // decision 50 Part A: published = no skill picker; a vacancy made before the bank shows its typed text, not linked
+    expect(screen.queryByRole("searchbox", { name: /skills bank/i })).not.toBeInTheDocument();
+    expect(screen.getByText("Not linked to the bank")).toBeInTheDocument();
+    expect(screen.getByText("Cash handling")).toBeInTheDocument();
     expect(screen.getByLabelText("Passing score (%)")).toBeDisabled();
     expect(screen.getByLabelText(A)).toBeDisabled();
     expect(screen.getByLabelText("Company")).toBeDisabled();
@@ -274,6 +318,109 @@ describe("VacancyForm", () => {
       deploymentLocation: "Baliuag",
       employmentType: "Full-time",
       applicationCap: 20,
+    });
+  });
+
+  describe("decision 50 Part A: required skills from the skills bank", () => {
+    it("an empty search shows every active skill grouped by category as clickable chips; click adds, click again removes", async () => {
+      const { user } = renderForm();
+      const browse = await screen.findByRole("region", { name: "Skills in the bank" });
+      const customer = await within(browse).findByRole("group", { name: "Customer-facing" });
+      expect(within(customer).getAllByRole("button").map((b) => b.textContent)).toEqual(["Cash handling", "Customer service"]);
+      expect(within(within(browse).getByRole("group", { name: "Technical" })).getByRole("button", { name: "POS system operation" })).toBeInTheDocument();
+      expect(api.list).toHaveBeenCalledWith("/admin/skills/options"); // no search = browse all
+
+      await user.click(within(customer).getByRole("button", { name: "Customer service" }));
+      expect(within(customer).getByRole("button", { name: "Customer service" })).toHaveAttribute("aria-pressed", "true");
+      const chosen = screen.getByRole("list", { name: "Chosen skills" });
+      expect(within(chosen).getByText("Customer service")).toBeInTheDocument();
+
+      await user.click(within(customer).getByRole("button", { name: "Customer service" })); // again → removed
+      expect(screen.queryByRole("list", { name: "Chosen skills" })).not.toBeInTheDocument();
+      expect(within(customer).getByRole("button", { name: "Customer service" })).toHaveAttribute("aria-pressed", "false");
+    });
+
+    it("typing searches the bank by name or other wording (server), shown the same way; a chosen chip can be removed", async () => {
+      const { user } = renderForm();
+      await screen.findByRole("region", { name: "Skills in the bank" });
+      await user.type(screen.getByPlaceholderText("Search the skills bank (skill or other wording)"), "till");
+      const matches = await screen.findByRole("region", { name: "Matching skills" });
+      await waitFor(() => expect(within(matches).getAllByRole("button").map((b) => b.textContent)).toEqual(["Cash handling"]));
+      expect(api.list).toHaveBeenCalledWith("/admin/skills/options?search=till");
+
+      await user.click(within(matches).getByRole("button", { name: "Cash handling" }));
+      await user.click(screen.getByRole("button", { name: "Remove Cash handling" }));
+      expect(screen.queryByRole("list", { name: "Chosen skills" })).not.toBeInTheDocument();
+    });
+
+    it("no match and an empty bank say so", async () => {
+      const { user } = renderForm();
+      await screen.findByRole("region", { name: "Skills in the bank" });
+      await user.type(screen.getByPlaceholderText("Search the skills bank (skill or other wording)"), "welding");
+      expect(await screen.findByText('No skill or wording matches "welding".')).toBeInTheDocument();
+    });
+
+    it("at least one skill is required; the error shows on the picker and nothing is sent", async () => {
+      const { user, onSubmit } = renderForm();
+      await user.selectOptions(screen.getByLabelText("Company"), "co-1");
+      await set(user, "Job title", "Cashier");
+      await set(user, "Description", "x");
+      await set(user, "Key responsibilities", "x");
+      await set(user, "Passing score (%)", "75");
+      await user.click(screen.getByRole("button", { name: "Save draft" }));
+      expect(await screen.findByText("Choose at least one skill")).toBeInTheDocument();
+      expect(onSubmit).not.toHaveBeenCalled();
+    });
+
+    it("a draft made before the bank shows 'Not linked to the bank' with its typed text and must pick from the bank", async () => {
+      const vacancy = {
+        companyId: "co-1", jobTitle: "Cashier", jobDescription: "x", keyResponsibilities: "x", deploymentLocation: "",
+        employmentType: "", requiredSkills: "Cash handling\nCounting money", skills: [], skillsLinked: false,
+        experienceRequirement: null, minAge: null, maxAge: null, genderRequirement: "any", minEducationLevel: null,
+        minHeightCm: null, slotsNeeded: 2, applicationCap: 16, endorsementCount: 3, matchingThreshold: 40, passingScore: 75,
+        sectionWeights: [],
+      };
+      const { user, onSubmit } = renderForm({ mode: "draft", vacancy });
+      const notice = screen.getByRole("status", { name: "" });
+      expect(notice).toHaveTextContent("Not linked to the bank");
+      expect(notice).toHaveTextContent("Choose its skills from the bank before saving.");
+      expect(notice).toHaveTextContent("Typed skills: Cash handling Counting money");
+      await user.click(screen.getByRole("button", { name: "Save draft" }));
+      expect(await screen.findByText("Choose at least one skill")).toBeInTheDocument();
+      expect(onSubmit).not.toHaveBeenCalled();
+    });
+
+    it("a linked draft starts with its skills chosen, in order (an inactive one is kept and marked)", async () => {
+      const vacancy = {
+        companyId: "co-1", jobTitle: "Cashier", jobDescription: "x", keyResponsibilities: "x", deploymentLocation: "",
+        employmentType: "", requiredSkills: "POS system operation\nOld skill", skillsLinked: true,
+        skills: [{ skillId: "s2", name: "POS system operation", isActive: true }, { skillId: "s9", name: "Old skill", isActive: false }],
+        experienceRequirement: null, minAge: null, maxAge: null, genderRequirement: "any", minEducationLevel: null,
+        minHeightCm: null, slotsNeeded: 2, applicationCap: 16, endorsementCount: 3, matchingThreshold: 40, passingScore: 75,
+        sectionWeights: [],
+      };
+      const { user, onSubmit } = renderForm({ mode: "draft", vacancy });
+      const chosen = screen.getByRole("list", { name: "Chosen skills" });
+      expect(within(chosen).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["POS system operation", "Old skill (inactive)"]);
+      await user.click(screen.getByRole("button", { name: "Save draft" }));
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+      expect(onSubmit.mock.calls[0][0].skillIds).toEqual(["s2", "s9"]);
+    });
+
+    it("+ Add a skill to the bank opens the skill panel; the new skill is added to the vacancy; the vacancy is not submitted", async () => {
+      api.post.mockResolvedValue({ skillId: "s7", name: "Barcode scanning", categoryId: "c2", categoryName: "Technical", isActive: true, aliases: [], vacancyCount: 0, vacancies: [] });
+      const { user, onSubmit } = renderForm();
+      await user.click(screen.getByRole("button", { name: "Add a skill to the bank" }));
+      const panel = await screen.findByRole("dialog", { name: "Add skill" });
+      await user.type(within(panel).getByLabelText("Skill name"), "Barcode scanning");
+      await user.selectOptions(within(panel).getByLabelText("Category"), "c2");
+      await user.click(within(panel).getByRole("button", { name: "Add skill" }));
+      const confirm = await screen.findByRole("dialog", { name: "Add this skill to the bank?" });
+      await user.click(within(confirm).getByRole("button", { name: "Add skill" }));
+
+      await waitFor(() => expect(api.post).toHaveBeenCalledWith("/admin/skills", { name: "Barcode scanning", aliases: [], categoryId: "c2" }));
+      expect(await within(screen.getByRole("list", { name: "Chosen skills" })).findByText("Barcode scanning")).toBeInTheDocument();
+      expect(onSubmit).not.toHaveBeenCalled();
     });
   });
 });

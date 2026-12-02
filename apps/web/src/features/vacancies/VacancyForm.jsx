@@ -17,6 +17,7 @@ import { ApiError } from "@/lib/apiClient";
 import { cn } from "@/lib/utils";
 
 import { newVacancyValues, POSTING_FIELDS, publishedFormSchema, toFormValues, toPayload, vacancyFormSchema, weightTotal } from "./schemas";
+import { SkillList, SkillPicker } from "./SkillPicker";
 
 const GENDER_LABELS = { any: "Any", male: "Male only", female: "Female only" };
 
@@ -178,9 +179,30 @@ export function VacancyForm({ mode, vacancy, defaults, rubric, companies, onSubm
         </Section>
 
         <Section title="Requirements" icon={ListChecks} locked={published} className="sm:grid-cols-1 lg:grid-cols-2">
-          <Field id="requiredSkills" label="Required skills" hint="One skill per line." error={error("requiredSkills")}>
-            <Textarea {...field("requiredSkills")} />
-          </Field>
+          <div className="flex min-w-0 flex-col gap-3 lg:col-span-2">
+            {vacancy && !vacancy.skillsLinked && vacancy.requiredSkills && (
+              // decision 50 Part A: a vacancy made before the skills bank keeps its typed text until it is edited
+              <div role="status" className="flex flex-col gap-1 rounded-md bg-warning-soft px-3 py-2 text-body text-warning">
+                <p>
+                  <Badge variant="secondary" className="mr-2">
+                    Not linked to the bank
+                  </Badge>
+                  {published
+                    ? "This vacancy was made before the skills bank; its typed skills are used for matching."
+                    : "This vacancy was made before the skills bank. Choose its skills from the bank before saving."}
+                </p>
+                {!published && <p className="whitespace-pre-line text-heading">Typed skills: {vacancy.requiredSkills}</p>}
+              </div>
+            )}
+            {published ? (
+              <>
+                <Label>Required skills</Label>
+                <SkillList skills={vacancy.skills ?? []} text={vacancy.requiredSkills} />
+              </>
+            ) : (
+              <SkillPicker control={control} initialSkills={vacancy?.skills ?? []} />
+            )}
+          </div>
           <Field id="experienceRequirement" label="Experience requirement (optional)" error={error("experienceRequirement")}>
             <Textarea {...field("experienceRequirement")} />
           </Field>

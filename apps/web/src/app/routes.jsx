@@ -24,6 +24,7 @@ import Interviews from "@/pages/admin/Interviews";
 import Screening from "@/pages/admin/Screening";
 import Reports from "@/pages/admin/Reports";
 import ScreeningVacancy from "@/pages/admin/ScreeningVacancy";
+import SkillsBank from "@/pages/admin/SkillsBank";
 import TalentPool from "@/pages/admin/TalentPool";
 import Users from "@/pages/admin/Users";
 import Vacancies from "@/pages/admin/Vacancies";
@@ -103,6 +104,9 @@ export const routes = [
               { path: "/admin/endorsements", element: <Endorsements /> },
               { path: "/admin/endorsements/:vacancyId", element: <EndorsementVacancy /> },
               { path: "/admin/talent-pool", element: <TalentPool /> },
+              // decision 50 Part A: Skills Bank (HR and admin); :id opens the skill panel ("new" = add a skill)
+              { path: "/admin/skills", element: <SkillsBank /> },
+              { path: "/admin/skills/:id", element: <SkillsBank /> },
               { path: "/admin/reports", element: <Reports /> }, // decision 34: sample-data preview, HR and admin
               { path: "/admin/notifications", element: <Notifications /> },
               // Phase 4 (decision 19): admin only; HR is sent to its home page like any other role mismatch.

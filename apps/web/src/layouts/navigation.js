@@ -1,6 +1,6 @@
 // Sidebar destinations (UI_GUIDELINES §5). Sprint scope: Settings and Competencies are deferred (ROADMAP §6), so they
 // are not listed. User Management is back (Phase 4, decision 19), admin only. Recruitment Reports (decision 34) is a
-// sample-data preview for HR and admin, always the last item.
+// sample-data preview for HR and admin, always the last item. Skills Bank (v2 decision 50, A13) sits just before it.
 import { ROLES } from "@vera/shared";
 import {
   BarChart3,
@@ -12,6 +12,7 @@ import {
   Handshake,
   House,
   LayoutDashboard,
+  Library,
   ListChecks,
   UserCog,
   UserRound,
@@ -29,6 +30,7 @@ export const ADMIN_NAV = [
   { label: "Endorsement Management", to: "/admin/endorsements", icon: Handshake },
   { label: "Applicant Pool", to: "/admin/talent-pool", icon: UsersRound },
   { label: "User Management", to: "/admin/users", icon: UserCog, roles: [ROLES.ADMIN] },
+  { label: "Skills Bank", to: "/admin/skills", icon: Library }, // decision 50 Part A (A13; HR and admin, A14)
   { label: "Recruitment Reports", to: "/admin/reports", icon: BarChart3 },
 ];
 

@@ -180,6 +180,46 @@ export async function updatePostingText(client, vacancyId, v) {
   );
 }
 
+/**
+ * Decision 50 Part A: the chosen skills (by id) with their names, whether they are active, and whether this vacancy
+ * already uses them (a draft may keep a skill that was deactivated after it was picked).
+ */
+export async function findSkillsForVacancy(db, skillIds, vacancyId = null) {
+  const { rows } = await db.query(
+    `select s.skill_id as "skillId", s.name, s.is_active as "isActive",
+            exists (select 1 from public.job_vacancy_skill j
+                     where j.job_vacancy_id = $2::uuid and j.skill_id = s.skill_id) as linked
+       from public.skill s
+      where s.skill_id = any($1::uuid[])`,
+    [skillIds, vacancyId],
+  );
+  return rows;
+}
+
+/** The vacancy's bank skills in their order ([] for a vacancy made before the bank). */
+export async function listVacancySkills(vacancyId, db = pool) {
+  const { rows } = await db.query(
+    `select s.skill_id as "skillId", s.name, s.is_active as "isActive"
+       from public.job_vacancy_skill j
+       join public.skill s on s.skill_id = j.skill_id
+      where j.job_vacancy_id = $1
+      order by j.sort_order`,
+    [vacancyId],
+  );
+  return rows;
+}
+
+/** Replace the vacancy's bank skills, keeping the chosen order. */
+export async function replaceVacancySkills(client, vacancyId, skillIds) {
+  await client.query("delete from public.job_vacancy_skill where job_vacancy_id = $1", [vacancyId]);
+  for (const [index, skillId] of skillIds.entries()) {
+    await client.query(
+      "insert into public.job_vacancy_skill (job_vacancy_id, skill_id, sort_order) values ($1, $2::uuid, $3)",
+      [vacancyId, skillId, index],
+    );
+  }
+}
+
 /** Replace the section weights; the deferred trigger checks total = 0 or 100 at commit. */
 export async function replaceSectionWeights(client, vacancyId, sectionWeights) {
   await client.query("delete from public.job_section_weight where job_vacancy_id = $1", [vacancyId]);

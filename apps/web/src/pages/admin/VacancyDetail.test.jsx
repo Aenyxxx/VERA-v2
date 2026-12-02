@@ -482,3 +482,26 @@ describe("Vacancy detail", () => {
     expect(screen.getByText("No ranking yet")).toBeInTheDocument();
   });
 });
+
+describe("decision 50 Part A: required skills on the Details tab", () => {
+  it("a linked vacancy lists its bank skills in order (an inactive one is marked)", async () => {
+    api.get.mockResolvedValue({
+      ...DETAIL,
+      requiredSkills: "Cash handling\nOld skill",
+      skillsLinked: true,
+      skills: [{ skillId: "s1", name: "Cash handling", isActive: true }, { skillId: "s9", name: "Old skill", isActive: false }],
+    });
+    renderAt("/admin/vacancies/v1");
+    const list = await screen.findByRole("list", { name: "Required skills" });
+    expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Cash handling", "Old skill (inactive)"]);
+    expect(screen.queryByText("Not linked to the bank")).not.toBeInTheDocument();
+  });
+
+  it("a vacancy made before the bank shows its typed text with 'Not linked to the bank'", async () => {
+    api.get.mockResolvedValue({ ...DETAIL, skills: [], skillsLinked: false });
+    renderAt("/admin/vacancies/v1");
+    expect(await screen.findByText("Not linked to the bank")).toBeInTheDocument();
+    expect(screen.getByText("Cash handling")).toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Required skills" })).not.toBeInTheDocument();
+  });
+});

@@ -1,5 +1,6 @@
 import { APPLICATION_STATUS as A, SECTION_CODES, VACANCY_STATUS, WITH_CLIENT_STATUSES } from "@vera/shared";
 
+import { pool } from "../../db/pool.js";
 import { withTransaction } from "../../db/tx.js";
 import { closeOutVacancy, countEndorsed } from "../../domain/closeOut.js";
 import { expireJobInvitations } from "../../domain/invitationExpiry.js";
@@ -8,13 +9,16 @@ import { AppError, businessRule, notFound, validationError } from "../../lib/err
 import { countHired } from "../endorsements/endorsements.repository.js";
 
 import {
+  findSkillsForVacancy,
   findVacancy,
   findVacancyDefaults,
   findVacancySectionWeights,
   insertVacancy,
   listVacancies,
+  listVacancySkills,
   lockVacancy,
   replaceSectionWeights,
+  replaceVacancySkills,
   sectionWeightTotal,
   setApplicationCap,
   setVacancyStatus,
@@ -37,11 +41,29 @@ const capOnlyUp = (current) =>
     { path: "applicationCap", message: `Use ${current} or more` },
   ]);
 
+const skillNotInBank = () =>
+  businessRule("A chosen skill is not in the skills bank.", [
+    { path: "skillIds", message: "A chosen skill is no longer in the bank. Choose again." },
+  ]);
+
+/**
+ * Decision 50 Part A: the chosen bank skills → `requiredSkills` = their names in the chosen order, one per line (the
+ * same text format HR typed before, so the svc matching input is unchanged). A skill must be active, or already used
+ * by this vacancy (a draft keeps a skill deactivated after it was picked).
+ */
+async function resolveVacancySkills(db, skillIds, vacancyId = null) {
+  const found = new Map((await findSkillsForVacancy(db, skillIds, vacancyId)).map((s) => [s.skillId, s]));
+  const skills = skillIds.map((id) => found.get(id));
+  if (skills.some((s) => !s || (!s.isActive && !s.linked))) throw skillNotInBank();
+  return skills.map((s) => s.name).join("\n");
+}
+
 /** Constraint errors from Postgres → readable API errors (the zod schema catches these first). */
 async function withDbErrors(work) {
   try {
     return await work();
   } catch (error) {
+    if (error.code === "23503" && error.constraint === "job_vacancy_skill_skill_fk") throw skillNotInBank(); // deleted meanwhile
     if (error.code === "23503") {
       throw businessRule("The selected company no longer exists.", [{ path: "companyId", message: "Select an existing company" }]);
     }
@@ -73,10 +95,13 @@ export async function searchVacancies(query) {
 export async function getVacancy(vacancyId) {
   const vacancy = await findVacancy(vacancyId);
   if (!vacancy) throw notFound("Vacancy not found.");
-  const sectionWeights = await findVacancySectionWeights(vacancyId);
+  const [sectionWeights, skills] = await Promise.all([findVacancySectionWeights(vacancyId), listVacancySkills(vacancyId)]);
   const published = PUBLISHED_EDITABLE_STATUSES.includes(vacancy.status);
   return {
     ...vacancy,
+    // decision 50 Part A: the bank skills in order; skillsLinked false = made before the bank (requiredSkills typed)
+    skills,
+    skillsLinked: skills.length > 0,
     sectionWeights,
     weightTotal: weightTotal(sectionWeights.map((w) => ({ weight: w.weight ?? 0 }))),
     editable: { full: vacancy.status === VACANCY_STATUS.DRAFT, postingText: published, capIncrease: published },
@@ -95,12 +120,14 @@ function allSections(sectionWeights) {
   }));
 }
 
-/** New vacancy = draft + its section weights, in one transaction (CLAUDE.md rule 7). */
+/** New vacancy = draft + its section weights + its bank skills, in one transaction (CLAUDE.md rule 7). */
 export async function createVacancy(fields, userId) {
+  const requiredSkills = await resolveVacancySkills(pool, fields.skillIds);
   const vacancyId = await withDbErrors(() =>
     withTransaction(userId, async (client) => {
-      const id = await insertVacancy(client, fields, userId);
+      const id = await insertVacancy(client, { ...fields, requiredSkills }, userId);
       await replaceSectionWeights(client, id, allSections(fields.sectionWeights));
+      await replaceVacancySkills(client, id, fields.skillIds);
       return id;
     }),
   );
@@ -119,8 +146,10 @@ export async function editVacancy(vacancyId, body, userId) {
 
       if (current.status === VACANCY_STATUS.DRAFT) {
         const fields = vacancySchema.parse(body);
-        await updateVacancyFull(client, vacancyId, fields);
+        const requiredSkills = await resolveVacancySkills(client, fields.skillIds, vacancyId);
+        await updateVacancyFull(client, vacancyId, { ...fields, requiredSkills });
         await replaceSectionWeights(client, vacancyId, allSections(fields.sectionWeights));
+        await replaceVacancySkills(client, vacancyId, fields.skillIds);
         return;
       }
 

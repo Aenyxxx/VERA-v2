@@ -1,4 +1,4 @@
-import { EDUCATION_LEVELS, GENDER_REQUIREMENT, SECTION_CODES, VACANCY_STATUS } from "@vera/shared";
+import { EDUCATION_LEVELS, GENDER_REQUIREMENT, MAX_VACANCY_SKILLS, SECTION_CODES, VACANCY_STATUS } from "@vera/shared";
 import { z } from "zod";
 
 const text = (label, max) => z.string().trim().min(1, `Enter the ${label}`).max(max);
@@ -49,7 +49,13 @@ export const vacancySchema = z
   .object({
     companyId: z.uuid("Select a company"),
     ...postingFields,
-    requiredSkills: text("required skills", 3000),
+    // Decision 50 Part A: the required skills are picked from the skills bank, in order; the service writes
+    // job_vacancy.required_skills from their names (one per line), so the matching input is unchanged.
+    skillIds: z
+      .array(z.uuid("Choose a skill from the bank"), "Choose at least one skill")
+      .min(1, "Choose at least one skill")
+      .max(MAX_VACANCY_SKILLS, `At most ${MAX_VACANCY_SKILLS} skills`)
+      .refine((ids) => new Set(ids).size === ids.length, "Each skill can be chosen once"),
     // No minimum years (decision 11): an unknown minYearsExperience key from an old client is stripped by zod.
     experienceRequirement: optionalText(3000),
     minAge: optionalNumber(z.number().int().min(15, "Minimum age is 15").max(100)),

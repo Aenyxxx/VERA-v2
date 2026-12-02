@@ -5,7 +5,13 @@ import { VACANCY_STATUS } from "@vera/shared";
 import { assertTransition } from "../src/domain/vacancyStatus.js";
 import { insertCompany } from "../src/modules/companies/companies.repository.js";
 import { companySchema } from "../src/modules/companies/companies.schemas.js";
-import { insertVacancy, replaceSectionWeights, setVacancyStatus } from "../src/modules/vacancies/vacancies.repository.js";
+import { findCategoryByName, insertCategory, insertSkill, lockSkillsBank } from "../src/modules/skills/skills.repository.js";
+import {
+  insertVacancy,
+  replaceSectionWeights,
+  replaceVacancySkills,
+  setVacancyStatus,
+} from "../src/modules/vacancies/vacancies.repository.js";
 import { vacancySchema } from "../src/modules/vacancies/vacancies.schemas.js";
 
 // Fictional client companies; contact details use the reserved .example domain.
@@ -111,10 +117,43 @@ async function ensureCompany(client, demo, hrUserId, log) {
   return companyId;
 }
 
+export const DEMO_SKILL_CATEGORY = "Retail";
+const skillLines = (text) => text.split("\n").map((line) => line.trim()).filter(Boolean);
+
+/**
+ * Decision 50 Part A: the skills bank entries of the demo vacancies (one skill per line of their required skills, in
+ * the category "Retail"). Insert-only: an existing category or skill (same name, ignoring case) is reused, never
+ * changed. Returns lower-case name → skill_id.
+ */
+async function ensureDemoSkills(client, hrUserId, log) {
+  await lockSkillsBank(client);
+  let category = await findCategoryByName(client, DEMO_SKILL_CATEGORY);
+  if (category) log.push(`skill category ${DEMO_SKILL_CATEGORY}: exists, left unchanged`);
+  else {
+    category = await insertCategory(client, DEMO_SKILL_CATEGORY);
+    log.push(`skill category ${DEMO_SKILL_CATEGORY}: created`);
+  }
+
+  const ids = new Map();
+  let created = 0;
+  for (const name of DEMO_VACANCIES.flatMap((v) => skillLines(v.requiredSkills))) {
+    if (ids.has(name.toLowerCase())) continue;
+    const { rows } = await client.query(`select skill_id as "skillId" from public.skill where lower(name) = lower($1)`, [name]);
+    if (rows[0]) ids.set(name.toLowerCase(), rows[0].skillId);
+    else {
+      ids.set(name.toLowerCase(), await insertSkill(client, { name, categoryId: category.categoryId, createdBy: hrUserId }));
+      created += 1;
+    }
+  }
+  log.push(`skills: ${created} created, ${ids.size - created} existing`);
+  return ids;
+}
+
 /**
  * Inserts the demo companies and vacancies when they are missing. Never updates an existing row:
  * an existing company (same name) is reused, and an existing vacancy (same title at that company) is left as is.
- * New vacancies are published (open) by the HR user, like HR would in the app.
+ * New vacancies are published (open) by the HR user, like HR would in the app. Decision 50 Part A: the demo skills are
+ * added to the skills bank (insert-only) and each NEW vacancy is linked to its skills, in order.
  * @param {import("pg").PoolClient} client inside withTransaction(hrUserId)
  * @param {string} hrUserId user_account_id of the seeded HR account (created_by)
  * @returns {Promise<string[]>} one log line per row
@@ -126,8 +165,9 @@ export async function seedDemo(client, hrUserId) {
   for (const demo of DEMO_COMPANIES) {
     companyIds[demo.companyName] = await ensureCompany(client, demo, hrUserId, log);
   }
+  const skillIds = await ensureDemoSkills(client, hrUserId, log);
 
-  for (const { companyName, ...demo } of DEMO_VACANCIES) {
+  for (const { companyName, requiredSkills, ...demo } of DEMO_VACANCIES) {
     const companyId = companyIds[companyName];
     const label = `vacancy ${demo.jobTitle} (${companyName})`;
     const { rows: existing } = await client.query(
@@ -139,9 +179,12 @@ export async function seedDemo(client, hrUserId) {
       continue;
     }
 
-    const fields = vacancySchema.parse({ ...demo, companyId });
-    const vacancyId = await insertVacancy(client, fields, hrUserId);
+    // Decision 50 Part A: the vacancy's skills come from the bank; required_skills is the same text as before.
+    const lines = skillLines(requiredSkills);
+    const fields = vacancySchema.parse({ ...demo, companyId, skillIds: lines.map((name) => skillIds.get(name.toLowerCase())) });
+    const vacancyId = await insertVacancy(client, { ...fields, requiredSkills: lines.join("\n") }, hrUserId);
     await replaceSectionWeights(client, vacancyId, fields.sectionWeights);
+    await replaceVacancySkills(client, vacancyId, fields.skillIds);
     await setVacancyStatus(client, vacancyId, assertTransition(VACANCY_STATUS.DRAFT, "publish"), { posted: true });
     log.push(`${label}: created and published`);
   }

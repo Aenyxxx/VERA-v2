@@ -26,6 +26,7 @@ import { adminRankingRouter } from "./modules/ranking/ranking.routes.js";
 import { adminRematchRouter, applicantOffersRouter } from "./modules/rematch/rematch.routes.js";
 import { resumesRouter } from "./modules/resumes/resumes.routes.js";
 import { screeningRouter } from "./modules/screening/screening.routes.js";
+import { skillCategoriesRouter, skillsRouter } from "./modules/skills/skills.routes.js";
 import { usersRouter } from "./modules/users/users.routes.js";
 import { vacanciesRouter } from "./modules/vacancies/vacancies.routes.js";
 
@@ -60,6 +61,8 @@ admin.use("/applicants", applicantsRouter); // Applicant Management list (S18) +
 admin.use("/applicants", adminPhotoRouter); // /:applicantId/photo/url (decision 48)
 admin.use("/users", requireRole(ROLES.ADMIN), usersRouter); // User Management, admin only (decision 19)
 admin.use("/companies", companiesRouter);
+admin.use("/skills", skillsRouter); // decision 50 Part A: Skills Bank (HR and admin, A14)
+admin.use("/skill-categories", skillCategoriesRouter);
 admin.use("/competencies", competenciesRouter);
 admin.use("/vacancies", vacanciesRouter);
 admin.use("/vacancies", adminRankingRouter); // /:id/ranking, /:id/notify (S15)

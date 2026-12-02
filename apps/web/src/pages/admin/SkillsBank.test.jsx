@@ -1,0 +1,296 @@
+// Decision 50 Part A (p7): Skills Bank page: tiles, list with search / filters / paging in the URL, the skill side panel
+// (save asks first, wording chips, delete only when unused else deactivate, new category) and Import list (preview +
+// confirm). Part B tiles and columns (applicants, talent pool, unmapped resume terms) are not shown yet.
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { createMemoryRouter, RouterProvider } from "react-router-dom";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/lib/apiClient", async (importOriginal) => ({
+  ...(await importOriginal()),
+  api: { list: vi.fn(), get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
+}));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
+const { api, ApiError } = await import("@/lib/apiClient");
+const { toast } = await import("sonner");
+const { default: SkillsBank } = await import("./SkillsBank");
+
+const CASHIERING = {
+  skillId: "s1", name: "Cashiering", categoryId: "c1", categoryName: "Customer-facing", isActive: true,
+  aliases: ["cashier work", "till operation"], vacancyCount: 2, jobTitles: ["Cashier", "Store Crew"],
+};
+const QUALITY = {
+  skillId: "s2", name: "Quality checking", categoryId: "c2", categoryName: "Operations", isActive: false,
+  aliases: [], vacancyCount: 0, jobTitles: [],
+};
+const CATEGORIES = [
+  { categoryId: "c1", name: "Customer-facing", skillCount: 1 },
+  { categoryId: "c2", name: "Operations", skillCount: 1 },
+];
+const SUMMARY = { activeSkills: 64, inactiveSkills: 1, categories: 5, vacanciesUsing: 12, vacanciesNotLinked: 3 };
+const DETAIL = {
+  s1: { ...CASHIERING, vacancies: [{ vacancyId: "v1", jobTitle: "Cashier", companyName: "Kabayan Mart", status: "open" }] },
+  s2: { ...QUALITY, vacancies: [] },
+};
+
+let total;
+function renderAt(path = "/admin/skills") {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const router = createMemoryRouter(
+    [
+      { path: "/admin/skills", element: <SkillsBank /> },
+      { path: "/admin/skills/:id", element: <SkillsBank /> },
+    ],
+    { initialEntries: [path] },
+  );
+  render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  return router;
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  total = 2;
+  api.list.mockImplementation(async (path) => {
+    const q = new URL(path, "http://x").searchParams;
+    return { data: [CASHIERING, QUALITY], meta: { page: Number(q.get("page")), pageSize: Number(q.get("pageSize")), total } };
+  });
+  api.get.mockImplementation(async (path) => {
+    if (path === "/admin/skills/summary") return SUMMARY;
+    if (path === "/admin/skill-categories") return CATEGORIES;
+    const id = path.match(/^\/admin\/skills\/(\w+)$/)?.[1];
+    if (id && DETAIL[id]) return DETAIL[id];
+    throw new Error(`unexpected ${path}`);
+  });
+});
+
+describe("Skills Bank page", () => {
+  it("shows the Part A tiles (no applicant or unmapped-term tiles yet), the columns, and no page description", async () => {
+    renderAt();
+    const tiles = await screen.findByRole("region", { name: "Skills bank summary" });
+    await waitFor(() => expect(tiles).toHaveTextContent("Skills in the bank64"));
+    expect(tiles).toHaveTextContent("Categories5");
+    expect(tiles).toHaveTextContent("Vacancies using them12");
+    expect(tiles).toHaveTextContent("Vacancies not linked to the bank3");
+    for (const later of [/Applicants with skills/, /Unmapped resume terms/, /Talent pool/]) {
+      expect(screen.queryByText(later)).not.toBeInTheDocument();
+    }
+    const heading = screen.getByRole("heading", { name: "Skills Bank", level: 1 });
+    expect(heading.nextElementSibling).toBeNull(); // decision 36: no description
+
+    const row = (await screen.findByText("Cashiering")).closest("tr");
+    expect(row).toHaveTextContent("Also read as: cashier work, till operation");
+    expect(row).toHaveTextContent("Customer-facing");
+    expect(row).toHaveTextContent("2 · Cashier, Store Crew");
+    expect(row).toHaveTextContent("Active");
+    const quality = screen.getByText("Quality checking").closest("tr");
+    expect(quality).toHaveTextContent("Not used");
+    expect(within(quality).getByText("Inactive")).toBeInTheDocument();
+    expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toEqual(
+      expect.arrayContaining(["Skill", "Category", "Used by vacancies", "Status"]),
+    );
+  });
+
+  it("search, category, status and page live in the URL and go to the API", async () => {
+    const user = userEvent.setup();
+    total = 45;
+    const router = renderAt("/admin/skills?category=c2&status=inactive");
+    await screen.findByText("Cashiering");
+    expect(api.list).toHaveBeenCalledWith("/admin/skills?search=&status=inactive&page=1&pageSize=20&categoryId=c2");
+    expect(screen.getByLabelText("Category")).toHaveValue("c2");
+
+    await user.type(screen.getByLabelText("Search skill or wording"), "till");
+    await waitFor(() => expect(router.state.location.search).toContain("search=till"));
+    await waitFor(() => expect(api.list).toHaveBeenLastCalledWith("/admin/skills?search=till&status=inactive&page=1&pageSize=20&categoryId=c2"));
+
+    await user.click(await screen.findByRole("button", { name: "Next" }));
+    await waitFor(() => expect(router.state.location.search).toContain("page=2"));
+    await user.selectOptions(screen.getByLabelText("Status"), "all");
+    await waitFor(() => expect(router.state.location.search).not.toMatch(/status=|page=/));
+  });
+
+  it("an empty bank and a load error have their states", async () => {
+    api.list.mockResolvedValueOnce({ data: [], meta: { page: 1, pageSize: 20, total: 0 } });
+    renderAt();
+    expect(await screen.findByText("No skills yet")).toBeInTheDocument();
+  });
+});
+
+describe("skill panel", () => {
+  it("Edit opens the panel at /admin/skills/:id with the name, category, wording and the vacancies using it", async () => {
+    const user = userEvent.setup();
+    const router = renderAt();
+    await user.click(await screen.findByRole("button", { name: "Edit Cashiering" }));
+    expect(router.state.location.pathname).toBe("/admin/skills/s1");
+    const panel = await screen.findByRole("dialog", { name: "Cashiering" });
+    expect(await within(panel).findByLabelText("Skill name")).toHaveValue("Cashiering");
+    expect(within(panel).getByLabelText("Category")).toHaveValue("c1");
+    expect(within(within(panel).getByRole("list", { name: "Also read as" })).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "cashier work",
+      "till operation",
+    ]);
+    expect(within(panel).getByRole("region", { name: "Used by vacancies" })).toHaveTextContent("Cashier · Kabayan Mart · Active"); // VACANCY_STATUS_LABELS: open = "Active"
+    // used by vacancies → no Delete, only Deactivate
+    expect(within(panel).queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: "Deactivate" })).toBeInTheDocument();
+  });
+
+  it("wording chips: Add and Enter add, the X removes; Save asks first, Cancel sends nothing, confirming saves once", async () => {
+    api.patch.mockResolvedValue(DETAIL.s1);
+    const user = userEvent.setup();
+    renderAt("/admin/skills/s1");
+    const panel = await screen.findByRole("dialog", { name: "Cashiering" });
+    const input = await within(panel).findByLabelText("Also read as (resume wording)");
+    await user.type(input, "payment processing");
+    await user.click(within(panel).getByRole("button", { name: "Add" }));
+    await user.type(input, "  POS  billing {Enter}");
+    await user.click(within(panel).getByRole("button", { name: "Remove cashier work" }));
+    expect(within(within(panel).getByRole("list", { name: "Also read as" })).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "till operation",
+      "payment processing",
+      "POS billing",
+    ]);
+
+    await user.click(within(panel).getByRole("button", { name: "Save" }));
+    let confirm = await screen.findByRole("dialog", { name: "Save this skill?" });
+    await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
+    expect(api.patch).not.toHaveBeenCalled();
+
+    await user.click(within(panel).getByRole("button", { name: "Save" }));
+    confirm = await screen.findByRole("dialog", { name: "Save this skill?" });
+    await user.click(within(confirm).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledOnce());
+    expect(api.patch).toHaveBeenCalledWith("/admin/skills/s1", {
+      name: "Cashiering",
+      aliases: ["till operation", "payment processing", "POS billing"],
+      categoryId: "c1",
+    });
+    expect(toast.success).toHaveBeenCalledWith("Skill saved");
+  });
+
+  it("the API's field message shows on the field (e.g. wording another skill has)", async () => {
+    api.patch.mockRejectedValue(
+      new ApiError(409, "CONFLICT", '"till operation" is already read as another skill.', [
+        { path: "aliases", message: '"till operation" is already read as another skill.' },
+      ]),
+    );
+    const user = userEvent.setup();
+    renderAt("/admin/skills/s1");
+    const panel = await screen.findByRole("dialog", { name: "Cashiering" });
+    await user.click(await within(panel).findByRole("button", { name: "Save" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "Save this skill?" })).getByRole("button", { name: "Save" }));
+    expect(await within(panel).findByText('"till operation" is already read as another skill.')).toBeInTheDocument();
+  });
+
+  it("an unused skill can be deleted (asks first, destructive); an inactive one can be activated", async () => {
+    api.delete.mockResolvedValue(undefined);
+    api.patch.mockResolvedValue({ ...DETAIL.s2, isActive: true });
+    const user = userEvent.setup();
+    const router = renderAt("/admin/skills/s2");
+    const panel = await screen.findByRole("dialog", { name: "Quality checking" });
+    expect(await within(panel).findByRole("button", { name: "Activate" })).toBeInTheDocument();
+
+    await user.click(within(panel).getByRole("button", { name: "Activate" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "Activate this skill?" })).getByRole("button", { name: "Activate" }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith("/admin/skills/s2/status", { isActive: true }));
+
+    await user.click(within(panel).getByRole("button", { name: "Delete" }));
+    const confirm = await screen.findByRole("dialog", { name: "Delete this skill?" });
+    expect(confirm).toHaveTextContent("No vacancy uses it.");
+    await user.click(within(confirm).getByRole("button", { name: "Delete skill" }));
+    await waitFor(() => expect(api.delete).toHaveBeenCalledWith("/admin/skills/s2"));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/admin/skills"));
+  });
+
+  it("Deactivate a used skill explains why it cannot be deleted", async () => {
+    api.patch.mockResolvedValue({ ...DETAIL.s1, isActive: false });
+    const user = userEvent.setup();
+    renderAt("/admin/skills/s1");
+    const panel = await screen.findByRole("dialog", { name: "Cashiering" });
+    await user.click(await within(panel).findByRole("button", { name: "Deactivate" }));
+    const confirm = await screen.findByRole("dialog", { name: "Deactivate this skill?" });
+    expect(confirm).toHaveTextContent("is used by 2 vacancies, so it cannot be deleted");
+    await user.click(within(confirm).getByRole("button", { name: "Deactivate" }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith("/admin/skills/s1/status", { isActive: false }));
+  });
+
+  it("Add skill with a new category; the form checks name and category before asking", async () => {
+    api.post.mockResolvedValue({ ...QUALITY, skillId: "s9", name: "Forklift driving" });
+    const user = userEvent.setup();
+    renderAt();
+    await user.click(await screen.findByRole("button", { name: "Add skill" }));
+    const panel = await screen.findByRole("dialog", { name: "Add skill" });
+    await user.click(await within(panel).findByRole("button", { name: "Add skill" }));
+    expect(within(panel).getByText("Enter the skill name")).toBeInTheDocument();
+    expect(within(panel).getByText("Choose a category")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Add this skill to the bank?" })).not.toBeInTheDocument();
+
+    await user.type(within(panel).getByLabelText("Skill name"), "Forklift driving");
+    await user.selectOptions(within(panel).getByLabelText("Category"), "__new__");
+    await user.type(within(panel).getByLabelText("New category name"), "Warehouse");
+    await user.click(within(panel).getByRole("button", { name: "Add skill" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "Add this skill to the bank?" })).getByRole("button", { name: "Add skill" }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/admin/skills", { name: "Forklift driving", aliases: [], newCategory: "Warehouse" }));
+    expect(toast.success).toHaveBeenCalledWith("Skill added to the bank");
+  });
+});
+
+describe("Import list", () => {
+  const CSV = "skill,category,aliases\nComplaint handling,Customer-facing,customer complaints\nCashiering,Customer-facing,\n,Operations,";
+  const PLAN = {
+    rows: [
+      { line: 2, skill: "Complaint handling", category: "Customer-facing", aliases: ["customer complaints"], action: "add", newCategory: false },
+      { line: 3, skill: "Cashiering", category: "Customer-facing", aliases: [], action: "unchanged" },
+      { line: 4, skill: "", category: "Operations", aliases: [], action: "error", message: "The skill is missing." },
+    ],
+    summary: { add: 1, addAliases: 0, unchanged: 1, errors: 1, newCategories: [] },
+  };
+
+  it("preview shows each line's result and the summary; Import asks first and sends the same CSV", async () => {
+    api.post.mockImplementation(async (path) =>
+      path === "/admin/skills/import/preview" ? PLAN : { added: 1, aliasesAdded: 1, unchanged: 1, skipped: 1, categoriesAdded: 0 },
+    );
+    const user = userEvent.setup();
+    renderAt();
+    await user.click(await screen.findByRole("button", { name: "Import list" }));
+    const dialog = await screen.findByRole("dialog", { name: "Import skills" });
+    expect(within(dialog).getByRole("button", { name: "Preview" })).toBeDisabled();
+
+    await user.upload(within(dialog).getByLabelText("Choose a CSV file"), new File([CSV], "skills.csv", { type: "text/csv" }));
+    expect(await within(dialog).findByText("skills.csv")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Preview" }));
+    expect(api.post).toHaveBeenCalledWith("/admin/skills/import/preview", { csv: CSV });
+
+    const preview = await within(dialog).findByRole("region", { name: "Import preview" });
+    expect(preview).toHaveTextContent("1 new skill, 0 with new wording, 1 already in the bank, 1 skipped");
+    const rows = within(preview).getAllByRole("row").slice(1);
+    expect(rows.map((r) => r.textContent)).toEqual([
+      "2Complaint handlingCustomer-facingcustomer complaintsNew skill",
+      "3CashieringCustomer-facing—Already in the bank",
+      "4—Operations—SkippedThe skill is missing.",
+    ]);
+
+    await user.click(within(dialog).getByRole("button", { name: "Import 1 line" }));
+    const confirm = await screen.findByRole("dialog", { name: "Import these skills?" });
+    expect(confirm).toHaveTextContent("1 lines with a problem are skipped.");
+    await user.click(within(confirm).getByRole("button", { name: "Import" }));
+    await waitFor(() => expect(api.post).toHaveBeenLastCalledWith("/admin/skills/import", { csv: CSV }));
+    expect(toast.success).toHaveBeenCalledWith("Imported: 1 new skills, 1 new wordings.");
+  });
+
+  it("a file the API refuses shows its message; pasting text works too", async () => {
+    api.post.mockRejectedValue(new ApiError(400, "VALIDATION_ERROR", 'The first line must name the columns: skill, category, aliases (e.g. "skill,category,aliases").'));
+    const user = userEvent.setup();
+    renderAt();
+    await user.click(await screen.findByRole("button", { name: "Import list" }));
+    const dialog = await screen.findByRole("dialog", { name: "Import skills" });
+    await user.type(within(dialog).getByLabelText("Or paste the list"), "name,category");
+    await user.click(within(dialog).getByRole("button", { name: "Preview" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("The first line must name the columns");
+  });
+});

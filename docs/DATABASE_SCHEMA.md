@@ -36,6 +36,10 @@ erDiagram
   applicant ||--o{ document_request : "is asked for"
 
   company ||--o{ job_vacancy : requests
+  skill_category ||--o{ skill : "groups (v2, decision 50)"
+  skill ||--o{ skill_alias : "also read as"
+  job_vacancy ||--o{ job_vacancy_skill : "requires (ordered)"
+  skill ||--o{ job_vacancy_skill : "required by"
   competency_section ||--o{ competency : groups
   job_vacancy ||--o{ job_section_weight : weights
   competency_section ||--o{ job_section_weight : "weighted in"
@@ -130,7 +134,17 @@ erDiagram
 
 **`competency`** — the 15 Competency Profile **items** (`section_id`, `sort_order`): A = Oral Communication/Listening, Co-Worker Relations/Teamwork, Customer Relations; B = Problem Solving, Time Management, Quality, Initiative and Perseverance, Personal Integrity, Adaptability, Stress Tolerance, Self-Development, Commitment; C = Experience, Education / Training, Technical Skills. Seeded by the migration and `supabase/seed.sql`.
 
+**Skills bank** *(v2, decision 50 Part A, migration `20261206000000_v2_skills_bank.sql`; HR and admin, A14)*:
+- **`skill_category`**: `name` (1–60, unique ignoring case, `skill_category_name_key`), `sort_order`. A category in use cannot be deleted (`skill` → `on delete restrict`); there is no category delete in the app.
+- **`skill`**: `name` (1–100, unique ignoring case, `skill_name_key`), `skill_category_id`, `is_active` (an inactive skill stays on the vacancies that use it but is not offered for new picks), `created_by` → `user_account` (set null).
+- **`skill_alias`**: "Also read as" resume wording (1–100, unique ignoring case across the bank, `skill_alias_alias_key`); deleted with its skill (cascade). Used to read resumes in Part B (MAT-06, decision 44).
+- **`job_vacancy_skill`** `(job_vacancy_id, skill_id)` pk + `sort_order`: the vacancy's required skills in the chosen order. `job_vacancy` → cascade; `skill` → **restrict** (`job_vacancy_skill_skill_fk`): a used skill cannot be deleted, only deactivated.
+- **Rules the database alone cannot hold** (checked by `skills.service.js` under `pg_advisory_xact_lock(hashtext('vera.skills_bank'))`): wording is never a skill name (its own included), and a skill is never named like existing wording.
+- No seed rows: HR adds skills or uses Import list; `seed:demo` adds "Retail" and the 8 demo skills (insert-only). RLS on, no policies.
+- Part B (planned in #20b, with decision 44): `applicant_skill`, `unmapped_skill_term`.
+
 **`job_vacancy`** — the manpower request as a posting.
+- *v2, decision 50 Part A:* `required_skills` is **written by the API from the chosen bank skills** (their names in order, one per line), so the matching input keeps its format. Vacancies made before the bank keep their typed text and have no `job_vacancy_skill` rows ("Not linked to the bank"); a draft must pick from the bank on its next save, and after publishing the skills stay locked as before.
 - Matcher inputs: `required_skills` (one per line), `experience_requirement` (title on line 1, duties after). `min_years_experience` is **unused since decision 11** (Oct 13, 2026: no minimum years; never read or written by the API, keeps its default 0) and is kept only so a rollback to the pre-team-test tag still runs; it is dropped in the final cleanup migration after the last clone rehearsal (ROADMAP).
 - Prescreen (hard filters): `min_age`, `max_age`, `gender_requirement`, `min_education_level`, `min_height_cm`.
 - Pipeline config: `slots_needed`, `shortlist_per_group` (**generated** = slots × 2), `application_cap` (≥ slots × 4), `endorsement_count` (≥ slots), `matching_threshold` (default 40), `passing_score`.
@@ -750,6 +764,19 @@ select (select count(*) from information_schema.columns
        (select count(*) from public.applicant where photo_path is not null)                         as with_photo;    -- 0
 ```
 Expected: `2`, `2`, `false/2097152/image/jpeg,image/png`, `0`. After one upload on My Profile, `with_photo` is `1` and Storage shows one file under `photos/<applicant_id>/`; after a replace still one file; after Remove, `0` and no file. **Erasing an applicant by hand** (owner's procedure) must also delete `photos/<applicant_id>/` from Storage.
+
+**Verifying `20261206000000_v2_skills_bank.sql`** (v2, decision 50 Part A; approved by the owner Dec 2, 2026). Run it in the SQL Editor **before** starting the new API code: vacancy create / edit now writes `job_vacancy_skill`. Then run:
+```sql
+select (select count(*) from information_schema.tables where table_schema = 'public'
+          and table_name in ('skill_category', 'skill', 'skill_alias', 'job_vacancy_skill'))            as tables,        -- 4
+       (select count(*) from pg_class where relrowsecurity
+          and oid in ('public.skill_category'::regclass, 'public.skill'::regclass,
+                      'public.skill_alias'::regclass, 'public.job_vacancy_skill'::regclass))            as rls_on,        -- 4
+       (select count(*) from pg_indexes where schemaname = 'public'
+          and indexname in ('skill_category_name_key', 'skill_name_key', 'skill_alias_alias_key'))       as unique_names,  -- 3
+       (select count(*) from public.skill)                                                               as skills;        -- 0 until import / seed:demo
+```
+Expected: `4`, `4`, `3`, `0`. After `pnpm --filter api seed:demo` on a reset database: 8 skills in "Retail", and each demo vacancy has 4 `job_vacancy_skill` rows whose names, in `sort_order`, equal its `required_skills` lines.
 
 **Verifying `20261205006000_v2_applicant_address.sql`** (v2, decision 46; approved by the owner Dec 2, 2026). Run it in the SQL Editor **before** starting the new API code: the API reads and writes the address codes. Then run:
 ```sql

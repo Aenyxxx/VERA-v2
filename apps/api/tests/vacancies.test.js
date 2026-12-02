@@ -24,13 +24,24 @@ const VACANCY_ID = "66666666-6666-4666-8666-666666666666";
 const COMPANY_ID = "55555555-5555-4555-8555-555555555555";
 const ITEM = "77777777-7777-4777-8777-777777777771";
 
+// Decision 50 Part A: the skills bank rows the form picks from (id → name); the vacancy text is written from the names.
+const skill = (n) => `88888888-8888-4888-8888-00000000000${n}`;
+const BANK = {
+  [skill(1)]: "Cash handling",
+  [skill(2)]: "POS system operation",
+  [skill(3)]: "Customer service",
+  [skill(4)]: "Issuing receipts",
+  [skill(5)]: "Stock counting",
+};
+const REQUIRED_TEXT = "Cash handling\nPOS system operation\nCustomer service\nIssuing receipts"; // the same text as before 50
+
 // docs/test-cases.md standard data: Cashier at Kabayan Mart
 const CASHIER = {
   companyId: COMPANY_ID,
   jobTitle: "Cashier",
   jobDescription: "Handles payments at the counter.",
   keyResponsibilities: "Process payments\nIssue receipts",
-  requiredSkills: "Cash handling\nPOS system operation\nCustomer service\nIssuing receipts",
+  skillIds: [skill(1), skill(2), skill(3), skill(4)],
   experienceRequirement: "Cashier\nProcess cash and cashless payments\nBalance the cash drawer",
   minAge: 18,
   maxAge: 35,
@@ -58,8 +69,19 @@ let weights; // sectionWeightTotal result
 let poolQueries;
 let endorsed; // endorsed applications of the vacancy (archive guard)
 let hired; // hired (Deployed) applications of the vacancy (unarchive target, decision 40-5)
+let inactive; // decision 50: deactivated skill ids
+let linked; // decision 50: skill ids already used by the vacancy
+
+/** findSkillsForVacancy, answered from BANK (same query through the pool on create and the client on edit). */
+const skillRows = (params) => ({
+  rows: params[0]
+    .filter((id) => BANK[id])
+    .map((id) => ({ skillId: id, name: BANK[id], isActive: !inactive.includes(id), linked: linked.includes(id) })),
+});
 
 beforeEach(() => {
+  inactive = [];
+  linked = [];
   vi.clearAllMocks();
   role = "hr";
   locked = { status: "draft", slotsNeeded: 2, applicationCap: 16, applicationCount: 0 };
@@ -69,6 +91,10 @@ beforeEach(() => {
   pool.query.mockImplementation(async (sql, params) => {
     if (sql.includes("from public.user_account")) return { rows: [account({ role })] };
     poolQueries.push({ sql: sql.replace(/\s+/g, " ").trim(), params });
+    if (sql.includes("where s.skill_id = any($1::uuid[])")) return skillRows(params);
+    if (sql.includes("from public.job_vacancy_skill j") && sql.includes("order by j.sort_order")) {
+      return { rows: linked.map((id) => ({ skillId: id, name: BANK[id], isActive: !inactive.includes(id) })) };
+    }
     if (sql.includes("from public.system_setting")) {
       return { rows: [{ key: "default_matching_threshold", value: 40 }, { key: "default_cap_multiplier", value: 8 }] };
     }
@@ -104,11 +130,12 @@ beforeEach(() => {
   });
   endorsed = 0;
   hired = 0;
-  txClient.query.mockImplementation(async (sql) => {
+  txClient.query.mockImplementation(async (sql, params) => {
+    if (sql.includes("where s.skill_id = any($1::uuid[])")) return skillRows(params); // decision 50: draft edit
     if (sql.includes('as "endorsed"')) return { rows: [{ endorsed }] }; // S15 archive guard (domain/closeOut.js)
     if (sql.includes('as "hired" from public.application')) return { rows: [{ hired }] }; // countHired (decision 40-5)
     if (sql.includes("for update")) return { rows: locked ? [locked] : [] };
-    if (sql.includes("insert into public.job_vacancy")) return { rows: [{ vacancyId: VACANCY_ID }] };
+    if (/insert into public\.job_vacancy\s+\(/.test(sql)) return { rows: [{ vacancyId: VACANCY_ID }] };
     if (sql.includes("coalesce(sum(weight), 0)")) return { rows: [weights] };
     return { rows: [] };
   });
@@ -211,7 +238,7 @@ describe("POST /api/admin/vacancies", () => {
     expect(insert.sql).toMatch(/^insert into public\.job_vacancy/);
     expect(insert.sql).not.toMatch(/min_years/);
     expect(insert.params).toEqual([
-      COMPANY_ID, "Cashier", CASHIER.jobDescription, CASHIER.keyResponsibilities, CASHIER.requiredSkills,
+      COMPANY_ID, "Cashier", CASHIER.jobDescription, CASHIER.keyResponsibilities, REQUIRED_TEXT, // decision 50: from the bank
       CASHIER.experienceRequirement, 18, 35, "any", "senior_high", null, "Baliuag, Bulacan", "Full-time",
       2, 16, 3, 40, 75, USER_ID,
     ]);
@@ -518,5 +545,106 @@ describe("PATCH /api/admin/vacancies/:id", () => {
   it("refuses edits to a filled or archived vacancy", async () => {
     locked.status = "archived";
     expect((await as("patch", `/api/admin/vacancies/${VACANCY_ID}`).send(POSTING)).status).toBe(409);
+  });
+});
+
+describe("decision 50 Part A: required skills from the skills bank", () => {
+  it("create: required_skills = the chosen names in order, one per line; links written after the weights, in order", async () => {
+    const res = await as("post", "/api/admin/vacancies").send({ ...CASHIER, skillIds: [skill(3), skill(1), skill(5)] });
+    expect(res.status).toBe(201);
+    const sql = txSql();
+    expect(sql[0].params[4]).toBe("Customer service\nCash handling\nStock counting");
+    const weightsDone = sql.findLastIndex((q) => q.sql.startsWith("insert into public.job_section_weight"));
+    const linkDelete = sql.findIndex((q) => q.sql.startsWith("delete from public.job_vacancy_skill"));
+    expect(linkDelete).toBeGreaterThan(weightsDone);
+    expect(sql.filter((q) => q.sql.startsWith("insert into public.job_vacancy_skill")).map((q) => q.params)).toEqual([
+      [VACANCY_ID, skill(3), 0],
+      [VACANCY_ID, skill(1), 1],
+      [VACANCY_ID, skill(5), 2],
+    ]);
+    // the skills were read before the transaction (no read inside it on create)
+    expect(poolQueries.some((q) => q.sql.includes("where s.skill_id = any($1::uuid[])"))).toBe(true);
+  });
+
+  it.each([
+    ["an inactive skill", () => inactive.push(skill(2))],
+    ["a skill not in the bank", () => delete BANK[skill(2)]],
+  ])("create with %s → 422 at skillIds, nothing written", async (_label, arrange) => {
+    const saved = BANK[skill(2)];
+    arrange();
+    try {
+      const res = await as("post", "/api/admin/vacancies").send(CASHIER);
+      expect(res.status).toBe(422);
+      expect(res.body.error.details).toEqual([{ path: "skillIds", message: "A chosen skill is no longer in the bank. Choose again." }]);
+      expect(withTransaction).not.toHaveBeenCalled();
+    } finally {
+      BANK[skill(2)] = saved;
+    }
+  });
+
+  it.each([
+    ["no skills", { skillIds: [] }, "Choose at least one skill"],
+    ["the same skill twice", { skillIds: [skill(1), skill(1)] }, "Each skill can be chosen once"],
+    ["typed text instead of bank skills", { skillIds: undefined, requiredSkills: "Cash handling" }, "Choose at least one skill"],
+    ["more than 25 skills", { skillIds: Array.from({ length: 26 }, (_, i) => `88888888-8888-4888-8888-${String(i).padStart(12, "0")}`) }, "At most 25 skills"],
+  ])("refuses %s (400 at skillIds)", async (_label, change, message) => {
+    const res = await as("post", "/api/admin/vacancies").send({ ...CASHIER, ...change });
+    expect(res.status).toBe(400);
+    expect(res.body.error.details).toContainEqual({ path: "skillIds", message });
+    expect(withTransaction).not.toHaveBeenCalled();
+  });
+
+  it("draft edit: keeps a skill deactivated after it was picked; the links are replaced in the new order", async () => {
+    inactive.push(skill(4));
+    linked.push(skill(4), skill(1));
+    const res = await as("patch", `/api/admin/vacancies/${VACANCY_ID}`).send({ ...CASHIER, skillIds: [skill(4), skill(1)] });
+    expect(res.status).toBe(200);
+    const sql = txSql();
+    const read = sql.find((q) => q.sql.includes("where s.skill_id = any($1::uuid[])"));
+    expect(read.params).toEqual([[skill(4), skill(1)], VACANCY_ID]); // checked inside the transaction, after the lock
+    const update = sql.find((q) => q.sql.startsWith("update public.job_vacancy set company_id"));
+    expect(update.params[5]).toBe("Issuing receipts\nCash handling");
+    expect(sql.filter((q) => q.sql.startsWith("insert into public.job_vacancy_skill")).map((q) => q.params.slice(1))).toEqual([
+      [skill(4), 0],
+      [skill(1), 1],
+    ]);
+  });
+
+  it("draft edit: a deactivated skill the vacancy did NOT use is refused (422), nothing changed", async () => {
+    inactive.push(skill(5));
+    const res = await as("patch", `/api/admin/vacancies/${VACANCY_ID}`).send({ ...CASHIER, skillIds: [skill(5)] });
+    expect(res.status).toBe(422);
+    expect(txSql().some((q) => q.sql.startsWith("update public.job_vacancy set company_id"))).toBe(false);
+  });
+
+  it("after publishing the skills are locked like the rest of the requirements (422)", async () => {
+    locked.status = "open";
+    const res = await as("patch", `/api/admin/vacancies/${VACANCY_ID}`).send({ jobTitle: "Cashier", skillIds: [skill(1)] });
+    expect(res.status).toBe(422);
+    expect(res.body.error.details).toEqual([{ path: "skillIds", message: "Locked after publishing" }]);
+  });
+
+  it("GET returns the bank skills in order and skillsLinked; a vacancy made before the bank has none", async () => {
+    linked.push(skill(2), skill(1));
+    let res = await as("get", `/api/admin/vacancies/${VACANCY_ID}`);
+    expect(res.body.data).toMatchObject({
+      skills: [
+        { skillId: skill(2), name: "POS system operation", isActive: true },
+        { skillId: skill(1), name: "Cash handling", isActive: true },
+      ],
+      skillsLinked: true,
+    });
+    linked = [];
+    res = await as("get", `/api/admin/vacancies/${VACANCY_ID}`);
+    expect(res.body.data).toMatchObject({ skills: [], skillsLinked: false });
+  });
+
+  it("a skill deleted between the check and the save (FK) → the same 422, not the company message", async () => {
+    txClient.query.mockImplementationOnce(async () => {
+      throw Object.assign(new Error("fk"), { code: "23503", constraint: "job_vacancy_skill_skill_fk" });
+    });
+    const res = await as("post", "/api/admin/vacancies").send(CASHIER);
+    expect(res.status).toBe(422);
+    expect(res.body.error.message).toBe("A chosen skill is not in the skills bank.");
   });
 });
