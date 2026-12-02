@@ -11,9 +11,10 @@ const { app } = await import("../src/app.js");
 
 const USER_ID = "11111111-1111-1111-1111-111111111111";
 
-function givenAccount(account, hasProfile = false) {
+function givenAccount(account, hasProfile = false, optIn = false) {
   supabaseAdmin.auth.getUser.mockResolvedValue({ data: { user: { id: USER_ID } }, error: null });
   pool.query.mockImplementation(async (sql) => {
+    if (sql.includes("talent_pool_opt_in")) return { rows: [{ optIn }] }; // decision 42: GET /api/me
     if (sql.includes("from public.user_account")) return { rows: account ? [account] : [] };
     if (sql.includes("from public.applicant")) return { rows: [{ hasProfile }] };
     throw new Error(`unexpected query: ${sql}`);
@@ -76,9 +77,20 @@ describe("GET /api/me", () => {
         fullName: null,
         accountStatus: "active",
         hasProfile: true,
+        talentPoolOptIn: false, // decision 42: the My Profile toggle (default false)
       },
     });
     expect(supabaseAdmin.auth.getUser).toHaveBeenCalledWith("valid-token");
+  });
+
+  it("decision 42: an applicant's talent-pool choice; staff get null", async () => {
+    givenAccount(account(), true, true);
+    expect((await getMe()).body.data.talentPoolOptIn).toBe(true);
+    givenAccount(account({ role: "hr", fullName: "Maria HR" }), false, true);
+    pool.query.mockClear();
+    const staff = await getMe();
+    expect(staff.body.data.talentPoolOptIn).toBeNull();
+    expect(pool.query.mock.calls.some(([sql]) => sql.includes("talent_pool_opt_in"))).toBe(false); // not read for staff
   });
 
   it("reports hasProfile false for an applicant who has not confirmed a profile", async () => {

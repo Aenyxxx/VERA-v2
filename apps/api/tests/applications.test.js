@@ -68,7 +68,8 @@ const DOC_DIPLOMA = "77777777-7777-4777-8777-777777777771";
 const DOC_CERT = "77777777-7777-4777-8777-777777777772";
 const DOC_FOREIGN = "77777777-7777-4777-8777-777777777773";
 
-const body = (overrides = {}) => ({ vacancyId: VACANCY_ID, applicantType: "experienced", ...overrides });
+// Decision 49 Part B: every apply carries the applicant's declaration.
+const body = (overrides = {}) => ({ vacancyId: VACANCY_ID, applicantType: "experienced", declarationAccepted: true, ...overrides });
 const post = (payload = body()) =>
   request(app).post("/api/applicant/applications").set("Authorization", "Bearer t").send(payload);
 const txSql = (start) => txCalls.filter((c) => c.sql.startsWith(start));
@@ -180,6 +181,30 @@ describe("POST /api/applicant/applications", () => {
     expect(res.status).toBe(409);
     expect(res.body.error).toMatchObject({ code: "CONFLICT", message: "You already applied for this job." });
     expect(matchResume).not.toHaveBeenCalled();
+  });
+
+  it("decision 49 Part B: the declaration is stored in the apply transaction (source apply), right after the application", async () => {
+    const res = await post();
+    expect(res.status).toBe(201);
+    const consents = txSql("insert into public.consent_record");
+    expect(consents).toHaveLength(1);
+    expect(consents[0].params.slice(0, 6)).toEqual([
+      USER_ID, "profile_declaration", true, "1.0", "5b116e6b082d344c829857fea0006b521061d86bf07168652303bc9d0e3f9995", "apply",
+    ]);
+    const applicationIndex = txCalls.findIndex((c) => c.sql.startsWith("insert into public.application "));
+    expect(txCalls.indexOf(consents[0])).toBeGreaterThan(applicationIndex);
+  });
+
+  it.each([
+    ["without", { declarationAccepted: undefined }],
+    ["with false", { declarationAccepted: false }],
+  ])("decision 49 Part B: %s the declaration → 400; no svc call, nothing written", async (_label, change) => {
+    const res = await post(body(change));
+    expect(res.status).toBe(400);
+    expect(res.body.error.details.map((d) => d.path)).toEqual(["declarationAccepted"]);
+    expect(res.body.error.details[0].message).toBe("Confirm the declaration first.");
+    expect(matchResume).not.toHaveBeenCalled();
+    expect(txCalls).toEqual([]);
   });
 
   it("TC-30: prescreen fails on age → prescreen_failed, no svc call, the notification names the condition", async () => {

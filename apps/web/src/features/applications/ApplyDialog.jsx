@@ -160,7 +160,8 @@ export function ApplyDialog({ open, onOpenChange, job }) {
 
   function submit({ applicantType, attachDocumentIds }) {
     apply.mutate(
-      { vacancyId: job.vacancyId, applicantType, attachDocumentIds },
+      // Decision 49 Part B: the declaration ticked in "Submit your application?" is sent and stored by the API.
+      { vacancyId: job.vacancyId, applicantType, attachDocumentIds, declarationAccepted: true },
       {
         onSuccess: (data) => setResult(data),
         onError: (error) => {

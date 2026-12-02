@@ -6,6 +6,7 @@ import { StatusPanel } from "@/features/applications/StatusPanel";
 import { InterviewCard } from "@/features/interviews/InterviewCard";
 import { RecentNotifications } from "@/features/notifications/RecentNotifications";
 import { ProfileCard } from "@/features/profile/ProfileCard";
+import { TalentPoolCard } from "@/features/profile/TalentPoolCard";
 
 const MY_APPLICATIONS_ID = "my-applications"; // the hash used by APPLICANT_NAV / APPLICANT_BOTTOM_NAV
 
@@ -33,6 +34,7 @@ export default function Dashboard() {
             <StatusPanel />
           </div>
           <InterviewCard />
+          <TalentPoolCard />
           <RecentNotifications />
         </div>
       </div>

@@ -60,6 +60,7 @@ erDiagram
   job_vacancy ||--o{ pool_invitation : "invites to"
 
   user_account ||--o{ notification : receives
+  user_account ||--o{ consent_record : "gives (v2, decision 42)"
   user_account |o--o{ email_template : "last edited"
 ```
 *`email_template` (v2, decision 55, migration #18) is keyed by `template_key` = `notification.notification_type`; it has no foreign key to `notification`.*
@@ -72,7 +73,21 @@ erDiagram
 
 **`user_account`** — one row per Supabase Auth user, created by trigger **only after the email is confirmed**.
 - `role` ∈ `admin | hr | applicant`. Set from `auth.users.raw_app_meta_data.vera_role` (only the service role can write app_metadata). Default `applicant`.
-- `auth_provider` ∈ `email | google`. `full_name` is for staff.
+- `auth_provider` ∈ `email | google`. `full_name` is for staff. *(v2, decision 42: applicants who sign up with the wizard also get it, "First Last" from the sign-up metadata.)*
+- *v2, decision 42 / A8 (migration `20261205000000_v2_applicant_consent.sql`):* **`talent_pool_opt_in boolean not null default false`**, the applicant's current talent-pool choice (sign-up box, then the My Profile toggle). RANK-05 pool invitations go only to `true`. Existing accounts: false.
+
+**`consent_record`** (v2, decisions 42 / 49 Part B) — append-only consent evidence.
+- **Columns:**
+  - `consent_record_id` pk; `user_account_id` → `user_account` **on delete cascade**;
+  - `kind consent_kind` (`privacy_notice | terms | talent_pool | profile_declaration`); `granted boolean`;
+  - `document_version` (1–20, e.g. `1.0`); `consent_text_hash` (sha-256 hex of the text shown, from `@vera/shared` `legal.js`);
+  - `source` ∈ `signup | profile | apply`; `user_agent` (≤ 500); `ip_address inet` (null from the trigger); `created_at`.
+  - Index `(user_account_id, kind, created_at desc)`. RLS on, no policies.
+- **Writers:**
+  - the auth trigger at email confirmation (3 rows, source `signup`: privacy notice, terms, talent pool);
+  - `PATCH /api/applicant/consents/talent-pool` (`talent_pool`, source `profile`);
+  - profile confirm / save (`profile_declaration`, `profile`) and apply (`profile_declaration`, `apply`), each in the same transaction as the change.
+- **Trigger:** `handle_confirmed_auth_user()` keeps its account insert (role from `app_metadata.vera_role`, provider, `full_name`, `on conflict do nothing`). It adds the consent rows only when it created the account and the metadata has a `consent` object. All reads are defensive (no failing cast), so a crafted payload never blocks a confirmation.
 - No `username` / `password_hash`: Supabase Auth owns credentials.
 - *Decision 39-4 (Oct 25, 2026; migration `20261025000000_account_deactivation_reason.sql`):* **`deactivation_reason text null`**: HR's reason while an **applicant** account is inactive (set by Deactivate on Applicant Management, null again on Activate; HR / admin only, never sent to the applicant; length 5–500 checked by zod, no DB constraint). The migration backfilled it from the active (else latest) `talent_pool.remarks` of applicants inactive at the time and cleared those remarks, so the reason has one home. Staff accounts do not use it.
 
@@ -207,6 +222,7 @@ erDiagram
 | `application_source` | direct, talent_pool, rematch (added in 20261010000000) |
 | `application_status` | prescreen_failed, below_threshold, waiting_pool, shortlisted, interview_scheduled, interview_confirmed, did_not_pass, passed, passed_awaiting_confirmation, for_endorsement, endorsed, hired, not_hired, training_failed, standby, terminated, dropped, archived, not_selected (added in 20261008000000; re-added idempotently by 20261010010000, which the real database needed), final_interview_scheduled, for_hiring (Phase 2, 20261019000000; both ongoing), for_training, for_requirements, for_orientation (decision 37C, 20261024000000; all ongoing; `hired` is shown as **Deployed** and `for_hiring` is kept for old rows only) |
 | `verification_status` | pending, verified, rejected, reupload_requested |
+| `consent_kind` | privacy_notice, terms, talent_pool, profile_declaration (v2, decisions 42 / 49 Part B, 20261205000000; `@vera/shared` `CONSENT_KIND`) |
 | `document_type` | resume, transcript_of_records, diploma, nbi_clearance, police_clearance, barangay_clearance, valid_id, birth_certificate, certificate, medical_certificate, other. **In use (decision 29):** applicants upload and HR requests only `certificate`, `diploma`, `other` (`resume` only as the never-used resume request). The other values stay in the enum unused: Postgres cannot drop an enum value, and recreating the type was not worth the risk (no migration) |
 | `interview_status` | pending_confirmation, confirmed, reschedule_requested, rescheduled, completed, no_show, expired, cancelled |
 | `pool_reason` | did_not_pass, standby, not_hired, training_failed, not_selected (added in 20261008000000; re-added idempotently by 20261010010000), prescreen_failed, below_threshold, dropped (Phase 3, 20261020000000) |
@@ -700,6 +716,20 @@ select (select count(*) from public.email_template)                             
          where table_schema = 'public' and table_name = 'notification' and column_name = 'email_attempts') as attempts_col; -- smallint/NO/0
 ```
 Expected: `27`, `0`, `true`, `smallint/NO/0`. After a test application with `JOBS_ENABLED=true` and SMTP set, `select email_status, email_attempts, email_error from public.notification order by created_at desc limit 5` shows `sent` (applicant) and `not_required` (staff).
+
+**Verifying `20261205000000_v2_applicant_consent.sql`** (v2, decisions 42 / 49 Part B; approved by the owner Dec 2, 2026). Run it in the SQL Editor **before** starting the new API code: the API writes `consent_record` and reads `talent_pool_opt_in`. Then run:
+```sql
+select (select count(*) from pg_type where typname = 'consent_kind')                               as enum_ok,       -- 1
+       (select relrowsecurity from pg_class where oid = 'public.consent_record'::regclass)          as rls_on,        -- true
+       (select data_type || '/' || is_nullable || '/' || column_default from information_schema.columns
+         where table_schema = 'public' and table_name = 'user_account' and column_name = 'talent_pool_opt_in') as opt_in_col, -- boolean/NO/false
+       (select count(*) from public.consent_record)                                                  as consent_rows,  -- 0
+       (select count(*) from public.user_account where talent_pool_opt_in)                           as opted_in,      -- 0
+       (select prosrc like '%consent_record%' from pg_proc where proname = 'handle_confirmed_auth_user') as trigger_writes_consent; -- true
+-- After one test sign-up: 3 rows (privacy_notice true 1.0 · terms true 1.0 · talent_pool as ticked), source 'signup'
+select kind, granted, document_version, source from public.consent_record where user_account_id = '<new user id>' order by kind;
+```
+Expected: `1`, `true`, `boolean/NO/false`, `0`, `0`, `true`; after a sign-up, 3 rows. After Setup's Confirm profile: one more row `profile_declaration` / `profile`; after applying: `profile_declaration` / `apply`.
 
 **Checking the document types (decision 29; no migration, read-only)** — run once before the final test:
 ```sql

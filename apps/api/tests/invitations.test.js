@@ -46,7 +46,9 @@ let poolCalls;
 
 const candidate = (n, extra = {}) => ({
   talentPoolId: `tp${n}`, applicantId: `p${n}`, userId: `u${n}`, applicantType: "experienced",
-  age: 25, gender: "female", educationLevel: "college_graduate", heightCm: 250, resumeId: `r${n}`, sections: SECTIONS, ...extra,
+  age: 25, gender: "female", educationLevel: "college_graduate", heightCm: 250, resumeId: `r${n}`, sections: SECTIONS,
+  talentPoolOptIn: true, // decision 42 / A8: only opted-in applicants are invited
+  ...extra,
 });
 const txSql = (needle) => txCalls.filter((c) => c.sql.includes(needle));
 const writes = () => txCalls.filter((c) => /^(insert|update)/.test(c.sql));
@@ -94,7 +96,7 @@ beforeEach(() => {
     if (flat.includes("application_cap") && flat.endsWith("for update")) return { rows: locked ? [{ ...locked }] : [] };
     if (flat.startsWith("select 1 from public.applicant where applicant_id = $1 for update")) return { rows: [] };
     const lock = underLock[params?.[0]] ?? {};
-    if (flat.includes("from public.talent_pool where talent_pool_id = $1::uuid and removed_at is null")) return { rows: lock.inactive ? [] : [{}] };
+    if (flat.includes("where tp.talent_pool_id = $1::uuid and tp.removed_at is null")) return { rows: lock.inactive ? [] : [{}] };
     if (flat.includes("limit 1") && flat.includes("status = any($2::public.application_status[])")) return { rows: lock.blocking ? [{ application_id: "x" }] : [] };
     if (flat.includes('pool_invitation_id as "offerId" from public.pool_invitation where talent_pool_id')) return { rows: lock.pending ? [{ offerId: "o" }] : [] };
     if (flat.startsWith("select 1 from public.application where applicant_id = $1 and job_vacancy_id = $2")) return { rows: lock.applied ? [{}] : [] };
@@ -158,9 +160,13 @@ describe("runPoolMatching (RANK-05, decision 17c/d)", () => {
     expect(query.sql).toContain("join public.user_account ua on ua.user_account_id = p.user_account_id");
     expect(query.sql).toContain("and ua.account_status = $5::public.account_status and tp.availability <> $6::public.pool_availability");
     // and the re-check under the applicant lock skips an entry deactivated after the candidate query
-    const recheck = txCalls.find((c) => c.sql.includes("from public.talent_pool where talent_pool_id = $1::uuid and removed_at is null"));
-    expect(recheck.sql).toContain("and availability <> $2::public.pool_availability");
+    const recheck = txCalls.find((c) => c.sql.includes("where tp.talent_pool_id = $1::uuid and tp.removed_at is null"));
+    expect(recheck.sql).toContain("and tp.availability <> $2::public.pool_availability");
     expect(recheck.params[1]).toBe("unavailable");
+    // decision 42 / A8: the candidate query returns the opt-in, and the re-check still requires it (opt-out mid-run)
+    expect(query.sql).toContain('ua.talent_pool_opt_in as "talentPoolOptIn"');
+    expect(recheck.sql).toContain("join public.user_account ua on ua.user_account_id = a.user_account_id");
+    expect(recheck.sql).toContain("and ua.talent_pool_opt_in");
     expect(query.sql).toContain("q.talent_pool_id = tp.talent_pool_id and q.status = $3::public.invitation_status");
     expect(query.sql).toContain("q.job_vacancy_id = v.job_vacancy_id");
     expect(query.sql).toContain("o.applicant_id = tp.applicant_id and o.job_vacancy_id = v.job_vacancy_id");
@@ -206,6 +212,22 @@ describe("runPoolMatching (RANK-05, decision 17c/d)", () => {
     expect(summary).toMatchObject({ invited: 0, skipped: 1, failed: 0 });
     expect(txSql("insert into public.pool_invitation")).toEqual([]);
     expect(txSql("update public.talent_pool")).toEqual([]);
+  });
+
+  it("decision 42 / A8: an applicant who did not opt in to the talent pool is skipped first: no prescreen, no svc call, no invite", async () => {
+    candidates = [candidate(1, { talentPoolOptIn: false }), candidate(2)];
+    matchResume.mockResolvedValueOnce({ matchScore: 71.149, modelName: "all-MiniLM-L6-v2" });
+    const summary = await runPoolMatching(USER_ID, VACANCY);
+    expect(summary).toMatchObject({ invited: 1, skipped: 1, failed: 0 });
+    expect(matchResume).toHaveBeenCalledOnce(); // only for p2
+    expect(txSql("insert into public.pool_invitation").map((c) => c.params[0])).toEqual(["tp2"]);
+  });
+
+  it("decision 42 / A8: opted out after the candidate query (the re-check finds no opted-in entry) → skipped", async () => {
+    candidates = [candidate(1)];
+    underLock = { tp1: { inactive: true } }; // the re-check returns no row: entry closed, deactivated OR opted out
+    expect(await runPoolMatching(USER_ID, VACANCY)).toMatchObject({ invited: 0, skipped: 1, failed: 0 });
+    expect(txSql("insert into public.pool_invitation")).toEqual([]);
   });
 
   it("23505 on the one-pending index → skipped (another writer answered first)", async () => {

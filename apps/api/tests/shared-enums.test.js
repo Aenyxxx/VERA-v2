@@ -56,6 +56,7 @@ const cases = {
   invitation_status: shared.INVITATION_STATUS,
   invitation_kind: shared.INVITATION_KIND, // Phase 3
   email_status: shared.EMAIL_STATUS,
+  consent_kind: shared.CONSENT_KIND, // decision 42 (20261205000000)
 };
 
 describe("@vera/shared mirrors the SQL enums", () => {

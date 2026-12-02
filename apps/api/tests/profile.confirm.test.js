@@ -52,8 +52,9 @@ const PROFILE = {
   educationLevel: "senior_high",
 };
 
+// Decision 49 Part B: every confirm carries the applicant's declaration.
 const confirm = (body = PROFILE) =>
-  request(app).post("/api/applicant/profile/confirm").set("Authorization", "Bearer token").send(body);
+  request(app).post("/api/applicant/profile/confirm").set("Authorization", "Bearer token").send({ declarationAccepted: true, ...body });
 
 const txStatements = () => txClient.query.mock.calls.map(([sql]) => sql.replace(/\s+/g, " ").trim());
 
@@ -82,6 +83,13 @@ describe("POST /api/applicant/profile/confirm", () => {
     expect(sql[1]).toMatch(/^insert into public\.resume \(/);
     expect(sql[2]).toMatch(/^insert into public\.resume_extraction/);
     expect(sql[3]).toMatch(/^delete from public\.resume_draft/);
+    // Decision 49 Part B: the declaration is stored in the same transaction, last
+    expect(sql[4]).toMatch(/^insert into public\.consent_record/);
+    expect(sql).toHaveLength(5);
+    const [, consentParams] = txClient.query.mock.calls[4];
+    expect(consentParams.slice(0, 6)).toEqual([
+      USER_ID, "profile_declaration", true, "1.0", "5b116e6b082d344c829857fea0006b521061d86bf07168652303bc9d0e3f9995", "profile",
+    ]);
 
     const applicantParams = txClient.query.mock.calls[0][1];
     expect(applicantParams).toEqual([
@@ -137,7 +145,33 @@ describe("POST /api/applicant/profile/confirm", () => {
   });
 
   it("accepts optional fields left empty", async () => {
-    const res = await confirm({ ...PROFILE, middleName: null, suffix: "", contactNumber: "", heightCm: null });
+    const res = await confirm({ ...PROFILE, middleName: null, suffix: "", heightCm: null });
     expect(res.status).toBe(201);
+  });
+
+  it.each([
+    ["missing", { contactNumber: undefined }],
+    ["empty", { contactNumber: "" }],
+    ["null", { contactNumber: null }],
+  ])("owner change (Dec 2, 2026): the contact number is required (%s → 400)", async (_label, change) => {
+    const res = await confirm({ ...PROFILE, ...change });
+    expect(res.status).toBe(400);
+    expect(res.body.error.details.map((d) => d.path)).toContain("contactNumber");
+    expect(storage.moveFile).not.toHaveBeenCalled();
+    expect(withTransaction).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["without", { declarationAccepted: undefined }],
+    ["with false", { declarationAccepted: false }],
+  ])("decision 49 Part B: %s the declaration → 400, nothing moved or written", async (_label, change) => {
+    const res = await confirm({ ...PROFILE, ...change });
+    expect(res.status).toBe(400);
+    expect(res.body.error.details).toEqual(
+      expect.arrayContaining([expect.objectContaining({ path: "declarationAccepted", message: "Confirm the declaration first." })]),
+    );
+    expect(storage.moveFile).not.toHaveBeenCalled();
+    expect(withTransaction).not.toHaveBeenCalled();
+    expect(txClient.query).not.toHaveBeenCalled();
   });
 });

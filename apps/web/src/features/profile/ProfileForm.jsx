@@ -43,8 +43,8 @@ function Section({ title, children }) {
  * The applicant's profile card (FR-PROF-02/04): every field editable, age computed from the birthday,
  * email read-only (it is the login). Used by setup (confirm) and by the dashboard profile card (view/edit).
  * `readOnly` shows the same fields disabled, without the action footer.
- * Decision 49: the submit opens the declaration first; `onSubmit` runs only after **Confirm and save** (Part A: the
- * declaration itself is not sent or stored).
+ * Decision 49: the submit opens the declaration first; `onSubmit` runs only after **Confirm and save**, with
+ * `declarationAccepted: true` (Part B: the API requires it and stores it).
  */
 export function ProfileForm({
   profile,
@@ -62,7 +62,8 @@ export function ProfileForm({
     control,
     formState: { errors },
   } = useForm({ resolver: zodResolver(profileSchema), defaultValues: toFormValues(profile) });
-  const declaration = useConfirmedSubmit(onSubmit);
+  // Decision 49 Part B: the ticked declaration goes with the save; the API stores it (consent_record).
+  const declaration = useConfirmedSubmit((values) => onSubmit({ ...values, declarationAccepted: true }));
 
   const birthdate = useWatch({ control, name: "birthdate" });
   const age = ageFrom(birthdate);
@@ -118,7 +119,7 @@ export function ProfileForm({
               <Input id="email" value={email ?? ""} readOnly disabled />
             </Field>
             <Field id="contactNumber" label="Contact number" hint="e.g. 0917 123 4567" error={errors.contactNumber?.message}>
-              <Input type="tel" autoComplete="tel" {...input("contactNumber")} />
+              <Input type="tel" autoComplete="tel" aria-required="true" {...input("contactNumber")} />
             </Field>
           </Section>
 

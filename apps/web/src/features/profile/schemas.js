@@ -18,11 +18,13 @@ export const profileSchema = z.object({
   middleName: optional(100),
   lastName: required("last name"),
   suffix: optional(10),
+  // Required on every save since v2 (owner, Dec 2, 2026; like the sign-up mobile number). Older profiles without one
+  // still load and show the field empty; the next save asks for it.
   contactNumber: z
     .string()
     .trim()
-    .refine((value) => value === "" || /^[0-9+()\-\s]{7,20}$/.test(value), "Enter a valid contact number")
-    .transform((value) => value || null),
+    .min(1, "Enter your contact number")
+    .refine((value) => value === "" || /^[0-9+()\-\s]{7,20}$/.test(value), "Enter a valid contact number"),
   birthdate: z
     .string()
     .min(1, "Enter your birthday")

@@ -6,14 +6,15 @@
 import { meetsThreshold } from "./shortlist.js";
 
 // VERA-ALGO[RANK-05] BEGIN Pool matching on publish (decision 17)
-// Rule: invite a free pool applicant iff prescreen passes (RANK-01) and M ≥ threshold (RANK-02), M = round₂(/match) with MAT-04 weights of the pool entry's SOURCE applicant type; no ranking, everyone who qualifies is invited   Ref: docs/ALGORITHM.md §4 RANK-05
+// Rule: invite a free pool applicant iff they opted in to the talent pool (A8), prescreen passes (RANK-01) and M ≥ threshold (RANK-02), M = round₂(/match) with MAT-04 weights of the pool entry's SOURCE applicant type; no ranking, everyone who qualifies is invited   Ref: docs/ALGORITHM.md §4 RANK-05
 /**
  * Why a pool applicant is not invited, or null when they are.
- * @param {{ prescreenPassed: boolean, matchingScore?: number, matchingThreshold?: number }} c
- * @returns {"prescreen"|"below_threshold"|null}
+ * @param {{ optedIn: boolean, prescreenPassed: boolean, matchingScore?: number, matchingThreshold?: number }} c
+ * @returns {"not_opted_in"|"prescreen"|"below_threshold"|null}
  */
-export function invitationExclusion({ prescreenPassed, matchingScore, matchingThreshold }) {
-  if (!prescreenPassed) return "prescreen"; // checked first: svc is never called for a prescreen failure
+export function invitationExclusion({ optedIn, prescreenPassed, matchingScore, matchingThreshold }) {
+  if (!optedIn) return "not_opted_in"; // A8 (decision 42): checked first; the applicant chose not to stay in the pool
+  if (!prescreenPassed) return "prescreen"; // checked before matching: svc is never called for a prescreen failure
   if (!meetsThreshold(matchingScore, matchingThreshold)) return "below_threshold";
   return null;
 }

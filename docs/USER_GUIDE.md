@@ -46,7 +46,19 @@ Client companies are **not** users. HR records what the client says (final inter
 - **Log in** page: **Email address**, **Password**, **Remember me**, then **Log in**.
   - With **Remember me** ticked, the browser keeps you signed in after it is closed; otherwise you are signed out when the browser closes.
   - Wrong details show "Incorrect email or password."
-- **Applicants** create their own account with **Create account**: email address, password, **Confirm password**, and the Data Privacy Act consent box. VERA emails a **confirmation link** ("Check your email"). Opening the link activates the account; the applicant then sets up the profile.
+- **Applicants** create their own account in **3 steps** (v2, decisions 41 / 42):
+  1. **Your details:** First name, Last name, Email address, **Mobile number** (required; "Used only for application updates."), Password, Confirm password → **Continue**.
+  2. **Privacy notice and consent:**
+     - Read the **Data Privacy Notice** and the **Terms and Conditions** (tabs, version 1.0).
+     - Tick both required boxes; tick **Keep my profile in the talent pool for future job openings** if you want job invitations (optional).
+     - **Create account** → "Create your account?" → **Create account**.
+  3. **Verify your email:**
+     - Enter the **6-digit code** from the email, then **Verify**. If it is not in the inbox, check the spam folder.
+     - **Resend code** works 60 s after each send. **Wrong email? Start over** goes back to step 1.
+
+  After verifying, the applicant is signed in and goes to Setup, where the typed names and mobile number are already filled in. Old confirmation links (accounts created before v2) still work.
+- **Talent pool choice (A8):** My Profile → **Talent pool** shows the choice; changing it asks first. Only applicants who keep it on get job invitations from the applicant pool when a new job is published; applying to jobs yourself is not affected.
+- **Contact number:** required when the profile is confirmed or saved (v2). An older profile without one still opens; the next save asks for it.
 - **HR accounts** are created only by the Admin (**User Management → Add HR account**); HR cannot sign up. VERA sends no email: the admin gives the password to the HR staff member.
 - An account that the admin deactivated cannot sign in. An **applicant** account that HR or the admin deactivated from **Applicant Management** cannot sign in either (decision 39-4; before Oct 25 this was on the Applicant Pool, decision 37D).
 - **Log out**: the account menu in the header or the bottom of the sidebar (both **Log out**; on a phone, in the menu drawer). VERA asks first (decision 39-5): **Log out?** "You will need to sign in again to use VERA." Press **Log out** to sign out, or **Cancel** (or Escape) to stay signed in.
@@ -139,7 +151,7 @@ Vacancy status: **Draft** → **Active** (open).
 3. When the number of qualified applications reaches the **application cap**, the vacancy closes automatically.
 
 ### Step 2b — Pool matching and job invitations (automatic)
-When HR publishes a vacancy (or clicks **Run pool matching again** while it is open), VERA checks every free Applicant Pool entry: prescreen, then matching (with the applicant type of their earlier application), then the threshold. Everyone who passes gets a **Job invitation** (job title and deadline only). The **Pool invitations** tab shows the run (invited / skipped / failed) and each invitation.
+When HR publishes a vacancy (or clicks **Run pool matching again** while it is open), VERA checks every free Applicant Pool entry whose applicant **opted in to the talent pool** (v2, A8: at sign-up or on My Profile): prescreen, then matching (with the applicant type of their earlier application), then the threshold. Everyone who passes gets a **Job invitation** (job title and deadline only). The **Pool invitations** tab shows the run (invited / skipped / failed) and each invitation.
 - Applicant **Apply** → a normal application at **Waiting pool** (no new matching; the stored score is re-checked), then the shortlist.
 - Applicant **Decline invitation** → stays in the pool.
 - If the vacancy stops being open (closed, cap reached, endorsing, filled, archived), pending invitations **expire** at once and the applicant is told "Job no longer available".
@@ -558,7 +570,7 @@ Possible reasons: nobody in the pool is free (all have an ongoing or hired appli
 ## 9. Where the older documents differ from the app
 The app (code) is what this guide follows. These older statements no longer match it:
 
-1. **Routes not built** (APP_FLOW §1): `/signup/verify` (6-digit code), `/forgot-password`, `/reset-password`, `/admin/settings`, `/admin/competencies` do not exist. `/admin/reports` exists only as a **preview with sample data** (decision 34): no real figures; Export PDF / Export Excel are clickable but do nothing; there is no on-page notice that the numbers are samples. Sign-up uses an emailed **confirmation link**, not a 6-digit code (PRD FR-AUTH-06); **Google sign-in** and **Forgot password** are not shown (FR-AUTH-04/05); there is no Settings or Competencies page.
+1. **Routes not built** (APP_FLOW §1): `/signup/verify` (6-digit code), `/forgot-password`, `/reset-password`, `/admin/settings`, `/admin/competencies` do not exist. `/admin/reports` exists only as a **preview with sample data** (decision 34): no real figures; Export PDF / Export Excel are clickable but do nothing; there is no on-page notice that the numbers are samples. *(v2, decision 41: sign-up now uses the 6-digit code as PRD FR-AUTH-06 describes, inside the sign-up page instead of a separate `/signup/verify` route.)* **Google sign-in** and **Forgot password** are not shown (FR-AUTH-04/05); there is no Settings or Competencies page.
 2. **Scheduled jobs** (APP_FLOW §7) do not exist: no automatic expiry of document requests, interview confirmations, or endorsement confirmations, no interview reminders (FR-INT-07), no emails, no draft purge. Deadlines are shown only (§4.4).
 3. **Menu names:** **Company List** opens a page titled **Company Management**. (Fixed Oct 19: the sidebar now says **Interview Assessment** like the page titles, and **Log out** in both places; the staff notice for a reschedule request says "Interview Assessment" too. DESIGN.md still keeps the mockup's "Interviews Assessment".)
 4. **Vacancy setup** (APP_FLOW §4.1): there is no **Find matches in talent pool** step; pool matching runs automatically on publish. The form sections are **Company & position · Job description · Requirements · Qualifications (prescreen) · Selection Settings · Competency weights** (docs: "Details · Requirements · Prescreen · Pipeline · Competencies & weights"; named "Pipeline settings" before decision 35).

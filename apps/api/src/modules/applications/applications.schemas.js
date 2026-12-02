@@ -1,6 +1,8 @@
 import { APPLICANT_TYPE } from "@vera/shared";
 import { z } from "zod";
 
+import { declarationAccepted } from "../consents/consents.schemas.js";
+
 // Apply dialog: one required radio button (PRD FR-APP-02); the stored profile and resume are used. Decision 16: the
 // applicant may also attach some of their current supporting documents (optional; verification stays per document).
 export const applySchema = z.object({
@@ -11,4 +13,6 @@ export const applySchema = z.object({
     .max(20)
     .refine((ids) => new Set(ids).size === ids.length, "Choose each document once.")
     .default([]),
+  // Decision 49 Part B: the applicant's declaration (stored as a consent_record, source apply)
+  declarationAccepted,
 });

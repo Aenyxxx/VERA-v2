@@ -7,7 +7,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PHONE_QUERY } from "@/lib/useMediaQuery";
 
-import { DECLARATION_AGREE, DECLARATION_TEXT, DeclarationDialog } from "./DeclarationDialog";
+import { DECLARATION } from "@vera/shared";
+
+import { DECLARATION_AGREE, DeclarationDialog } from "./DeclarationDialog";
+
+const DECLARATION_TEXT = DECLARATION.text; // decision 49 Part B: the text lives in @vera/shared (versioned, hashed)
 
 const confirmed = vi.fn();
 

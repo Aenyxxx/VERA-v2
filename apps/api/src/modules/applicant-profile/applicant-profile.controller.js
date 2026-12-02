@@ -1,8 +1,13 @@
+import { requestEvidence } from "../consents/consents.repository.js";
+
 import { confirmProfile, editProfile, getProfile } from "./applicant-profile.service.js";
+
+// The validated body minus the declaration flag (decision 49 Part B: it is stored as a consent_record, not a profile field).
+const profileOf = ({ declarationAccepted: _accepted, ...profile }) => profile;
 
 // POST /api/applicant/profile/confirm
 export async function confirm(req, res) {
-  const result = await confirmProfile({ userId: req.auth.userId, profile: req.valid.body });
+  const result = await confirmProfile({ userId: req.auth.userId, profile: profileOf(req.valid.body), evidence: requestEvidence(req) });
   res.status(201).json({ data: result });
 }
 
@@ -13,5 +18,5 @@ export async function show(req, res) {
 
 // PATCH /api/applicant/profile
 export async function update(req, res) {
-  res.json({ data: await editProfile({ userId: req.auth.userId, profile: req.valid.body }) });
+  res.json({ data: await editProfile({ userId: req.auth.userId, profile: profileOf(req.valid.body), evidence: requestEvidence(req) }) });
 }

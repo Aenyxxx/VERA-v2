@@ -11,6 +11,7 @@ import { useConfirmProfile, useParseResume } from "@/features/profile/api";
 import { initials } from "@/features/profile/initials";
 import { ProfileForm } from "@/features/profile/ProfileForm";
 import { ProfilePhotoPicker } from "@/features/profile/ProfilePhotoPicker";
+import { withSignUpDetails } from "@/features/profile/signUpDetails";
 import { useAuth } from "@/hooks/useAuth";
 import { useMe } from "@/hooks/useMe";
 import { cn } from "@/lib/utils";
@@ -44,6 +45,7 @@ export default function Setup() {
   const parse = useParseResume();
   const confirm = useConfirmProfile();
   const [parsed, setParsed] = useState(null);
+  const profile = parsed ? withSignUpDetails(parsed.profile, session?.user?.user_metadata) : null;
 
   function startOver() {
     setParsed(null);
@@ -85,7 +87,7 @@ export default function Setup() {
         ) : (
           <>
             <div className="mb-6">
-              <ProfilePhotoPicker initials={initials(parsed.profile.firstName, parsed.profile.lastName)} />
+              <ProfilePhotoPicker initials={initials(profile.firstName, profile.lastName)} />
             </div>
             <p className="mb-4 text-body text-muted-foreground">Check your profile and fill in any missing fields.</p>
             {parsed.warnings.length > 0 && (
@@ -99,7 +101,7 @@ export default function Setup() {
               </div>
             )}
             <ProfileForm
-              profile={parsed.profile}
+              profile={profile}
               email={me?.email}
               onSubmit={handleConfirm}
               submitting={confirm.isPending}

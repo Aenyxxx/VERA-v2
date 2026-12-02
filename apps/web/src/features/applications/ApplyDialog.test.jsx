@@ -14,7 +14,9 @@ vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 const { api, ApiError } = await import("@/lib/apiClient");
 const { toast } = await import("sonner");
 const { ApplyDialog } = await import("./ApplyDialog");
-const { DECLARATION_AGREE, DECLARATION_TEXT } = await import("@/components/shared/DeclarationDialog");
+const { DECLARATION_AGREE } = await import("@/components/shared/DeclarationDialog");
+const { DECLARATION } = await import("@vera/shared");
+const DECLARATION_TEXT = DECLARATION.text;
 
 const JOB = { vacancyId: "v1", jobTitle: "Cashier" };
 const RESUME = { resumeId: "r1", fileName: "resume.pdf", uploadedAt: "2026-11-30T01:14:00.000Z", verificationStatus: "pending" };
@@ -91,6 +93,7 @@ describe("ApplyDialog", () => {
       vacancyId: "v1",
       applicantType: "experienced",
       attachDocumentIds: ["d2"],
+      declarationAccepted: true, // decision 49 Part B
     });
   });
 
@@ -108,6 +111,7 @@ describe("ApplyDialog", () => {
       vacancyId: "v1",
       applicantType: "first_time",
       attachDocumentIds: ["d1", "d2"],
+      declarationAccepted: true,
     });
   });
 
@@ -149,7 +153,7 @@ describe("ApplyDialog", () => {
     await user.click(yes);
     expect(await screen.findByText("Application received")).toBeInTheDocument();
     expect(api.post).toHaveBeenCalledTimes(1);
-    expect(api.post).toHaveBeenCalledWith("/applicant/applications", { vacancyId: "v1", applicantType: "experienced", attachDocumentIds: ["d1"] });
+    expect(api.post).toHaveBeenCalledWith("/applicant/applications", { vacancyId: "v1", applicantType: "experienced", attachDocumentIds: ["d1"], declarationAccepted: true });
   });
 
   it("decision 49: the checklist says when no documents are attached", async () => {
@@ -192,6 +196,7 @@ describe("ApplyDialog", () => {
       vacancyId: "v1",
       applicantType: "experienced",
       attachDocumentIds: [],
+      declarationAccepted: true,
     });
     expect(await screen.findByText("Under review")).toBeInTheDocument();
     expect(screen.getByText("You are on the shortlist. HR will review your resume and documents.")).toBeInTheDocument();

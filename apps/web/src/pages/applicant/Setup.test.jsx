@@ -219,7 +219,36 @@ describe("Setup page", () => {
       city: "Baliuag",
       province: "Bulacan",
       educationLevel: "senior_high",
+      declarationAccepted: true, // decision 49 Part B
     });
+  });
+
+  it("decision 42: the names and mobile typed at sign-up pre-fill the card (they win over the resume reader)", async () => {
+    auth.session = { user: { id: "u1", user_metadata: { first_name: "Ana", last_name: " Cruz ", mobile: "0918 555 0101" } } };
+    try {
+      api.post.mockResolvedValueOnce(PARSED);
+      const user = userEvent.setup();
+      renderSetup();
+      await user.upload(screen.getByLabelText("Choose a PDF file"), resumePdf());
+      expect(await screen.findByLabelText("First name")).toHaveValue("Ana");
+      expect(screen.getByLabelText("Last name")).toHaveValue("Cruz");
+      expect(screen.getByLabelText("Contact number")).toHaveValue("0918 555 0101");
+      expect(screen.getByLabelText("Municipality / city")).toHaveValue("Baliuag"); // the rest still from the resume
+    } finally {
+      auth.session = { user: { id: "u1" } };
+    }
+  });
+
+  it("owner change (Dec 2, 2026): the contact number is required; Confirm profile with it empty opens no declaration", async () => {
+    api.post.mockResolvedValueOnce({ ...PARSED, profile: { ...PARSED.profile, contactNumber: "" } });
+    const user = userEvent.setup();
+    renderSetup();
+    await user.upload(screen.getByLabelText("Choose a PDF file"), resumePdf());
+    expect(await screen.findByLabelText("Contact number")).toHaveAttribute("aria-required", "true");
+    await user.click(screen.getByRole("button", { name: "Confirm profile" }));
+    expect(await screen.findByText("Enter your contact number")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Declaration" })).not.toBeInTheDocument();
+    expect(api.post).toHaveBeenCalledTimes(1); // only the parse
   });
 
   it("decision 49: Confirm profile asks for the declaration; Go back sends nothing; Confirm is off until ticked", async () => {
@@ -244,7 +273,7 @@ describe("Setup page", () => {
     await user.click(within(declaration).getByRole("button", { name: "Confirm and save" }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/applicant"));
     expect(api.post).toHaveBeenCalledTimes(2);
-    expect(api.post).toHaveBeenLastCalledWith("/applicant/profile/confirm", expect.not.objectContaining({ declarationAccepted: expect.anything() }));
+    expect(api.post).toHaveBeenLastCalledWith("/applicant/profile/confirm", expect.objectContaining({ declarationAccepted: true })); // Part B
   });
 
   it("keeps the applicant on the card with field errors when required fields are empty", async () => {

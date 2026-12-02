@@ -9,6 +9,7 @@ import { applicantsRouter } from "./modules/applicants/applicants.routes.js";
 import { applicationsRouter } from "./modules/applications/applications.routes.js";
 import { companiesRouter } from "./modules/companies/companies.routes.js";
 import { competenciesRouter } from "./modules/competencies/competencies.routes.js";
+import { consentsRouter } from "./modules/consents/consents.routes.js";
 import { dashboardRouter } from "./modules/dashboard/dashboard.routes.js";
 import { documentRequestsRouter, documentsRouter } from "./modules/documents/documents.routes.js";
 import { endorsementsRouter } from "./modules/endorsements/endorsements.routes.js";
@@ -44,6 +45,7 @@ applicant.use("/applications", applicationsRouter); // apply + status panel: nev
 // Decision 37B: no applicant endorsement confirm/decline routes (Notify is information only).
 applicant.use("/interviews", applicantInterviewsRouter); // S13 / decision 37A: job title only, the link of a set interview
 applicant.use("/offers", applicantOffersRouter); // S17 rematch offer accept/decline (job title only)
+applicant.use("/consents", consentsRouter); // decision 42 / A8: talent-pool opt-in (evidence in consent_record)
 routes.use("/applicant", applicant);
 
 // Admin / HR area (TRD §6.3)

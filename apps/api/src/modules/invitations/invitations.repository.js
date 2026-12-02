@@ -17,12 +17,14 @@ const num = (value) => (value == null ? null : Number(value));
  * current resume extraction. The source application's type is carried over (answer 7).
  * Decision 37D: an applicant whose account HR deactivated from the Applicant Pool is never invited (account inactive,
  * entry availability 'unavailable'); both are checked so a run that started before the deactivation still skips them.
+ * Decision 42 / A8: `talentPoolOptIn` is returned so RANK-05 (invitationExclusion) can skip who did not opt in.
  */
 export async function listPoolCandidates(vacancyId, db = pool) {
   const { rows } = await db.query(
     `select tp.talent_pool_id as "talentPoolId", tp.applicant_id as "applicantId", p.user_account_id as "userId",
             sa.applicant_type as "applicantType", p.age, p.gender, p.education_level as "educationLevel",
-            p.height_cm::float as "heightCm", r.resume_id as "resumeId", x.sections
+            p.height_cm::float as "heightCm", r.resume_id as "resumeId", x.sections,
+            ua.talent_pool_opt_in as "talentPoolOptIn"
        from public.talent_pool tp
        join public.application sa on sa.application_id = tp.source_application_id
        join public.v_applicant_profile p on p.applicant_id = tp.applicant_id
@@ -49,11 +51,15 @@ export async function listPoolCandidates(vacancyId, db = pool) {
 /**
  * True while the pool entry is still the applicant's active one and not deactivated (decision 37D: availability
  * 'unavailable' while the account is inactive). Re-read under the applicant lock, which the deactivation also takes.
+ * Decision 42 / A8: the applicant must still be opted in to the talent pool (an opt-out during the run is respected).
  */
 export async function isPoolEntryActive(client, talentPoolId) {
   const { rows } = await client.query(
-    `select 1 from public.talent_pool
-      where talent_pool_id = $1::uuid and removed_at is null and availability <> $2::public.pool_availability`,
+    `select 1 from public.talent_pool tp
+       join public.applicant a on a.applicant_id = tp.applicant_id
+       join public.user_account ua on ua.user_account_id = a.user_account_id
+      where tp.talent_pool_id = $1::uuid and tp.removed_at is null and tp.availability <> $2::public.pool_availability
+        and ua.talent_pool_opt_in`,
     [talentPoolId, POOL_AVAILABILITY.UNAVAILABLE],
   );
   return rows.length > 0;

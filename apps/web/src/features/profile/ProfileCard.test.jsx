@@ -165,7 +165,7 @@ describe("ProfileCard", () => {
 
     await waitFor(() => expect(api.patch).toHaveBeenCalledOnce());
     expect(api.patch.mock.calls[0][1]).toMatchObject({ city: "Malolos" });
-    expect(api.patch.mock.calls[0][1]).not.toHaveProperty("declarationAccepted"); // Part A: nothing new is sent
+    expect(api.patch.mock.calls[0][1]).toHaveProperty("declarationAccepted", true); // Part B: the API stores it
     await waitFor(() => expect(screen.getByLabelText("Municipality / city")).toBeDisabled());
     expect(api.patch).toHaveBeenCalledOnce();
   });

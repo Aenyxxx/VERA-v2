@@ -19,6 +19,7 @@ import { assertInitial } from "../../domain/statusMachine.js";
 import { assertTransition as assertVacancyTransition } from "../../domain/vacancyStatus.js";
 import { businessRule, conflict, notFound } from "../../lib/errors.js";
 import { matchResume } from "../../lib/svcClient.js";
+import { insertDeclaration } from "../consents/consents.repository.js";
 import { lockVacancy, setVacancyStatus } from "../vacancies/vacancies.repository.js";
 
 import {
@@ -65,8 +66,9 @@ const hasText = (sections) => Object.values(sections ?? {}).some((text) => Strin
  * POST /api/applicant/applications
  * @param {string} userId the signed-in applicant (also the history actor for their own new application)
  * @param {{ vacancyId: string, applicantType: "first_time"|"experienced", attachDocumentIds?: string[] }} input
+ * @param {{ userAgent?: string|null, ip?: string|null }} [evidence] decision 49 Part B: stored with the declaration
  */
-export async function applyToVacancy(userId, { vacancyId, applicantType, attachDocumentIds = [] }) {
+export async function applyToVacancy(userId, { vacancyId, applicantType, attachDocumentIds = [] }, evidence = {}) {
   // 1. Reads and the slow svc call happen before the transaction (CLAUDE.md rule 7).
   const applicant = await findApplicantForApply(userId);
   if (!applicant) throw conflict("Confirm your profile before applying.");
@@ -140,6 +142,8 @@ export async function applyToVacancy(userId, { vacancyId, applicantType, attachD
       });
       // Decision 16: kept for every outcome, so HR sees what was sent even for a pool entry.
       if (attachDocumentIds.length > 0) await insertApplicationDocuments(client, applicationId, attachDocumentIds);
+      // Decision 49 Part B: the declaration the applicant ticked, in the same transaction (every outcome).
+      await insertDeclaration(client, { userId, source: "apply", evidence });
       // Every outcome that went through svc /match keeps its matching_result (waiting_pool and below_threshold);
       // only prescreen_failed never reached matching and has none.
       if (status !== A.PRESCREEN_FAILED) await insertMatchingResult(client, applicationId, matching);

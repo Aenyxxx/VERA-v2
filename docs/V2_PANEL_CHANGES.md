@@ -73,6 +73,16 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 
 ### 41 — Brevo as Supabase Auth SMTP; 6-digit email code; sender "VERA" with logo
 
+**Status: Built (Dec 2, 2026), app side.**
+- Step 3 `features/auth/VerifyCodeStep.jsx`:
+  - 6 boxes (paste fills all);
+  - `verifyOtp({ email, token, type: "signup" })`, then `/applicant`;
+  - "The code is wrong or has expired. Check it, or send a new code."; 429 has its own message;
+  - **Resend code** via `resend({ type: "signup" })`, available 60 s after each send;
+  - "Wrong email? Start over".
+- `signUp` has no `emailRedirectTo`; `AuthCallback` stays for old links.
+- **Not done by me:** the Supabase / Brevo dashboard settings (SMTP relay, Confirm signup template with `{{ .Token }}`, OTP length 6 / expiry, rate limit). This is the owner's checklist (the session summary, Dec 2, 2026).
+
 **Current state**
 - Sign-up uses a **confirmation link**, not a code: `apps/web/src/features/auth/SignUpForm.jsx:50-57` (`supabase.auth.signUp` with `emailRedirectTo: /auth/callback`); `apps/web/src/pages/auth/AuthCallback.jsx:17-40` exchanges the link (implicit + PKCE). No `verifyOtp` anywhere.
 - `user_account` is created by `public.handle_confirmed_auth_user()` on email confirmation: `supabase/migrations/20261006000000_initial_schema.sql:138-159` (triggers `on_auth_user_created` / `on_auth_user_confirmed`).
@@ -95,6 +105,20 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 
 ### 42 — 3-step sign-up with privacy notice, consent, T&C, optional talent-pool opt-in; consent evidence stored
 
+**Status: Built (Dec 2, 2026).**
+- **Wizard** (`SignUpForm.jsx`), steps 1–3:
+  - **Step 1:** names, email, **mobile (required, owner)** and password.
+  - **Step 2:** Data Privacy Notice / Terms tabs with versions; privacy + terms required; talent pool optional.
+  - **Create account** asks first (49). The metadata holds `full_name` (owner: `user_account.full_name`), `first_name`, `last_name`, `mobile`, and `consent` (accepted flags, versions, sha-256 hashes, opt-in, user agent).
+  - **Step 3:** the code (41).
+- **Texts:** `packages/shared/src/legal.js` holds `PRIVACY_NOTICE` (p1 verbatim), `TERMS` (**drafted from VERA's rules; owner to review**) and `DECLARATION`, each v1.0 with a hash pinned by `apps/api/tests/legal.test.js`.
+- **Migration:** `20261205000000_v2_applicant_consent.sql` (owner yes). Existing accounts: opt-in false, no consent rows.
+- **Setup** pre-fills first / last name and the contact number from the metadata.
+- **Talent pool:**
+  - My Profile **Talent pool** card + `PATCH /api/applicant/consents/talent-pool` (consent row each change); `/api/me` returns `talentPoolOptIn`.
+  - **RANK-05 skips applicants who did not opt in** (A8, first check, re-checked under the lock).
+- **Owner change (Dec 2, 2026):** the profile's **contact number is required** on every save (Setup confirm, profile save; 7–20 characters). Older rows without one still load.
+
 **Current state**
 - One form: email, password, confirm password, one consent checkbox (`SignUpForm.jsx:159-160`, "Data Privacy Act of 2012 (RA 10173)"); zod `features/auth/schemas.js:6-20` (`consent: z.literal(true)`). The consent time goes only into Supabase `user_metadata.privacy_consent_at` (`SignUpForm.jsx:50-57`); nothing in an app table. No Terms page. Names and mobile are typed later in Setup (`pages/applicant/Setup.jsx`).
 
@@ -107,7 +131,7 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 - API: `GET /api/me` adds `talentPoolOptIn`; `PATCH /api/applicant/consents/talent-pool { optIn }` (applicant can change it later, "You can change this later") — inserts a new `consent_record` row (history kept).
 - Pool use of the opt-in (A8): an applicant who did not opt in still gets a pool entry (HR sees it), but RANK-05 pool matching does not invite them and the reports' prospect pool (57) leaves them out; the rematch offer (RANK-04) is unchanged.
 
-**DB (proposed, #19 `v2_applicant_data`)**
+**DB (#19a `20261205000000_v2_applicant_consent.sql`, written and approved Dec 2, 2026; the list below is what it holds, with the owner's answers: no backfill, `granted` read from the form's flags, the hash checked by a pattern)**
 - New enum `consent_kind` = `privacy_notice | terms | talent_pool | profile_declaration`.
 - New table `consent_record`: `consent_record_id uuid pk default gen_random_uuid()`, `user_account_id uuid not null references user_account on delete cascade`, `kind consent_kind not null`, `granted boolean not null`, `document_version text` (null for talent_pool), `consent_text_hash text` (sha256 of the shown text), `source text not null check (source in ('signup','profile','apply'))`, `user_agent text`, `ip_address inet` (null when written by the trigger), `created_at timestamptz not null default now()`. Index `(user_account_id, kind, created_at desc)`. RLS on, no policies.
 - `user_account.talent_pool_opt_in boolean not null default false` (current value; history in `consent_record`).
@@ -245,7 +269,12 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 
 ### 49 — Confirmation dialog on every submission; declaration on profile save (p3, p5)
 
-**Status: Part A built (Dec 2, 2026); Part B open.**
+**Status: Part A built (Dec 2, 2026); Part B built (Dec 2, 2026).**
+- **Part B:**
+  - Profile confirm, profile save and apply send `declarationAccepted: true`.
+  - Without it the API answers **400** ("Confirm the declaration first."), nothing written.
+  - With it, a `consent_record` (`profile_declaration`, `DECLARATION` v1.0 + hash, source `profile` / `apply`, user agent, IP) is written in the **same transaction**. Profile edit now runs in a transaction.
+- The Part A / Part B notes below are kept as the record.
 - **Part A (UI only):**
   - Shared `components/shared/useConfirmedSubmit.js` and `DeclarationDialog.jsx` (p3 text; Confirm stays disabled until "I have read the declaration and I agree." is ticked).
   - `ConfirmDialog` gains `cancelLabel` and `confirmDisabled`, and stops submit propagation, so a confirm inside a form never re-submits it.
@@ -578,15 +607,15 @@ New dependencies to approve: `pytesseract`, `Pillow`, `python-docx` (svc) · `@d
 
 | Decision | Size | DB | Depends on |
 |---|---|---|---|
-| 41 Brevo SMTP + 6-digit code | S | no (Supabase settings) | 42, 55 |
-| 42 3-step sign-up + consent evidence | M | yes | 41, 49 |
+| 41 Brevo SMTP + 6-digit code — **built (Dec 2, 2026); dashboard settings: owner** | S | no (Supabase settings) | 42, 55 |
+| 42 3-step sign-up + consent evidence — **built (Dec 2, 2026)** | M | yes (`20261205000000_v2_applicant_consent.sql`) | 41, 49 |
 | 43 PDF/DOCX/JPG/PNG + OCR + capture check | L | yes | — |
 | 44 Review, versions, diff, flag, recompute | L | yes | 43, 45, 49, 50 |
 | 45 Employment history | M | yes | 43, 44, 49 |
 | 46 PSGC address | M | yes | — |
 | 47 Vacancy cities + location prescreen + job filters | M | yes | 46, 51 |
 | 48 Profile photo | S | yes | 49 |
-| 49 Confirm on every submit + declaration — **Part A built (Dec 2, 2026)**; Part B with 42 | M | uses 42's table (Part B) | 42 |
+| 49 Confirm on every submit + declaration — **Part A and Part B built (Dec 2, 2026)** | M | uses 42's table (Part B) | 42 |
 | 50 Skills bank + alias mapping | L | yes | — |
 | 51 Job roles, templates, past postings | M | yes | 50, 52 |
 | 52 Reapply rules | M | yes | 51 |
@@ -610,7 +639,8 @@ Each file needs the owner's yes before it is written; the owner applies it in th
 |---|---|---|---|
 | 17 | `20261204000000_v2_enum_values.sql` | `alter type user_role add value 'client'` (alone; Postgres needs it committed before use) | Day 8 (59) |
 | 18 | `20261204010000_v2_foundation.sql` (**written Dec 2, 2026; owner yes**) | `email_template` (+ 27 seed rows, RLS, `{client_name}` check); `notification.email_attempts`. *(Smaller than first planned: `email_template_key` and the pending index dropped; `audit_log`, the `system_setting` rows and `public-assets` moved to their first user, see below and decision 55)* | Day 1 |
-| 19 | `20261205000000_v2_applicant_data.sql` | enums `consent_kind`, `data_version_kind`; `consent_record`; `user_account.talent_pool_opt_in`; replace `handle_confirmed_auth_user()` (consent copy); `applicant.province_code, city_code, barangay_code, barangay, zip_code, photo_path, photo_updated_at, current_data_version_id`; `employment_history`; `employment_gap_note`; `applicant_data_version` (+ v1 backfill); `application.data_version_id`; `resume_extraction.extraction_source, ocr_confidence`; bucket `resumes` mime types + new bucket `photos` (private, 2 MB, jpeg/png) | Days 2–5 |
+| 19a | `20261205000000_v2_applicant_consent.sql` (**written Dec 2, 2026; owner yes**) | enum `consent_kind`; `consent_record` (RLS); `user_account.talent_pool_opt_in` (default false, no backfill); `handle_confirmed_auth_user()` replaced (also writes the 3 sign-up consent rows; triggers unchanged) | Day 2 (41, 42, 49 Part B) |
+| 19b | `20261205010000_v2_applicant_data.sql` (planned; renamed so it sorts after 19a) | enum `data_version_kind`; `applicant.province_code, city_code, barangay_code, barangay, zip_code, photo_path, photo_updated_at, current_data_version_id`; `employment_history`; `employment_gap_note`; `applicant_data_version` (+ v1 backfill); `application.data_version_id`; `resume_extraction.extraction_source, ocr_confidence`; bucket `resumes` mime types + new bucket `photos` (private, 2 MB, jpeg/png) | Days 2–5 |
 | 20 | `20261206000000_v2_vacancy_catalog.sql` | `skill_category`, `skill`, `skill_alias`, `job_vacancy_skill`, `applicant_skill`, `unmapped_skill_term`; `job_role`, `vacancy_template`, `vacancy_template_skill`; `job_vacancy.job_role_id, created_from_template_id`; `job_vacancy_city`; enums `reapply_wait_unit`, `reapply_scope`, `reapply_counts_from`; `company_reapply_rule`; `job_vacancy.reapply_*` (6 columns, defaults = today's rule); `reapply_exception`; `competency_section.default_weight` (+ backfill A 30 / B 30 / C 40, A32); `competency_rating.competency_label` (+ backfill, then not null); `audit_log` (moved from #18); `system_setting` row `default_reapply_rule` (moved from #18) | Days 3–6 |
 | 21 | `20261208000000_v2_interviews.sql` | `google_calendar_connection`; `interview_schedule.calendar_event_id, meeting_link_source, calendar_synced_at, reminders_minutes`; `system_setting` rows `calendar_settings`, `interview_default_reminders` (moved from #18) (`saved_report` removed by the cut line, A24) | Day 7 |
 | 22 | `20261208010000_v2_client_accounts.sql` | `company_user`; `company.requires_client_approval`; enum `client_approval_status`; `job_vacancy.client_approval_status, client_approval_requested_at, client_approved_at, client_approved_by, client_rejection_reason` (needs #17 committed) | Day 8 |
@@ -624,7 +654,7 @@ Each day = one or more tasks (plan → approval → build → tests → lint →
 | Day | Build | Migration applied (after yes) |
 |---|---|---|
 | 1 | **Foundations**: 60 full width; 61 shell part (bottom tab bar, sheet variant of ConfirmDialog, `100dvh`); 49 shared `useConfirmedSubmit` + `DeclarationDialog` and the confirm on every existing form; 55 core (outbox in `notify()`, Gmail SMTP mailer via nodemailer (A7), worker, footer, templates seeded) | #18 |
-| 2 | 41 + 42 sign-up wizard, OTP, consent evidence; 48 profile photo; 46 PSGC address (data files + geo API + form) | #19 |
+| 2 | 41 + 42 sign-up wizard, OTP, consent evidence (**built Dec 2, 2026**, with 49 Part B); 48 profile photo; 46 PSGC address (data files + geo API + form) | #19a (written), #19b |
 | 3 | 50 skills bank (+ MAT-06 mapping, import); 51 job roles + templates + past postings; settings page shell (tabs) | #20 |
 | 4 | 47 vacancy cities + RANK-01 location + applicant job filters; 52 reapply rules (RANK-06, settings tab, vacancy fields, early reapply) | — |
 | 5 | 43 svc multi-format extraction (EXT-05 OCR, EXT-06 DOCX) + capture check screen (OCR moves to Day 9 morning if the Tesseract setup slips, A24); 45 svc work-history extraction (EXT-07) | — |

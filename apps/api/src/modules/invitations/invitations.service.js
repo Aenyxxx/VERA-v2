@@ -143,6 +143,10 @@ export async function runPoolMatching(actorId, vacancyId) {
   const counts = { invited: 0, skipped: 0, failed: 0 };
 
   for (const candidate of candidates) {
+    if (!candidate.talentPoolOptIn) {
+      counts.skipped++; // RANK-05 "not_opted_in" (A8, decision 42): checked first, svc is never called
+      continue;
+    }
     const screen = prescreen(candidate, vacancy); // RANK-01, before any svc call
     if (!screen.passed) {
       counts.skipped++; // RANK-05 "prescreen": svc is never called for a prescreen failure
@@ -161,7 +165,14 @@ export async function runPoolMatching(actorId, vacancyId) {
       continue;
     }
     const matchingScore = storedMatchingScore(match.matchScore); // RANK-02 rounding, the stored value
-    if (invitationExclusion({ prescreenPassed: screen.passed, matchingScore, matchingThreshold: vacancy.matchingThreshold })) {
+    if (
+      invitationExclusion({
+        optedIn: candidate.talentPoolOptIn,
+        prescreenPassed: screen.passed,
+        matchingScore,
+        matchingThreshold: vacancy.matchingThreshold,
+      })
+    ) {
       counts.skipped++;
       continue;
     }

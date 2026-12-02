@@ -6,8 +6,14 @@ import { account, USER_ID } from "./helpers.js";
 
 vi.mock("../src/db/pool.js", () => ({ pool: { query: vi.fn() } }));
 vi.mock("../src/lib/supabaseAdmin.js", () => ({ supabaseAdmin: { auth: { getUser: vi.fn() } } }));
+// Decision 49 Part B: the edit runs in a transaction (update + declaration); its client uses the same fake queries.
+vi.mock("../src/db/tx.js", async () => {
+  const { pool } = await import("../src/db/pool.js");
+  return { withTransaction: vi.fn(async (_actor, fn) => fn({ query: (...args) => pool.query(...args), tx: true })) };
+});
 
 const { pool } = await import("../src/db/pool.js");
+const { withTransaction } = await import("../src/db/tx.js");
 const { supabaseAdmin } = await import("../src/lib/supabaseAdmin.js");
 const { app } = await import("../src/app.js");
 
@@ -45,17 +51,23 @@ const EDIT = {
 
 let profileRow;
 let updates;
+let consents;
 
 beforeEach(() => {
   vi.clearAllMocks();
   supabaseAdmin.auth.getUser.mockResolvedValue({ data: { user: { id: USER_ID } }, error: null });
   profileRow = STORED;
   updates = [];
+  consents = [];
   pool.query.mockImplementation(async (sql, params) => {
     if (sql.includes("from public.user_account") && !sql.includes("join")) return { rows: [account()] };
     if (sql.includes("update public.applicant")) {
       updates.push({ sql, params });
       return { rowCount: profileRow ? 1 : 0, rows: [] };
+    }
+    if (sql.includes("insert into public.consent_record")) {
+      consents.push({ sql, params });
+      return { rows: [] };
     }
     if (sql.includes("join public.user_account")) return { rows: profileRow ? [profileRow] : [] };
     if (sql.includes("exists")) return { rows: [{ hasProfile: Boolean(profileRow) }] };
@@ -65,7 +77,9 @@ beforeEach(() => {
 });
 
 const get = () => request(app).get("/api/applicant/profile").set("Authorization", "Bearer t");
-const patch = (body) => request(app).patch("/api/applicant/profile").set("Authorization", "Bearer t").send(body);
+// Decision 49 Part B: every save carries the applicant's declaration.
+const patch = (body) =>
+  request(app).patch("/api/applicant/profile").set("Authorization", "Bearer t").send({ declarationAccepted: true, ...body });
 
 describe("GET /api/applicant/profile", () => {
   it("returns the profile with the account email", async () => {
@@ -108,6 +122,41 @@ describe("PATCH /api/applicant/profile (TC-15)", () => {
   it("is 404 before the profile is confirmed", async () => {
     profileRow = null;
     expect((await patch(EDIT)).status).toBe(404);
+    expect(consents).toHaveLength(0); // the declaration is not stored for a failed save
+  });
+
+  it("decision 49 Part B: the update and the declaration are written in ONE transaction", async () => {
+    const res = await patch(EDIT);
+    expect(res.status).toBe(200);
+    expect(withTransaction).toHaveBeenCalledOnce();
+    expect(withTransaction).toHaveBeenCalledWith(USER_ID, expect.any(Function));
+    expect(updates).toHaveLength(1);
+    expect(consents).toHaveLength(1);
+    expect(consents[0].params.slice(0, 6)).toEqual([
+      USER_ID, "profile_declaration", true, "1.0", "5b116e6b082d344c829857fea0006b521061d86bf07168652303bc9d0e3f9995", "profile",
+    ]);
+  });
+
+  it.each([
+    ["without", { declarationAccepted: undefined }],
+    ["with false", { declarationAccepted: false }],
+  ])("decision 49 Part B: %s the declaration → 400, nothing saved", async (_label, change) => {
+    const res = await patch({ ...EDIT, ...change });
+    expect(res.status).toBe(400);
+    expect(res.body.error.details.map((d) => d.path)).toEqual(["declarationAccepted"]);
+    expect(updates).toHaveLength(0);
+    expect(consents).toHaveLength(0);
+  });
+
+  it("owner change (Dec 2, 2026): saving without a contact number → 400 (older profiles still load without one)", async () => {
+    const res = await patch({ ...EDIT, contactNumber: "" });
+    expect(res.status).toBe(400);
+    expect(res.body.error.details.map((d) => d.path)).toEqual(["contactNumber"]);
+    expect(updates).toHaveLength(0);
+    profileRow = { ...STORED, contactNumber: null };
+    const load = await get();
+    expect(load.status).toBe(200);
+    expect(load.body.data.contactNumber).toBeNull();
   });
 });
 

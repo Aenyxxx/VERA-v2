@@ -16,6 +16,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`f119a32` in this repository's history, Oct 27, 2026). Everything from **[Unreleased]** below downward is v1; v2 changes go in this section.
 
 ### Database
+- Decisions 42 / 49 Part B (v2, Dec 2, 2026; owner yes): migration `20261205000000_v2_applicant_consent.sql`.
+  - Enum `consent_kind`; table `consent_record` (append-only consent evidence, RLS, on delete cascade).
+  - `user_account.talent_pool_opt_in boolean not null default false` (no backfill; existing accounts get no consent rows).
+  - `handle_confirmed_auth_user()` replaced: same account insert, plus the 3 sign-up consent rows from the metadata (defensive reads); triggers unchanged.
+  - **Not yet applied:** the owner runs it in the SQL Editor.
+  - ERD: entity `consent_record`, attribute `user_account.talent_pool_opt_in`.
 - Decision 55 core (v2, Dec 2, 2026; owner yes): migration #18 `20261204010000_v2_foundation.sql`.
   - New table `email_template` (`template_key` pk = notification type, subject 1–200, body 1–5000, `is_active`, `updated_by` → `user_account` on delete set null, `updated_at`; `{client_name}` refused by a check; RLS on, no policies).
   - 27 seed rows, one per applicant notice type: subject `{title}`, body greeting + `{message}` + link.
@@ -24,6 +30,13 @@ v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`
   - ERD: entity `email_template`, attribute `notification.email_attempts`.
 
 ### Added
+- Decisions 41 + 42 (v2, Dec 2, 2026): **3-step sign-up**.
+  - 1 Your details (mobile required) · 2 Data Privacy Notice + Terms (v1.0, hashed; Terms drafted for the owner's review), privacy and terms required, talent-pool opt-in optional · 3 the **6-digit email code** (`verifyOtp`, Resend after 60 s; no confirmation link, old links still work).
+  - Create account asks first. The metadata carries `full_name`, names, mobile and the consent evidence. Setup pre-fills the names and mobile.
+  - My Profile **Talent pool** toggle (`PATCH /api/applicant/consents/talent-pool`, recorded each time); `/api/me` adds `talentPoolOptIn`.
+  - RANK-05 pool invitations skip applicants who did not opt in (A8).
+  - The profile's **contact number is now required** on every save (owner).
+- Decision 49 Part B (v2, Dec 2, 2026): profile confirm, profile save and apply require `declarationAccepted: true` (400 otherwise); the API stores the declaration as a `consent_record` in the same transaction.
 - Decision 55 core (v2, Dec 2, 2026): **applicant emails** over Gmail SMTP (nodemailer **10.6.2**, new api dependency, A7).
   - `notify()` queues an email in the same insert for applicant notices with an active template; staff notices stay in-app.
   - `jobs/emailWorker.js` sends them every 15 s, one short transaction per email (20 per run).

@@ -8,6 +8,7 @@ vi.mock("@/features/applications/StatusPanel", () => ({ StatusPanel: () => <sect
 vi.mock("@/features/interviews/InterviewCard", () => ({ InterviewCard: () => null }));
 vi.mock("@/features/notifications/RecentNotifications", () => ({ RecentNotifications: () => null }));
 vi.mock("@/features/profile/ProfileCard", () => ({ ProfileCard: () => <section aria-label="Profile" /> }));
+vi.mock("@/features/profile/TalentPoolCard", () => ({ TalentPoolCard: () => <section aria-label="Talent pool" /> }));
 
 const { default: Dashboard } = await import("./Dashboard");
 
@@ -35,6 +36,7 @@ describe("My Profile: My Applications anchor (A12)", () => {
     expect(card.parentElement).toHaveAttribute("id", "my-applications");
     expect(card.parentElement).toHaveClass("scroll-mt-20");
     expect(scrollIntoView).not.toHaveBeenCalled(); // plain My Profile stays at the top
+    expect(screen.getByRole("region", { name: "Talent pool" })).toBeInTheDocument(); // decision 42: the toggle card
   });
 
   it("scrolls the card into view when opened with #my-applications", () => {

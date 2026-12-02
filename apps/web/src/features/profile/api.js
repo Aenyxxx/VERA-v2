@@ -25,6 +25,15 @@ export function useProfile() {
   return useQuery({ queryKey: profileKey, queryFn: () => api.get("/applicant/profile") });
 }
 
+/** PATCH /api/applicant/consents/talent-pool { optIn } (decision 42, A8). Refreshes /me (talentPoolOptIn). */
+export function useSetTalentPool() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (optIn) => api.patch("/applicant/consents/talent-pool", { optIn }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["me"] }),
+  });
+}
+
 /** PATCH /api/applicant/profile (FR-PROF-05). Refreshes /me so the header shows the new name. */
 export function useUpdateProfile() {
   const queryClient = useQueryClient();

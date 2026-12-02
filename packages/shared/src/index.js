@@ -7,3 +7,4 @@ export * from "./competencies.js";
 export * from "./matching.js";
 export * from "./scoring.js";
 export * from "./dashboard.js";
+export * from "./legal.js";
