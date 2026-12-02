@@ -8,6 +8,8 @@
 //   score. Never on the cover: section scores, section weights, the formula, the rating legend, matching score, final
 //   score, rank, status, history, notes, other applicants, company.
 // - Decision 48 (A16): the applicant's profile photo top-right of the cover when there is one (none = no photo).
+// - Decision 43 (A19): a JPG / PNG resume is added as one image page with the note "Original resume: {file}"; a Word
+//   (DOCX) resume is not rendered: one page says so, and HR downloads the original from Resume Screening.
 // Built on request and never stored. Section and item names come from the Competency Profile rubric (listRubric).
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 
@@ -123,14 +125,55 @@ async function drawPhoto(doc, page, photo, { top, right }) {
   return top - height; // the lowest point of the photo
 }
 
+const A4 = [595.28, 841.89];
+const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+/** Decision 43: a page that starts with "Original resume: {file}" (and a second line), returning where the text ends. */
+function notePage(doc, font, bold, fileName, line) {
+  const page = doc.addPage(A4);
+  const margin = 50;
+  let y = page.getHeight() - margin - 12;
+  page.drawText(safeText(bold, `Original resume: ${fileName}`), { x: margin, y, size: 12, font: bold, color: rgb(0.1, 0.1, 0.1) });
+  if (line) {
+    for (const part of wrap(font, safeText(font, line), 10, page.getWidth() - margin * 2)) {
+      y -= 16;
+      page.drawText(part, { x: margin, y, size: 10, font, color: rgb(0.25, 0.25, 0.25) });
+    }
+  }
+  return { page, margin, top: y - 16 };
+}
+
+/** Decision 43: the resume after the cover, by type. PDF = its pages; JPG / PNG = one fitted image page; DOCX = a note. */
+async function addResume(doc, fonts, resume) {
+  const { mimeType, fileName } = resume;
+  if (mimeType === DOCX_MIME) {
+    notePage(doc, fonts.regular, fonts.bold, fileName,
+      "Word files are not printed in this packet. Download the original resume from Resume Screening.");
+    return;
+  }
+  if (mimeType === "image/png" || mimeType === "image/jpeg") {
+    // A copy with its own ArrayBuffer (see drawPhoto).
+    const bytes = new Uint8Array(resume.bytes);
+    const image = mimeType === "image/png" ? await doc.embedPng(bytes) : await doc.embedJpg(bytes);
+    const { page, margin, top } = notePage(doc, fonts.regular, fonts.bold, fileName, null);
+    const { width, height } = image.scaleToFit(page.getWidth() - margin * 2, top - margin);
+    page.drawImage(image, { x: margin, y: top - height, width, height });
+    return;
+  }
+  const pdf = await PDFDocument.load(resume.bytes, { ignoreEncryption: true });
+  const pages = await doc.copyPages(pdf, pdf.getPageIndices());
+  for (const resumePage of pages) doc.addPage(resumePage);
+}
+
 /**
- * The packet bytes: an A4 cover (with the applicant's photo top-right when there is one, decision 48), then every page
- * of the resume PDF.
+ * The packet bytes: an A4 cover (with the applicant's photo top-right when there is one, decision 48), then the resume:
+ * every page of a PDF, a JPG / PNG as one image page, a DOCX as a note page (decision 43).
  * @param {ReturnType<typeof packetContent>} content
- * @param {Uint8Array|Buffer} resumeBytes the application's own resume (original file)
+ * @param {{ bytes: Uint8Array|Buffer, mimeType: string, fileName: string } | Uint8Array | Buffer} resume the
+ *   application's own resume (original file); plain bytes = a PDF
  * @param {{ bytes: Uint8Array|Buffer, type: "jpg"|"png" } | null} [photo]
  */
-export async function buildPacket(content, resumeBytes, photo = null) {
+export async function buildPacket(content, resume, photo = null) {
   const doc = await PDFDocument.create();
   doc.setTitle(`Endorsement packet - ${content.fullName}`);
   doc.setProducer("VERA");
@@ -138,7 +181,7 @@ export async function buildPacket(content, resumeBytes, photo = null) {
 
   const regular = await doc.embedFont(StandardFonts.Helvetica);
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
-  const page = doc.addPage([595.28, 841.89]); // A4
+  const page = doc.addPage(A4);
   const margin = 50;
   const width = page.getWidth() - margin * 2;
   let y = page.getHeight() - margin;
@@ -164,9 +207,8 @@ export async function buildPacket(content, resumeBytes, photo = null) {
   }
 
   try {
-    const resume = await PDFDocument.load(resumeBytes, { ignoreEncryption: true });
-    const pages = await doc.copyPages(resume, resume.getPageIndices());
-    for (const resumePage of pages) doc.addPage(resumePage);
+    const file = resume?.bytes ? resume : { bytes: resume, mimeType: "application/pdf", fileName: "resume.pdf" };
+    await addResume(doc, { regular, bold }, file);
   } catch {
     throw conflict("The resume file could not be added. Download it from Resume Screening.");
   }

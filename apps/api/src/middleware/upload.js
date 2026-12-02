@@ -1,6 +1,7 @@
 import { PHOTO_ERRORS, PROFILE_PHOTO } from "@vera/shared";
 import multer from "multer";
 
+import { RESUME_TYPE_MESSAGE, resumeTypeOf } from "../lib/fileTypes.js";
 import { imageInfo } from "../lib/imageInfo.js";
 import { validationError } from "../lib/errors.js";
 
@@ -25,6 +26,29 @@ export function uploadPdf(field) {
       if (req.file.mimetype !== "application/pdf" || !looksLikePdf) {
         throw validationError("Only PDF files are accepted. Save your resume as a PDF and try again.");
       }
+      next();
+    },
+  ];
+}
+
+/**
+ * Decision 43: one RESUME in field `field`: PDF, Word (DOCX), JPG or PNG, in memory, ≤ 10 MB. The type comes from the
+ * file's first bytes (lib/fileTypes.js), never from the browser's mimetype. Sets req.fileType = { mime, ext, label }.
+ * Supporting documents keep uploadPdf (PDF only).
+ */
+export function uploadResume(field) {
+  const single = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: MAX_UPLOAD_BYTES, files: 1 },
+  }).single(field);
+
+  return [
+    single,
+    (req, res, next) => {
+      if (!req.file) throw validationError("Choose your resume file to upload.");
+      const type = resumeTypeOf(req.file.buffer);
+      if (!type) throw validationError(RESUME_TYPE_MESSAGE);
+      req.fileType = type;
       next();
     },
   ];

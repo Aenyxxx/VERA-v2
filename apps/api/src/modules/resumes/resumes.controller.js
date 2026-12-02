@@ -2,7 +2,7 @@ import { getCurrentResume, getCurrentResumeUrl, parseResume, replaceResume } fro
 
 // POST /api/applicant/resume/parse (multipart `resume`)
 export async function parse(req, res) {
-  const result = await parseResume({ userId: req.auth.userId, email: req.auth.email, file: req.file });
+  const result = await parseResume({ userId: req.auth.userId, email: req.auth.email, file: req.file, fileType: req.fileType });
   res.json({ data: result });
 }
 

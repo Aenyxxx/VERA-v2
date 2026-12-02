@@ -36,7 +36,7 @@ flowchart LR
 | Monorepo | pnpm workspaces + Turborepo 2 | `packages/shared` |
 | Frontend | React 19, Vite 7, React Router 7, Tailwind 4, shadcn/ui (base-ui, `base-vega` style), lucide-react | Roboto (`@fontsource-variable/roboto`, replaces Inter), `@supabase/supabase-js`, `@tanstack/react-query`, `react-hook-form`, `zod`, `@hookform/resolvers`, `sonner`, `date-fns`, `clsx` + `tailwind-merge` (replace the `cn` npm package) |
 | Backend | Node (ESM), Express 5, `pg`, `@supabase/supabase-js`, `multer`, `cors`, `dotenv` | `zod`, `helmet`, `express-rate-limit`, `pino` + `pino-http`, `node-cron`, `nodemailer`, `pdfkit`, `exceljs`, `archiver` *(these five are unused / deferred: not installed in `apps/api`, no scheduled jobs, emails, PDF-kit documents, Excel exports or ZIPs in the build)*; dev: `vitest`, `supertest`. **Added (Phase 2): `pdf-lib` 1.17.1** for the per-applicant endorsement packet (draws the cover and copies the resume pages into one PDF; pdfkit cannot merge). **Added (v2, decision 55): `nodemailer` 10.6.2** (exact pin; engines node ≥ 20) for applicant emails over Gmail SMTP; the worker uses `setInterval`, not `node-cron` |
-| Microservice | Python 3.13, FastAPI, PyMuPDF (`fitz`), sentence-transformers (`all-MiniLM-L6-v2`), numpy | `requirements.txt`, `uvicorn[standard]`, `python-multipart`, internal-key dependency |
+| Microservice | Python 3.13, FastAPI, PyMuPDF (`fitz`), sentence-transformers (`all-MiniLM-L6-v2`), numpy; *v2, decision 43:* pytesseract 0.3.13 + Pillow 13.0.0 (OCR; `packaging` was already installed) and the **Tesseract 5** program; DOCX with the standard library (`zipfile` + `xml.etree`; python-docx was dropped because Windows Application Control blocked its lxml) | `requirements.txt` (floors) + `requirements.lock.txt` (exact pins, pip freeze), `uvicorn[standard]`, `python-multipart`, internal-key dependency |
 | Database / Auth / Files | Supabase (Postgres 15+, Auth, Storage) | migrations in `supabase/migrations` |
 
 ---
@@ -361,10 +361,22 @@ export const supabase = createClient(import.meta.env.VITE_SUPABASE_URL, import.m
 All endpoints except `/health` require header `X-Internal-Key: <SVC_INTERNAL_KEY>`. Bind to `127.0.0.1` in production.
 
 ### `POST /extract` (multipart `file`)
-Validation: PDF, ≤ 10 MB, has extractable meaningful text (existing validators). Response:
+**Validation** (v2, decision 43):
+- A **PDF, Word (DOCX), JPG or PNG**, ≤ 10 MB.
+- The type comes from the file's signature and must agree with the extension (EXT-01); a renamed file → 400.
+- A `.doc` → 400 "Save it as .docx or PDF".
+
+**Reading:**
+- A text PDF is read as before. A PDF page without text but with an image, and any JPG / PNG, is read by OCR (EXT-05).
+- A DOCX is read by EXT-06 (≤ 500 entries, ≤ 20 MB per XML part, no DTD / entities).
+- Tesseract missing → 400 "Images and scanned PDFs cannot be read right now…". Nothing readable → 400.
+
+**Response:**
 ```json
 {
   "pageCount": 2,
+  "source": "pdf_text | docx | ocr",
+  "ocr": null,
   "rawText": "...",
   "standardizedText": "...",
   "sections": { "header": "...", "experience": "...", "skills": "...", "education": "..." },
@@ -378,9 +390,10 @@ Validation: PDF, ≤ 10 MB, has extractable meaningful text (existing validators
     "educationLevel": "senior_high|college_graduate|..."
   },
   "warnings": ["no dates found in experience (years counted as 0)"],
-  "extractorVersion": "1.0.0"
+  "extractorVersion": "1.1.0"
 }
 ```
+`ocr` (OCR reads only) = `{ "meanConfidence": 78.4, "lowConfidenceWords": [{ "text", "confidence", "page", "line" }] }` (low = conf < 60, at most 200). A PDF with any OCR'd page has `source: "ocr"`; the summary covers the OCR'd pages only. `pageCount` is null for a DOCX without a saved page count.
 `profile` is built by `app/extractors/profile.py` (EXT-04): `addressLine` = house no./street/barangay before the city; `educationLevel` = highest level found (abbreviations and strands only inside the education section; see ALGORITHM.md §4 EXT-04); `heightCm` converted from cm or feet/inches; `birthdate` as `YYYY-MM-DD` (numeric dates read as MM/DD/YYYY); missing values are `""` (`heightCm`: `null`). Unreadable/scanned PDFs return **400** with a readable `detail`.
 
 ### `POST /match` (JSON)
@@ -542,7 +555,9 @@ VITE_SUPABASE_PUBLISHABLE_KEY=<publishable / anon key — safe in the browser>
 ```
 SVC_INTERNAL_KEY=<same as api>
 SBERT_MODEL=all-MiniLM-L6-v2
+TESSERACT_CMD=C:/Program Files/Tesseract-OCR/tesseract.exe
 ```
+`TESSERACT_CMD` (v2, decision 43) is optional. Without it the svc tries `tesseract` on PATH, then `C:/Program Files/Tesseract-OCR/tesseract.exe`. **Write it with forward slashes**: backslashes inside quotes break the path (`\t` becomes a tab).
 
 ---
 
@@ -552,8 +567,13 @@ SBERT_MODEL=all-MiniLM-L6-v2
 # once
 pnpm install                                   # root
 cd apps/svc && python -m venv .venv
-.venv\Scripts\pip install -r requirements.txt  # Windows  (macOS/Linux: .venv/bin/pip ...)
+.venv\Scripts\pip install -r requirements.lock.txt  # exact pins (Windows; macOS/Linux: .venv/bin/pip ...)
 cd ../..
+# OCR (v2, decision 43): install Tesseract 5 once per machine that runs the svc.
+#   Windows: the UB Mannheim installer (github.com/UB-Mannheim/tesseract/wiki), English data included,
+#   default folder C:/Program Files/Tesseract-OCR. macOS: brew install tesseract. Linux: apt install tesseract-ocr.
+#   Check: "C:/Program Files/Tesseract-OCR/tesseract.exe" --version   (5.x; --list-langs shows eng)
+#   Without it, PDF text and DOCX still work; images and scans answer a clear 400.
 # every day
 pnpm dev                                       # pnpm -r --parallel runs web (5173), api (5000), svc (8000)
 ```

@@ -45,7 +45,8 @@ export async function getEndorsementPacket(applicationId) {
     listRatings(row.sourceApplicationId), // the original interview's 15 ratings (WSM-03 source)
   ]);
   const content = packetContent(row, rubric, ratings);
-  const resume = await downloadFile(RESUME_BUCKET, row.resumePath); // application.resume_id: the verified file
+  const bytes = await downloadFile(RESUME_BUCKET, row.resumePath); // application.resume_id: the verified file
+  const resume = { bytes, mimeType: row.resumeMimeType ?? "application/pdf", fileName: row.resumeFileName ?? "resume" }; // decision 43
   const photo = await packetPhoto(row);
   return { fileName: packetFileName(row), bytes: await buildPacket(content, resume, photo) };
 }

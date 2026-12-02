@@ -11,8 +11,10 @@ import { useConfirmProfile, useParseResume, useUploadProfilePhoto } from "@/feat
 import { initials } from "@/features/profile/initials";
 import { ProfileForm } from "@/features/profile/ProfileForm";
 import { ProfilePhotoPicker } from "@/features/profile/ProfilePhotoPicker";
+import { CaptureCheck } from "@/features/resume/CaptureCheck";
 import { useAuth } from "@/hooks/useAuth";
 import { useMe } from "@/hooks/useMe";
+import { RESUME_UPLOAD } from "@/lib/files";
 import { cn } from "@/lib/utils";
 
 function Step({ number, label, active }) {
@@ -32,7 +34,8 @@ function Step({ number, label, active }) {
 }
 
 /**
- * First-time setup (APP_FLOW §3.1): upload resume → review the auto-filled profile → Confirm profile.
+ * First-time setup (APP_FLOW §3.1): upload resume → check your file (decision 43, p2: the Capture check) → review the
+ * auto-filled profile → Confirm profile. Decision 43: the resume may be a PDF, Word (DOCX), JPG or PNG.
  * Nothing is saved as the applicant's profile until Confirm (FR-PROF-04). Decision 48: the chosen profile photo is
  * previewed here and uploaded right after Confirm succeeds (the profile must exist first); if that upload fails, the
  * profile is still saved and the applicant is told to add the photo on My Profile.
@@ -46,11 +49,14 @@ export default function Setup() {
   const confirm = useConfirmProfile();
   const uploadPhoto = useUploadProfilePhoto();
   const [parsed, setParsed] = useState(null);
+  const [checked, setChecked] = useState(false); // decision 43: the Capture check was passed
   const [photo, setPhoto] = useState(null); // the prepared photo (Blob) or null
   const profile = parsed?.profile ?? null; // filled from the resume only (decision 42 owner change 2: no sign-up pre-fill)
+  const reviewing = Boolean(parsed) && (checked || !parsed.capture); // an older API answer has no capture: straight to review
 
   function startOver() {
     setParsed(null);
+    setChecked(false);
     setPhoto(null);
     parse.reset();
     confirm.reset();
@@ -81,19 +87,23 @@ export default function Setup() {
       />
       <ol className="mb-6 flex flex-wrap gap-6" aria-label="Setup steps">
         <Step number={1} label="Upload resume" active={!parsed} />
-        <Step number={2} label="Review your profile" active={Boolean(parsed)} />
+        <Step number={2} label="Check your file" active={Boolean(parsed) && !reviewing} />
+        <Step number={3} label="Review your profile" active={reviewing} />
       </ol>
 
       <section className="rounded-xl bg-card p-4 shadow-card ring-1 ring-border/80 sm:p-6">
         {!parsed ? (
           <FileDropzone
+            {...RESUME_UPLOAD}
             title="Upload your resume"
-            description="Use a text-based PDF in English (not a scanned image)."
+            description="Your resume in English. A scan or a phone photo works too."
             busy={parse.isPending}
             busyText="Reading your resume…"
             error={parse.error?.message}
             onFile={(file) => parse.mutate(file, { onSuccess: setParsed })}
           />
+        ) : !reviewing ? (
+          <CaptureCheck capture={parsed.capture} onReplace={startOver} onContinue={() => setChecked(true)} />
         ) : (
           <>
             <div className="mb-6">

@@ -1,4 +1,5 @@
 // SQL for the confirmed profile. All functions receive the transaction client.
+import { resumeTypeOfPath } from "../../lib/fileTypes.js";
 
 export async function insertApplicant(client, applicantId, userId, p) {
   await client.query(
@@ -16,27 +17,32 @@ export async function insertApplicant(client, applicantId, userId, p) {
 }
 
 /** The applicant's first (current) resume; verification starts as pending. Returns resume_id. */
+/** Decision 43: mime_type from the stored file's extension (PDF, DOCX, JPG or PNG; the upload checked its bytes). */
 export async function insertResume(client, { applicantId, filePath, originalFilename, fileSizeBytes }) {
   const { rows } = await client.query(
-    `insert into public.resume (applicant_id, file_path, original_filename, file_size_bytes)
-     values ($1, $2, $3, $4)
+    `insert into public.resume (applicant_id, file_path, original_filename, file_size_bytes, mime_type)
+     values ($1, $2, $3, $4, $5)
      returning resume_id as "resumeId"`,
-    [applicantId, filePath, originalFilename, fileSizeBytes],
+    [applicantId, filePath, originalFilename, fileSizeBytes, resumeTypeOfPath(filePath).mime],
   );
   return rows[0].resumeId;
 }
 
-/** Stored svc /extract output; matching later reads it from here and never re-sends the PDF. */
+/**
+ * Stored svc /extract output; matching later reads it from here and never re-sends the file. Decision 43: how the text
+ * was read (pdf_text for every extraction made before 43, whose draft has no source) and, for OCR only, its confidence.
+ */
 export async function insertExtraction(client, resumeId, x) {
+  const source = x.source ?? "pdf_text";
   await client.query(
     `insert into public.resume_extraction
        (resume_id, raw_text, standardized_text, sections, skills_text, experience_text,
-        years_experience, extracted_profile, warnings, extractor_version)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        years_experience, extracted_profile, warnings, extractor_version, extraction_source, ocr_confidence)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
     [
       resumeId, x.rawText ?? null, x.standardizedText ?? "", x.sections ?? {}, x.skillsText ?? null,
       x.experienceText ?? null, x.yearsExperience ?? 0, x.profile ?? {}, JSON.stringify(x.warnings ?? []),
-      x.extractorVersion ?? null,
+      x.extractorVersion ?? null, source, source === "ocr" && x.ocr ? JSON.stringify(x.ocr) : null,
     ],
   );
 }

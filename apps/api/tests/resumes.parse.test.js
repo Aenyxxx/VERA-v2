@@ -64,12 +64,18 @@ describe("POST /api/applicant/resume/parse", () => {
       warnings: [],
       fileName: "resume.pdf",
       yearsExperience: 2.5,
+      capture: {
+        fileName: "resume.pdf", fileSizeBytes: PDF.length, mimeType: "application/pdf", source: "pdf_text", pageCount: 1,
+        text: "JUAN DELA CRUZ ...", ocr: null,
+        found: { personalInfo: true, education: false, experience: true, skills: true },
+      },
     });
-    expect(extractResume).toHaveBeenCalledWith(expect.any(Buffer), "resume.pdf");
+    expect(extractResume).toHaveBeenCalledWith(expect.any(Buffer), "resume.pdf", "application/pdf");
     expect(storage.uploadFile).toHaveBeenCalledWith(
       "resumes",
       expect.stringMatching(new RegExp(`^drafts/${USER_ID}/[0-9a-f-]{36}\\.pdf$`)),
       expect.any(Buffer),
+      "application/pdf",
     );
     expect(extractResume.mock.invocationCallOrder[0]).toBeLessThan(storage.uploadFile.mock.invocationCallOrder[0]);
     expect(queries.some((sql) => sql.includes("insert into public.resume_draft"))).toBe(true);
@@ -99,10 +105,10 @@ describe("POST /api/applicant/resume/parse", () => {
     expect(extractResume).not.toHaveBeenCalled();
   });
 
-  it("rejects a non-PDF file (TC-11)", async () => {
-    const res = await upload(Buffer.from("PK\u0003\u0004 docx"), "resume.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+  it("rejects a file that is not a PDF, DOCX, JPG or PNG (TC-11; decision 43)", async () => {
+    const res = await upload(Buffer.from("GIF89a picture"), "resume.gif", "image/gif");
     expect(res.status).toBe(400);
-    expect(res.body.error.message).toMatch(/Only PDF files/);
+    expect(res.body.error.message).toBe("Upload your resume as a PDF, Word (DOCX), JPG or PNG file.");
     expect(extractResume).not.toHaveBeenCalled();
     expect(storage.uploadFile).not.toHaveBeenCalled();
   });
@@ -143,8 +149,15 @@ describe("POST /api/applicant/resume/parse", () => {
     });
     const res = await upload();
     expect(res.status).toBe(200);
-    expect(res.body.data).toEqual({ warnings: [], fileName: "resume.pdf", yearsExperience: 2.5 });
-    expect(extractResume).toHaveBeenCalledWith(expect.any(Buffer), "resume.pdf");
+    expect(res.body.data).toEqual({
+      warnings: [], fileName: "resume.pdf", yearsExperience: 2.5,
+      capture: {
+        fileName: "resume.pdf", fileSizeBytes: PDF.length, mimeType: "application/pdf", source: "pdf_text", pageCount: 1,
+        text: "JUAN DELA CRUZ ...", ocr: null,
+        found: { personalInfo: true, education: false, experience: true, skills: true },
+      },
+    });
+    expect(extractResume).toHaveBeenCalledWith(expect.any(Buffer), "resume.pdf", "application/pdf");
     expect(queries.some((sql) => sql.includes("insert into public.resume_draft"))).toBe(true);
     expect(queries.some((sql) => /insert into public\.(resume|applicant) /.test(sql))).toBe(false); // nothing replaced yet
   });
@@ -153,5 +166,87 @@ describe("POST /api/applicant/resume/parse", () => {
     pool.query.mockImplementation(fakeQueries({ account: account({ role: "hr" }) }));
     const res = await upload();
     expect(res.status).toBe(403);
+  });
+});
+
+describe("decision 43: resume types and the Capture check", () => {
+  const DOCX = Buffer.concat([Buffer.from("PK\u0003\u0004"), Buffer.from("....word/document.xml....")]);
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(40)]);
+  const JPG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(40)]);
+  const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+  let queries;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    supabaseAdmin.auth.getUser.mockResolvedValue({ data: { user: { id: USER_ID } }, error: null });
+    queries = [];
+    pool.query.mockImplementation(async (sql, params) => {
+      queries.push(sql);
+      return fakeQueries()(sql, params);
+    });
+    extractResume.mockResolvedValue(EXTRACTION);
+  });
+
+  it.each([
+    ["a Word file", DOCX, "resume.docx", "application/octet-stream", DOCX_MIME, "docx"],
+    ["a PNG", PNG, "scan.png", "image/png", "image/png", "png"],
+    ["a JPG (any browser mimetype)", JPG, "photo.jpg", "application/octet-stream", "image/jpeg", "jpg"],
+    ["a PDF", PDF, "resume.pdf", "application/pdf", "application/pdf", "pdf"],
+  ])("accepts %s by its bytes; stores it with its real extension and content type; sends the true type to the svc", async (_label, file, name, sentAs, mime, ext) => {
+    const res = await upload(file, name, sentAs);
+    expect(res.status).toBe(200);
+    expect(extractResume).toHaveBeenCalledWith(expect.any(Buffer), name, mime);
+    expect(storage.uploadFile).toHaveBeenCalledWith("resumes", expect.stringMatching(new RegExp(`^drafts/${USER_ID}/[0-9a-f-]{36}\\.${ext}$`)), expect.any(Buffer), mime);
+    expect(res.body.data.capture.mimeType).toBe(mime);
+  });
+
+  it("a renamed file is typed by its bytes (a PNG named .pdf is stored as .png; the svc then refuses the mismatch)", async () => {
+    await upload(PNG, "resume.pdf", "application/pdf");
+    expect(extractResume).toHaveBeenCalledWith(expect.any(Buffer), "resume.pdf", "image/png");
+    expect(storage.uploadFile.mock.calls[0][1]).toMatch(/\.png$/);
+  });
+
+  it("a fake 'docx' (a zip without word/document.xml) is refused before the svc", async () => {
+    const res = await upload(Buffer.from("PK\u0003\u0004 just a zip"), "resume.docx", DOCX_MIME);
+    expect(res.status).toBe(400);
+    expect(extractResume).not.toHaveBeenCalled();
+  });
+
+  it("capture: an OCR read carries the source, the page count, the text and the confidence summary", async () => {
+    const ocr = { meanConfidence: 71.4, lowConfidenceWords: [{ text: "Kabayam", confidence: 41, page: 1, line: 3 }] };
+    extractResume.mockResolvedValue({
+      ...EXTRACTION,
+      source: "ocr",
+      pageCount: 2,
+      rawText: "JUAN DELA CRUZ\nKabayam Mart",
+      ocr,
+      profile: { firstName: "JUAN", lastName: "DELA CRUZ", email: "", contactNumber: "" },
+      sections: { experience: "Cashier", education: "Baliuag NHS", skills: "" },
+    });
+    const res = await upload(PNG, "scan.png", "image/png");
+    expect(res.body.data.capture).toEqual({
+      fileName: "scan.png", fileSizeBytes: PNG.length, mimeType: "image/png", source: "ocr", pageCount: 2,
+      text: "JUAN DELA CRUZ\nKabayam Mart", ocr,
+      // a name but no email or contact number → personal information not found; no skills section text
+      found: { personalInfo: false, education: true, experience: true, skills: false },
+    });
+  });
+
+  it("the size and count errors no longer say PDF (errorHandler; the 10 MB upload itself is TC-11 above)", async () => {
+    const multer = (await import("multer")).default;
+    const { errorHandler } = await import("../src/middleware/errorHandler.js");
+    const answer = (code) => {
+      const res = { status: vi.fn(() => res), json: vi.fn(() => res), headersSent: false };
+      errorHandler(new multer.MulterError(code), {}, res, () => {});
+      return res.json.mock.calls[0][0].error.message;
+    };
+    expect(answer("LIMIT_FILE_SIZE")).toBe("The file is larger than 10 MB. Upload a smaller file.");
+    expect(answer("LIMIT_FILE_COUNT")).toBe("Upload one file.");
+  });
+
+  it("supporting documents stay PDF only (uploadPdf)", async () => {
+    const { uploadPdf } = await import("../src/middleware/upload.js");
+    const check = uploadPdf("file")[1];
+    expect(() => check({ file: { buffer: PNG, mimetype: "image/png" } }, {}, () => {})).toThrow(/Only PDF files are accepted/);
   });
 });

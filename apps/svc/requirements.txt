@@ -8,3 +8,7 @@ sentence-transformers>=5.0
 python-dotenv>=1.0
 pytest>=9.1
 httpx>=0.28
+# Decision 43: OCR (EXT-05; needs the Tesseract 5 program, see docs/TRD.md). DOCX (EXT-06) uses the standard library.
+# Exact pins: requirements.lock.txt
+pytesseract>=0.3.13
+Pillow>=13.0

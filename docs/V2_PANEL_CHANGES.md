@@ -147,6 +147,40 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 
 ### 43 — Resume as PDF, DOCX, JPG, PNG; PyMuPDF / DOCX reader / OCR with per-word confidence; capture check (p2)
 
+**Status: built (Dec 3, 2026).**
+- **Migration** `20261206009500_v2_resume_formats.sql` (#19d, 43's part; owner yes):
+  - `resume_extraction.extraction_source` (`pdf_text` | `docx` | `ocr`, default `pdf_text`);
+  - `resume_extraction.ocr_confidence` (OCR only, enforced by a check);
+  - the `resumes` bucket takes the 4 types; `documents` stays PDF only;
+  - `resume.mime_type` (existing) is now written.
+- **svc:**
+  - EXT-01 validates by signature, and the extension must agree.
+  - **EXT-05:** OCR (Tesseract 5, `eng`, `--psm 3`) with per-word confidence, low = `conf < 60`; scanned PDF pages are rendered at 300 dpi.
+  - **EXT-06:** DOCX text with the **standard library**. python-docx was dropped because Windows Application Control blocked its lxml dependency. The owner's safeguards: ≤ 500 entries, ≤ 20 MB per XML part, no DTD / entities.
+  - `/extract` adds `source` and `ocr`.
+  - **A mixed PDF (some pages OCR'd) is `ocr`** (owner), with the confidence of the OCR'd pages only.
+  - **Text PDFs are byte-identical to before**, with the same scores (a snapshot test).
+  - Tesseract missing → a clear 400. `TESSERACT_CMD` is optional; there is a default Windows path.
+- **Dependencies:**
+  - `pytesseract` 0.3.13 and `Pillow` 13.0.0 (`packaging` was already installed).
+  - New `apps/svc/requirements.lock.txt` (pip freeze; supersedes `private-notes/svc-v1-freeze.txt` for rebuilds).
+  - A freeze diff before and after showed no other change.
+- **API:**
+  - `uploadResume` checks the 4 types by magic bytes; supporting documents stay `uploadPdf`.
+  - The draft and the stored file keep the real extension and content type.
+  - The parse response adds `capture`. `mime_type`, `extraction_source` and `ocr_confidence` are stored.
+  - **Packet:** a JPG / PNG resume becomes an image page with "Original resume: {file}"; a DOCX becomes a note page (A19).
+- **Web:**
+  - The resume dropzones (Setup, Replace resume) take the 4 types.
+  - **Capture check** (p2):
+    - the file card;
+    - "What we read" with low-confidence words highlighted;
+    - a checklist (personal information, education, work experience, skills, plus the low-confidence item for OCR) with Completeness % (equal weight, A21);
+    - scan tips for OCR;
+    - Replace file.
+  - Setup has 3 steps: Upload → Check your file → Review. "Reason for leaving" joins the checklist with decision 45.
+
+**Current state (before 43)**
 **Current state**
 - PDF only end to end: web `components/shared/FileDropzone.jsx:70` (`accept="application/pdf,.pdf"`), `lib/files.js:1-7`; API `apps/api/src/middleware/upload.js:5,13-25` (mimetype + `%PDF` magic bytes, 10 MB); svc `apps/svc/app/validators/file_validator.py`, `validators/pdf.py`; text via `extractors/pdf_text.py:78-82` (`extract_page_text`, column-aware). No text → 400 "no selectable text" (`apps/svc/app/api/extract.py:35-39`). Buckets `resumes` / `documents` are 10 MB PDF-only (`initial_schema.sql:696-700`). `resume.mime_type` defaults to `application/pdf`. Packet merges the PDF resume pages (`apps/api/src/modules/endorsements/packet.js:112`).
 - svc `requirements.txt` has no DOCX/OCR library; Pillow is not installed; no Tesseract binary on PATH.
@@ -766,7 +800,7 @@ New dependencies to approve: `pytesseract`, `Pillow`, `python-docx` (svc) · `@d
 |---|---|---|---|
 | 41 Brevo SMTP + 6-digit code — **built (Dec 2, 2026); dashboard settings: owner** | S | no (Supabase settings) | 42, 55 |
 | 42 3-step sign-up + consent evidence — **built (Dec 2, 2026)** | M | yes (`20261205000000_v2_applicant_consent.sql`) | 41, 49 |
-| 43 PDF/DOCX/JPG/PNG + OCR + capture check | L | yes | — |
+| 43 PDF/DOCX/JPG/PNG + OCR + capture check — **built (Dec 3, 2026)** | L | yes (`20261206009500_v2_resume_formats.sql`) | — |
 | 44 Review, versions, diff, flag, recompute | L | yes | 43, 45, 49, 50 |
 | 45 Employment history | M | yes | 43, 44, 49 |
 | 46 PSGC address — **built (Dec 2, 2026)** | M | yes (`20261205006000_v2_applicant_address.sql`) | — |
@@ -799,7 +833,8 @@ Each file needs the owner's yes before it is written; the owner applies it in th
 | 19a | `20261205000000_v2_applicant_consent.sql` (**written Dec 2, 2026; owner yes**) | enum `consent_kind`; `consent_record` (RLS); `user_account.talent_pool_opt_in` (default false, no backfill); `handle_confirmed_auth_user()` replaced (also writes the 3 sign-up consent rows; triggers unchanged) | Day 2 (41, 42, 49 Part B) |
 | 19b | `20261205005000_v2_applicant_photo.sql` (**written Dec 2, 2026; owner yes**) | `applicant.photo_path`, `applicant.photo_updated_at` (checks: path format, set together); new private bucket `photos` (2 MB, jpeg/png) | Day 2 (48) |
 | 19c | `20261205006000_v2_applicant_address.sql` (**written Dec 2, 2026; owner yes**) | `applicant.province_code, city_code, barangay_code, barangay, zip_code` (ZIP check `^[0-9]{4}$`), index `applicant_city_code_idx` | Day 2 (46) |
-| 19d | `20261205010000_v2_applicant_data.sql` (planned; sorts after 19a–19c; the photo parts moved to 19b, the address parts to 19c) | enum `data_version_kind`; `applicant.current_data_version_id`; `employment_history`; `employment_gap_note`; `applicant_data_version` (+ v1 backfill); `application.data_version_id`; `resume_extraction.extraction_source, ocr_confidence`; bucket `resumes` mime types | Days 2–5 |
+| 19d (43) | `20261206009500_v2_resume_formats.sql` (**written Dec 3, 2026; owner yes**; sorts after #20d) | `resume_extraction.extraction_source` (check), `resume_extraction.ocr_confidence` (OCR only, check); bucket `resumes` mime types (PDF, DOCX, JPG, PNG) (decision 43) | Day 5 (43) |
+| 19d (rest) | planned with 44 / 45 (a new file sorting after the last applied one) | enum `data_version_kind`; `applicant.current_data_version_id`; `employment_history`; `employment_gap_note`; `applicant_data_version` (+ v1 backfill); `application.data_version_id` | Days 5–6 |
 | 20a | `20261206000000_v2_skills_bank.sql` (**written Dec 2, 2026; owner yes**) | `skill_category`, `skill`, `skill_alias`, `job_vacancy_skill` (decision 50 Part A; no seed rows, no `audit_log`) | Day 3 (50 Part A) |
 | 20b | `20261206005000_v2_job_roles_templates.sql` (**written Dec 2, 2026; owner yes**) | `job_role`, `vacancy_template`, `vacancy_template_skill`; `job_vacancy.job_role_id, created_from_template_id` (decision 51; no reapply columns, no seed rows) | Day 3 (51) |
 | 20c | `20261206007000_v2_vacancy_cities.sql` (**written Dec 2, 2026; owner yes**) | `job_vacancy_city` (decision 47; no backfill: no rows = any location) | Day 4 (47) |
@@ -820,7 +855,7 @@ Each day = one or more tasks (plan → approval → build → tests → lint →
 | 2 | 41 + 42 sign-up wizard, OTP, consent evidence (**built Dec 2, 2026**, with 49 Part B); 48 profile photo (**built Dec 2, 2026**); 46 PSGC address (data files + geo API + form; **built Dec 2, 2026**) | #19a, #19b, #19c (written), #19d |
 | 3 | 50 skills bank (+ MAT-06 mapping, import; **Part A built Dec 2, 2026**, MAT-06 with 44); 51 job roles + templates + past postings; settings page shell (tabs) (**built Dec 2, 2026**) | #20a, #20b (written), #20c |
 | 4 | 47 vacancy cities + RANK-01 location + applicant job filters (**built Dec 2, 2026**); 52 reapply rules (RANK-06, settings tab, vacancy fields, early reapply) (**built Dec 2, 2026**) | #20c, #20d (written), #20e |
-| 5 | 43 svc multi-format extraction (EXT-05 OCR, EXT-06 DOCX) + capture check screen (OCR moves to Day 9 morning if the Tesseract setup slips, A24); 45 svc work-history extraction (EXT-07) | — |
+| 5 | 43 svc multi-format extraction (EXT-05 OCR, EXT-06 DOCX) + capture check screen (**built Dec 3, 2026**; OCR did not slip) (OCR moves to Day 9 morning if the Tesseract setup slips, A24); 45 svc work-history extraction (EXT-07) | — |
 | 6 | 44 review extracted data, versions, diff, HR resume history, recompute before interview; 45 employment history page | — |
 | 7 | 53 Google Calendar (OAuth, settings tab, schedule page, Meet, .ics, reschedule sync, dashboard Join); 55 templates tab + email log; 54 competency profile page | #21 |
 | 8 | 56 score sheet (page + PDF); 57 reports builder + CSV export (no saved reports, no PDF; A24); 58 board, simplified (desktop drag + phone "Move to"; A24); 59 data side only (A24); 61 remaining mobile cards | #17, #22 |

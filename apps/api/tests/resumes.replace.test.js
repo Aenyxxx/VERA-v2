@@ -107,7 +107,8 @@ describe("POST /api/applicant/resume/replace", () => {
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(txCalls[order[0]].params).toEqual([APPLICANT_ID]);
     expect(txCalls[order[2]].params).toEqual([APPLICANT_ID]);
-    expect(txCalls[order[3]].params).toEqual([APPLICANT_ID, `${APPLICANT_ID}/abc.pdf`, "Juan_2026.pdf", 4096]);
+    // decision 43: mime_type from the stored file's extension
+    expect(txCalls[order[3]].params).toEqual([APPLICANT_ID, `${APPLICANT_ID}/abc.pdf`, "Juan_2026.pdf", 4096, "application/pdf"]);
     expect(txCalls[order[4]].params[0]).toBe(NEW_RESUME);
 
     // Profile unchanged; existing applications untouched (they keep application.resume_id).

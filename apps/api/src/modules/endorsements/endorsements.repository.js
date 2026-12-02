@@ -278,7 +278,8 @@ export async function findPacketData(applicationId, db = pool) {
                 order by s.attempt_number desc limit 1),
               sfe.computed_at
             ) as "interviewDate",
-            r.file_path as "resumePath", p.photo_path as "photoPath" -- decision 48: cover photo (null = none)
+            r.file_path as "resumePath", p.photo_path as "photoPath", -- decision 48: cover photo (null = none)
+            r.mime_type as "resumeMimeType", r.original_filename as "resumeFileName" -- decision 43: PDF, DOCX, JPG or PNG
        from public.application a
        join public.applicant p on p.applicant_id = a.applicant_id
        join public.job_vacancy v on v.job_vacancy_id = a.job_vacancy_id

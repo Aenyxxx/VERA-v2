@@ -196,6 +196,8 @@ describe("GET /api/admin/applications/:id/packet (decision 33: by application, f
     expect(sql.some((q) => q.includes("public.job_section_weight"))).toBe(false);
     const packetSql = sql.find((q) => q.includes('as "resumePath"'));
     expect(packetSql).not.toContain("section_scores");
+    // decision 43: the resume's type and original name decide how it is added (PDF pages, image page, DOCX note)
+    expect(packetSql).toContain('r.mime_type as "resumeMimeType", r.original_filename as "resumeFileName"');
     // decision 33: read by application id; the same sources (own evaluation, ratings source, application.resume_id)
     expect(packetSql).toContain("where a.application_id = $1::uuid");
     expect(packetSql).toContain("left join public.resume r on r.resume_id = a.resume_id");
@@ -290,5 +292,60 @@ describe("GET /api/admin/applications/:id/packet (decision 33: by application, f
     row = { ...ROW, resumePath: null };
     expect((await get()).status).toBe(409);
     expect(downloadFile).not.toHaveBeenCalled();
+  });
+});
+
+describe("decision 43: a JPG / PNG resume is an image page, a DOCX resume a note page (A19)", () => {
+  const content = () => packetContent(ROW, RUBRIC, RATINGS);
+  const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+  /** The image XObjects drawn on one page. */
+  async function pageImages(bytes, index) {
+    const xObjects = (await PDFDocument.load(bytes)).getPage(index).node.Resources().get(PDFName.of("XObject"));
+    return xObjects ? xObjects.keys().length : 0;
+  }
+  /** The text drawn on one page: its (Flate) content stream decoded, the hex strings pdf-lib writes turned back to text. */
+  async function pageText(bytes, index) {
+    const { decodePDFRawStream, PDFArray } = await import("pdf-lib");
+    const contents = (await PDFDocument.load(bytes)).getPage(index).node.Contents();
+    const streams = contents instanceof PDFArray ? contents.asArray().map((ref) => contents.context.lookup(ref)) : [contents];
+    const raw = streams.map((stream) => Buffer.from(decodePDFRawStream(stream).decode()).toString("latin1")).join("\n");
+    return [...raw.matchAll(/<([0-9A-Fa-f]+)>\s*Tj/g)].map((m) => Buffer.from(m[1], "hex").toString("latin1")).join(" ");
+  }
+  const hasText = async (bytes, text) => (await pageText(bytes, 1)).includes(text);
+
+  it.each([
+    ["PNG", PNG_PHOTO, "image/png", "scan.png"],
+    ["JPG", JPG_PHOTO, "image/jpeg", "photo.jpg"],
+  ])("%s: the cover, then ONE page with 'Original resume: …' and the image fitted on it", async (_label, bytes, mimeType, fileName) => {
+    const packet = await buildPacket(content(), { bytes, mimeType, fileName });
+    const doc = await PDFDocument.load(packet);
+    expect(doc.getPageCount()).toBe(2);
+    expect(await pageImages(packet, 0)).toBe(0); // no photo on the cover here
+    expect(await pageImages(packet, 1)).toBe(1); // the resume image
+    expect(await hasText(packet, `Original resume: ${fileName}`)).toBe(true);
+    expect(doc.getPage(1).getSize()).toEqual({ width: 595.28, height: 841.89 }); // A4, like the cover
+  });
+
+  it("DOCX: the cover, then one note page (not rendered; HR downloads the original), no image", async () => {
+    const packet = await buildPacket(content(), { bytes: Buffer.from("PK\u0003\u0004word/document.xml"), mimeType: DOCX_MIME, fileName: "Juan_Resume.docx" });
+    const doc = await PDFDocument.load(packet);
+    expect(doc.getPageCount()).toBe(2);
+    expect(await pageImages(packet, 1)).toBe(0);
+    expect(await hasText(packet, "Original resume: Juan_Resume.docx")).toBe(true);
+    expect(await hasText(packet, "Word files are not printed in this packet.")).toBe(true);
+  });
+
+  it("a PDF given with its type merges its pages exactly as plain bytes do", async () => {
+    const pdf = await resumePdf(2);
+    const asObject = await PDFDocument.load(await buildPacket(content(), { bytes: pdf, mimeType: "application/pdf", fileName: "r.pdf" }));
+    const asBytes = await PDFDocument.load(await buildPacket(content(), pdf));
+    expect(asObject.getPageCount()).toBe(3);
+    expect(asBytes.getPageCount()).toBe(3);
+  });
+
+  it("an unreadable image resume → the same 409", async () => {
+    await expect(buildPacket(content(), { bytes: Buffer.from("not a png"), mimeType: "image/png", fileName: "x.png" })).rejects.toMatchObject({
+      status: 409,
+    });
   });
 });

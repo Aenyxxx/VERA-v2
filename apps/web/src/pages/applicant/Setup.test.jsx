@@ -106,7 +106,7 @@ describe("Setup page", () => {
     const user = userEvent.setup();
     renderSetup();
 
-    await user.upload(screen.getByLabelText("Choose a PDF file"), resumePdf());
+    await user.upload(screen.getByLabelText("Choose your resume file"), resumePdf());
 
     expect(await screen.findByLabelText("First name")).toHaveValue("JUAN");
     const [path, body] = api.post.mock.calls[0];
@@ -128,7 +128,7 @@ describe("Setup page", () => {
     expect(screen.getByText("Upload your resume to get started.")).toBeInTheDocument();
     expect(screen.queryByText(/VERA fills in your profile/)).not.toBeInTheDocument();
 
-    await user.upload(screen.getByLabelText("Choose a PDF file"), resumePdf());
+    await user.upload(screen.getByLabelText("Choose your resume file"), resumePdf());
     expect(await screen.findByText("Check your profile and fill in any missing fields.")).toBeInTheDocument();
     expect(screen.queryByText(/Fields we could not find/)).not.toBeInTheDocument();
     expect(screen.queryByText("Juan_Resume.pdf")).not.toBeInTheDocument();
@@ -160,7 +160,7 @@ describe("Setup page", () => {
       api.post.mockResolvedValueOnce(PARSED);
       const user = userEvent.setup();
       renderSetup();
-      await user.upload(screen.getByLabelText("Choose a PDF file"), resumePdf());
+      await user.upload(screen.getByLabelText("Choose your resume file"), resumePdf());
       expect(await screen.findByText("JD")).toBeInTheDocument(); // initials of JUAN DELA CRUZ
 
       const picker = screen.getByLabelText("Choose a profile photo");
@@ -192,7 +192,7 @@ describe("Setup page", () => {
     api.post.mockResolvedValueOnce(PARSED);
     const user = userEvent.setup({ applyAccept: false }); // let the wrong files reach the handler
     renderSetup();
-    await user.upload(screen.getByLabelText("Choose a PDF file"), resumePdf());
+    await user.upload(screen.getByLabelText("Choose your resume file"), resumePdf());
     const picker = await screen.findByLabelText("Choose a profile photo");
 
     await user.upload(picker, resumePdf());
@@ -212,7 +212,7 @@ describe("Setup page", () => {
   });
 
   async function confirmWithPhoto(user) {
-    await user.upload(screen.getByLabelText("Choose a PDF file"), resumePdf());
+    await user.upload(screen.getByLabelText("Choose your resume file"), resumePdf());
     await user.upload(await screen.findByLabelText("Choose a profile photo"), photoFile());
     await screen.findByRole("img", { name: "Profile photo preview" });
     await completeAddress(user);
@@ -261,7 +261,7 @@ describe("Setup page", () => {
     api.post.mockResolvedValueOnce(PARSED).mockResolvedValueOnce({ applicantId: "a1" });
     const user = userEvent.setup();
     const { router } = renderSetup();
-    await user.upload(screen.getByLabelText("Choose a PDF file"), resumePdf());
+    await user.upload(screen.getByLabelText("Choose your resume file"), resumePdf());
     await completeAddress(user);
     await user.click(await screen.findByRole("button", { name: "Confirm profile" }));
     const declaration = await screen.findByRole("dialog", { name: "Declaration" });
@@ -279,7 +279,7 @@ describe("Setup page", () => {
     const user = userEvent.setup();
     renderSetup();
 
-    await user.upload(screen.getByLabelText("Choose a PDF file"), resumePdf());
+    await user.upload(screen.getByLabelText("Choose your resume file"), resumePdf());
 
     expect(await screen.findByRole("alert")).toHaveTextContent("no selectable text");
     expect(screen.queryByLabelText("First name")).not.toBeInTheDocument();
@@ -290,7 +290,7 @@ describe("Setup page", () => {
     const user = userEvent.setup();
     const { router } = renderSetup();
 
-    await user.upload(screen.getByLabelText("Choose a PDF file"), resumePdf());
+    await user.upload(screen.getByLabelText("Choose your resume file"), resumePdf());
     const firstName = await screen.findByLabelText("First name");
     await user.clear(firstName);
     await user.type(firstName, "Juan");
@@ -331,7 +331,7 @@ describe("Setup page", () => {
       api.post.mockResolvedValueOnce(PARSED);
       const user = userEvent.setup();
       renderSetup();
-      await user.upload(screen.getByLabelText("Choose a PDF file"), resumePdf());
+      await user.upload(screen.getByLabelText("Choose your resume file"), resumePdf());
       expect(await screen.findByLabelText("First name")).toHaveValue("JUAN");
       expect(screen.getByLabelText("Last name")).toHaveValue("DELA CRUZ");
       expect(screen.getByLabelText("Contact number")).toHaveValue("0917-123-4567");
@@ -345,7 +345,7 @@ describe("Setup page", () => {
     api.post.mockResolvedValueOnce({ ...PARSED, profile: { ...PARSED.profile, contactNumber: "" } });
     const user = userEvent.setup();
     renderSetup();
-    await user.upload(screen.getByLabelText("Choose a PDF file"), resumePdf());
+    await user.upload(screen.getByLabelText("Choose your resume file"), resumePdf());
     expect(await screen.findByLabelText("Contact number")).toHaveAttribute("aria-required", "true");
     await completeAddress(user);
     await user.click(screen.getByRole("button", { name: "Confirm profile" }));
@@ -359,7 +359,7 @@ describe("Setup page", () => {
     const user = userEvent.setup();
     const { router } = renderSetup();
 
-    await user.upload(screen.getByLabelText("Choose a PDF file"), resumePdf());
+    await user.upload(screen.getByLabelText("Choose your resume file"), resumePdf());
     await completeAddress(user);
     await user.click(await screen.findByRole("button", { name: "Confirm profile" }));
     let declaration = await screen.findByRole("dialog", { name: "Declaration" });
@@ -386,7 +386,7 @@ describe("Setup page", () => {
     const user = userEvent.setup();
     renderSetup();
 
-    await user.upload(screen.getByLabelText("Choose a PDF file"), resumePdf());
+    await user.upload(screen.getByLabelText("Choose your resume file"), resumePdf());
     await user.click(await screen.findByRole("button", { name: "Confirm profile" }));
 
     expect(await screen.findByText("Choose your province")).toBeInTheDocument();
@@ -402,8 +402,68 @@ describe("Setup page", () => {
     const user = userEvent.setup();
     renderSetup();
 
-    await user.upload(screen.getByLabelText("Choose a PDF file"), resumePdf());
+    await user.upload(screen.getByLabelText("Choose your resume file"), resumePdf());
     await user.click(await screen.findByRole("button", { name: "Upload a different resume" }));
     expect(screen.getByText("Upload your resume")).toBeInTheDocument();
+  });
+});
+
+describe("decision 43: Setup has a Capture check step between upload and review (p2)", () => {
+  const CAPTURE = {
+    fileName: "resume-photo.png", fileSizeBytes: 300_000, mimeType: "image/png", source: "ocr", pageCount: 1,
+    text: "JUAN DELA CRUZ\nCashier - Kabayam Mart", ocr: { meanConfidence: 74, lowConfidenceWords: [{ text: "Kabayam", confidence: 40, page: 1, line: 2 }] },
+    found: { personalInfo: true, education: true, experience: true, skills: false },
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    api.get.mockImplementation(
+      async (path) => geoResponse(path) ?? { userId: "u1", email: "juan@vera.test", role: "applicant", hasProfile: false },
+    );
+  });
+
+  it("the resume dropzone takes PDF, DOCX, JPG and PNG; the copy no longer asks for a text-based PDF", () => {
+    renderSetup();
+    const input = screen.getByLabelText("Choose your resume file");
+    expect(input.getAttribute("accept")).toContain(".docx");
+    expect(input.getAttribute("accept")).toContain("image/png");
+    expect(input.getAttribute("accept")).toContain("image/jpeg");
+    expect(screen.getByText(/PDF, Word \(DOCX\), JPG or PNG, up to 10 MB\./)).toBeInTheDocument();
+    expect(screen.queryByText(/text-based PDF/)).not.toBeInTheDocument();
+    expect(screen.getAllByRole("listitem").map((li) => li.textContent).slice(0, 3)).toEqual(["1Upload resume", "2Check your file", "3Review your profile"]);
+  });
+
+  it("upload → Check your file (what we read, checklist) → Review extracted details → the profile card", async () => {
+    api.post.mockResolvedValueOnce({ ...PARSED, capture: CAPTURE });
+    const user = userEvent.setup({ applyAccept: false });
+    renderSetup();
+    await user.upload(screen.getByLabelText("Choose your resume file"), new File([new Uint8Array(300)], "resume-photo.png", { type: "image/png" }));
+
+    expect(await screen.findByRole("heading", { name: "Check your file" })).toBeInTheDocument();
+    expect(screen.getByText("resume-photo.png")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "What we read" }).querySelector("mark")).toHaveTextContent("Kabayam");
+    expect(screen.getByText("Completeness 60%")).toBeInTheDocument(); // 3 of 5: skills missing, 1 low-confidence word
+    expect(screen.queryByLabelText("First name")).not.toBeInTheDocument(); // not on the review yet
+
+    await user.click(screen.getByRole("button", { name: "Review extracted details" }));
+    expect(await screen.findByLabelText("First name")).toHaveValue("JUAN");
+  });
+
+  it("Replace file on the check goes back to the upload; nothing is confirmed", async () => {
+    api.post.mockResolvedValueOnce({ ...PARSED, capture: CAPTURE });
+    const user = userEvent.setup({ applyAccept: false });
+    renderSetup();
+    await user.upload(screen.getByLabelText("Choose your resume file"), new File([new Uint8Array(300)], "resume-photo.png", { type: "image/png" }));
+    await user.click(await screen.findByRole("button", { name: "Replace file" }));
+    expect(screen.getByLabelText("Choose your resume file")).toBeInTheDocument();
+    expect(api.post).toHaveBeenCalledTimes(1); // the parse only
+  });
+
+  it("the browser refuses a file type a resume cannot be (before uploading)", async () => {
+    const user = userEvent.setup({ applyAccept: false });
+    renderSetup();
+    await user.upload(screen.getByLabelText("Choose your resume file"), new File(["gif"], "resume.gif", { type: "image/gif" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Upload your resume as a PDF, Word (DOCX), JPG or PNG file.");
+    expect(api.post).not.toHaveBeenCalled();
   });
 });

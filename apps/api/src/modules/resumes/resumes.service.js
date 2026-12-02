@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 
+import { RESUME_TYPES } from "../../lib/fileTypes.js";
+
 import { withTransaction } from "../../db/tx.js";
 import { businessRule, conflict, notFound } from "../../lib/errors.js";
 import { logger } from "../../lib/logger.js";
@@ -23,19 +25,48 @@ import {
 const BUCKET = "resumes";
 const PENDING_OFFER = "Answer your pending job offer or invitation first.";
 
+const filled = (text) => String(text ?? "").trim() !== "";
+
+/**
+ * Decision 43 (p2): what the applicant's Capture check shows: the file, how it was read (pdf_text | docx | ocr), the
+ * text VERA read, the OCR confidence summary, and which checklist items were found (equal weight, A21).
+ */
+function captureOf(file, type, extraction) {
+  const profile = extraction.profile ?? {};
+  const sections = extraction.sections ?? {};
+  return {
+    fileName: file.originalname,
+    fileSizeBytes: file.size,
+    mimeType: type.mime,
+    source: extraction.source ?? "pdf_text",
+    pageCount: extraction.pageCount ?? null,
+    text: extraction.rawText ?? "",
+    ocr: extraction.ocr ?? null,
+    found: {
+      personalInfo: (filled(profile.firstName) || filled(profile.lastName)) && (filled(profile.email) || filled(profile.contactNumber)),
+      education: filled(sections.education),
+      experience: filled(sections.experience),
+      skills: filled(sections.skills),
+    },
+  };
+}
+
 /**
  * Upload & parse (FR-PROF-01..03): svc /extract first, then store the PDF and the extraction as a draft.
  * Nothing is saved when the svc rejects the file. The profile is created only on confirm (FR-PROF-04).
  * Decision 16: with a confirmed profile the draft is a replacement resume (see replaceResume); the profile is not
  * auto-filled again, so only the file name, warnings and years are returned.
+ * Decision 43: the file may be a PDF, DOCX, JPG or PNG (type from its bytes, upload.js); it is stored with its real
+ * extension and content type, and the result carries `capture` for the Capture check (p2).
  */
-export async function parseResume({ userId, email, file }) {
+export async function parseResume({ userId, email, file, fileType = RESUME_TYPES.pdf }) {
   const replacing = await hasApplicantProfile(userId);
 
-  const extraction = await extractResume(file.buffer, file.originalname);
+  const extraction = await extractResume(file.buffer, file.originalname, fileType.mime);
 
-  const filePath = `drafts/${userId}/${randomUUID()}.pdf`; // never trust the client's file name for paths
-  await uploadFile(BUCKET, filePath, file.buffer);
+  // never trust the client's file name for paths: a new id with the extension of the real type
+  const filePath = `drafts/${userId}/${randomUUID()}.${fileType.ext}`;
+  await uploadFile(BUCKET, filePath, file.buffer, fileType.mime);
 
   const previous = await findDraft(userId);
   try {
@@ -58,6 +89,7 @@ export async function parseResume({ userId, email, file }) {
     warnings: extraction.warnings ?? [],
     fileName: file.originalname,
     yearsExperience: extraction.yearsExperience ?? 0,
+    capture: captureOf(file, fileType, extraction), // decision 43
   };
   if (replacing) return result;
   // The account email is the login and cannot be changed here (FR-PROF-05); the resume's email is ignored.

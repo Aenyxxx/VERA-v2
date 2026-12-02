@@ -7,13 +7,17 @@ import { useConfirmedSubmit } from "@/components/shared/useConfirmedSubmit";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useParseResume } from "@/features/profile/api";
+import { CaptureCheck } from "@/features/resume/CaptureCheck";
+import { RESUME_UPLOAD } from "@/lib/files";
 
 import { useReplaceResume } from "./api";
 
 /**
- * Replace resume (decision 16; PRD FR-PROF-06/07): choose a PDF → it is read (svc /extract, saved as a draft) →
- * the file name and any reading notes are shown → Use this resume. The profile is not changed. The API refuses
- * while a job offer or invitation is pending (409) or without a draft (422); the message is shown here.
+ * Replace resume (decision 16; PRD FR-PROF-06/07): choose a file → it is read (svc /extract, saved as a draft) →
+ * the file name and any reading notes are shown, with the Capture check (decision 43, p2: what VERA read, the
+ * checklist, Replace file) → Use this resume. Decision 43: PDF, Word (DOCX), JPG or PNG. The profile is not
+ * changed. The API refuses while a job offer or invitation is pending (409) or without a draft (422); the message is
+ * shown here.
  * Decision 49: Use this resume asks first. The parent remounts the dialog (key) each time it opens.
  */
 export function ReplaceResumeDialog({ open, onOpenChange }) {
@@ -43,17 +47,20 @@ export function ReplaceResumeDialog({ open, onOpenChange }) {
           </DialogDescription>
         </DialogHeader>
 
-        <FileDropzone
-          title="Upload your new resume"
-          description="Text-based English PDF."
-          busy={parse.isPending}
-          busyText="Reading your resume…"
-          error={parse.error?.message}
-          onFile={(file) => {
-            replace.reset();
-            parse.mutate(file);
-          }}
-        />
+        {!parsed?.capture && (
+          <FileDropzone
+            {...RESUME_UPLOAD}
+            title="Upload your new resume"
+            description="Your resume in English. A scan or a phone photo works too."
+            busy={parse.isPending}
+            busyText="Reading your resume…"
+            error={parse.error?.message}
+            onFile={(file) => {
+              replace.reset();
+              parse.mutate(file);
+            }}
+          />
+        )}
 
         {parsed && (
           <div role="status" className="flex flex-col gap-2 rounded-xl bg-surface-blue p-4 ring-1 ring-border">
@@ -72,6 +79,17 @@ export function ReplaceResumeDialog({ open, onOpenChange }) {
               </ul>
             )}
           </div>
+        )}
+
+        {parsed?.capture && (
+          <CaptureCheck
+            capture={parsed.capture}
+            disabled={busy}
+            onReplace={() => {
+              replace.reset();
+              parse.reset();
+            }}
+          />
         )}
 
         {replace.error && (

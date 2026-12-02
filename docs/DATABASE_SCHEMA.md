@@ -126,6 +126,13 @@ erDiagram
 - A new resume starts with `verification_status = 'pending'` (verification reset). Verification stays per resume row, so verifying an archived resume for its application never touches the new one.
 
 **`resume_extraction`** — 1:1 with `resume`. Stores `standardized_text`, `sections` (jsonb), `skills_text`, `experience_text`, `years_experience`, `extracted_profile` (for audit of the auto-fill), `warnings`. Matching runs from this row, so the PDF is never re-sent to the svc.
+- *v2, decision 43 (migration `20261206009500_v2_resume_formats.sql`):* **`extraction_source`** = how the text was read:
+  - `pdf_text`: the PDF's text layer; every extraction before 43; the default.
+  - `docx`.
+  - `ocr`: Tesseract on a JPG / PNG, or on any scanned page of a PDF. A mixed PDF is `ocr`.
+- **`ocr_confidence`** = `{ meanConfidence, lowConfidenceWords: [{ text, confidence, page, line }] }`, OCR only. The check `resume_extraction_ocr_check` refuses it with any other source.
+- **`resume.mime_type`** (existing) is written from the stored file's type: `application/pdf`, the DOCX type, `image/jpeg` or `image/png`.
+- The **`resumes`** bucket accepts those 4 types; **`documents`** stays PDF only.
 
 **`supporting_document`** — per applicant (not per application), so verification carries across applications. `document_type` cannot be `resume`. **Types written (decision 29, no migration):** only `certificate`, `diploma`, `other`; the API's zod schema refuses the older enum values, which stay in the enum unused (§4). Re-upload: the old row gets `is_current=false, replaced_at`. **Delete rule (Oct 19, decision 28; no migration):** in the same upload transaction, after the request fulfilment, the replaced row is **deleted** when it is still `pending` (HR never verified or rejected it) and **no foreign key references it**. Every FK to `supporting_document` is checked explicitly in `documents.repository.js → deleteUnusedDocuments`: `application_document.supporting_document_id` (on delete restrict), `document_request.target_document_id` and `document_request.fulfilled_document_id` (both on delete **set null**, so the database alone would not stop the delete). A new FK to this table must be added to that check. Otherwise the row stays (not current, hidden from the applicant). Its storage file is removed after the commit (a failure is logged with ids, never rolled back).
 - **Verification is stored per applicant document** (`resume`, `supporting_document`), never per application or vacancy: a document verified once stays verified for every later application (rating reuse, rematch) until the applicant re-uploads it, which starts the new row at `pending` (FR-DOC-04).
@@ -850,6 +857,21 @@ select (select count(*) from information_schema.tables where table_schema = 'pub
        (select count(*) from public.skill)                                                               as skills;        -- 0 until import / seed:demo
 ```
 Expected: `4`, `4`, `3`, `0`. After `pnpm --filter api seed:demo` on a reset database: 8 skills in "Retail", and each demo vacancy has 4 `job_vacancy_skill` rows whose names, in `sort_order`, equal its `required_skills` lines.
+
+**Verifying `20261206009500_v2_resume_formats.sql`** (v2, decision 43; approved by the owner Dec 3, 2026).
+- Run it in the SQL Editor **before** starting the new API code. The API writes `extraction_source` / `ocr_confidence` and uploads DOCX / JPG / PNG resumes.
+- Then run:
+```sql
+select (select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'resume_extraction'
+          and column_name in ('extraction_source', 'ocr_confidence'))                                       as cols,      -- 2
+       (select count(*) from pg_constraint
+         where conname in ('resume_extraction_source_check', 'resume_extraction_ocr_check'))                as checks,    -- 2
+       (select array_to_string(allowed_mime_types, ',') from storage.buckets where id = 'resumes')            as resumes,   -- the 4 types
+       (select array_to_string(allowed_mime_types, ',') from storage.buckets where id = 'documents')          as documents, -- application/pdf
+       (select count(*) from public.resume_extraction where extraction_source <> 'pdf_text')                 as non_pdf;   -- 0
+```
+- **Expected:** `2`, `2`, `application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/jpeg,image/png`, `application/pdf`, `0`.
+- **After an applicant confirms a profile from a phone photo:** the extraction has `extraction_source = 'ocr'` and an `ocr_confidence` object, and the resume has `mime_type = 'image/jpeg'`.
 
 **Verifying `20261206009000_v2_reapply_rules.sql`** (v2, decision 52; approved by the owner Dec 2, 2026).
 - Run it in the SQL Editor **before** starting the new API code. Every eligibility query now reads `job_vacancy.reapply_*` and `reapply_exception`.

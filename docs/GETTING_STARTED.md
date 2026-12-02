@@ -175,7 +175,8 @@ git checkout -b feat/p4-3-apply-endpoint
 | No Spark icon | Open a file (a folder alone isn't enough), or Command Palette → **Developer: Reload Window**. |
 | "Not logged in" | Type `/login`, or reload the window. |
 | Claude edits without asking | Change the mode indicator to **Plan** or **Manual**. |
-| `[svc] venv not found` | Create the venv and install deps: `cd apps/svc` → `py -3.13 -m venv .venv` → `.venv\Scripts\pip install -r requirements.txt`. |
+| `[svc] venv not found` | Create the venv and install deps: `cd apps/svc` → `py -3.13 -m venv .venv` → `.venv\Scripts\pip install -r requirements.lock.txt` (exact pins). |
+| A photo or scanned resume answers "Images and scanned PDFs cannot be read right now (OCR is not set up…)" | Install **Tesseract 5** (Windows: the UB Mannheim installer, English data) and restart `pnpm dev`. If it is not in `C:/Program Files/Tesseract-OCR`, set `TESSERACT_CMD` in `apps/svc/.env` with **forward slashes**, e.g. `TESSERACT_CMD=C:/Program Files/Tesseract-OCR/tesseract.exe` (backslashes inside quotes break the path). Text PDFs and Word files work without it. |
 | Web shows a blank page; console says `Set VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY` | Copy `apps/web/.env.example` to `apps/web/.env`, fill in the Supabase URL and publishable key, restart `pnpm dev`. |
 | API exits with `Invalid environment in apps/api/.env` | Fill in the listed keys (copy names from `apps/api/.env.example`). `SVC_INTERNAL_KEY` must be 32+ characters. |
 | `seed:admin` says `Fill these in apps/api/.env first` | Set `ADMIN_EMAIL`/`ADMIN_PASSWORD` and `HR_EMAIL`/`HR_PASSWORD` (8+ chars, 1 letter, 1 number), then rerun. |

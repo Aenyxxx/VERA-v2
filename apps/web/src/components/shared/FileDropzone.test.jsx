@@ -46,3 +46,26 @@ describe("FileDropzone", () => {
     expect(screen.getByRole("button", { name: /Choose/ })).toBeDisabled();
   });
 });
+
+describe("decision 43: the resume dropzone (RESUME_UPLOAD)", () => {
+  it("passes a PDF, DOCX, JPG or PNG; refuses other types; the default (documents) stays PDF only", async () => {
+    const { RESUME_UPLOAD } = await import("@/lib/files");
+    const onFile = vi.fn();
+    const user = userEvent.setup({ applyAccept: false });
+    render(<FileDropzone {...RESUME_UPLOAD} title="Upload your resume" description="Your resume." onFile={onFile} />);
+    const input = screen.getByLabelText("Choose your resume file");
+    expect(screen.getByText("Your resume. PDF, Word (DOCX), JPG or PNG, up to 10 MB.")).toBeInTheDocument();
+    for (const [name, type] of [
+      ["resume.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
+      ["photo.JPG", "image/jpeg"],
+      ["scan.png", "image/png"],
+      ["resume.pdf", "application/pdf"],
+    ]) {
+      await user.upload(input, new File(["x"], name, { type }));
+    }
+    expect(onFile.mock.calls.map(([file]) => file.name)).toEqual(["resume.docx", "photo.JPG", "scan.png", "resume.pdf"]);
+    await user.upload(input, new File(["x"], "resume.doc", { type: "application/msword" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Upload your resume as a PDF, Word (DOCX), JPG or PNG file.");
+    expect(onFile).toHaveBeenCalledTimes(4);
+  });
+});

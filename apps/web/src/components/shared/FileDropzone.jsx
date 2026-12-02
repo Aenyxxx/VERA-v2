@@ -6,12 +6,26 @@ import { pdfProblem } from "@/lib/files";
 import { cn } from "@/lib/utils";
 
 /**
- * PDF upload area: drag and drop or "Choose file", PDF only, ≤ 10 MB (UI_GUIDELINES §3 file upload).
+ * Upload area: drag and drop or "Choose file", ≤ 10 MB (UI_GUIDELINES §3 file upload). PDF only by default (supporting
+ * documents); decision 43: the resume dropzones pass lib/files.js RESUME_UPLOAD (PDF, DOCX, JPG, PNG) as
+ * `accept` / `problem` / `formatNote` / `inputLabel`.
  * Calls onFile(file) as soon as a valid file is chosen. `busy` shows the upload/parsing state; `error`
  * shows the server's message (e.g. a scanned PDF). `hideFormatNote` drops the appended "PDF only, up to 10 MB." when
  * the description already says it (decision 35).
  */
-export function FileDropzone({ title, description, busy = false, busyText = "Uploading…", error, onFile, hideFormatNote = false }) {
+export function FileDropzone({
+  title,
+  description,
+  busy = false,
+  busyText = "Uploading…",
+  error,
+  onFile,
+  hideFormatNote = false,
+  accept = "application/pdf,.pdf",
+  problem: checkFile = pdfProblem,
+  formatNote = "PDF only, up to 10 MB.",
+  inputLabel = "Choose a PDF file",
+}) {
   const inputId = useId();
   const inputRef = useRef(null);
   const [dragging, setDragging] = useState(false);
@@ -20,7 +34,7 @@ export function FileDropzone({ title, description, busy = false, busyText = "Upl
 
   function choose(file) {
     if (!file || busy) return;
-    const problem = pdfProblem(file);
+    const problem = checkFile(file);
     setLocalError(problem);
     setFileName(file.name);
     if (!problem) onFile(file);
@@ -51,7 +65,7 @@ export function FileDropzone({ title, description, busy = false, busyText = "Upl
       </span>
 
       <p className="mt-4 font-heading text-card-title font-bold text-heading">{busy ? busyText : title}</p>
-      {!busy && <p className="mt-1 text-body text-muted-foreground">{hideFormatNote ? description : `${description} PDF only, up to 10 MB.`}</p>}
+      {!busy && <p className="mt-1 text-body text-muted-foreground">{hideFormatNote ? description : `${description} ${formatNote}`}</p>}
       {fileName && !message && <p className="mt-2 text-body-sm font-medium text-heading">{fileName}</p>}
 
       {message && (
@@ -61,13 +75,13 @@ export function FileDropzone({ title, description, busy = false, busyText = "Upl
       )}
 
       <label htmlFor={inputId} className="sr-only">
-        Choose a PDF file
+        {inputLabel}
       </label>
       <input
         ref={inputRef}
         id={inputId}
         type="file"
-        accept="application/pdf,.pdf"
+        accept={accept}
         className="sr-only"
         disabled={busy}
         onChange={(event) => {

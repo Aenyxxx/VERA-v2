@@ -11,7 +11,9 @@
 ```mermaid
 flowchart TD
   subgraph SVC["apps/svc (Python)"]
-    A[EXT-01 PDF validation + column-aware text extraction] --> B[EXT-02 Cleaning + standardization]
+    A[EXT-01 File validation + PDF text extraction] --> B[EXT-02 Cleaning + standardization]
+    A5[EXT-05 OCR with per-word confidence] --> B
+    A6[EXT-06 DOCX text] --> B
     B --> C[EXT-03 Section segmentation]
     C --> D[EXT-04 Profile entity extraction]
     C --> E[MAT-01 Chunk requirements and resume into short phrases]
@@ -46,7 +48,9 @@ flowchart TD
 
 | ID | Step | Status | Target location (after P4.1) | Today (uploaded code) | Thesis ref | Tests |
 |---|---|---|---|---|---|---|
-| `EXT-01` | PDF validation and column-aware text extraction | implemented | `apps/svc/app/validators/pdf.py`, `apps/svc/app/extractors/pdf_text.py` → `extract_page_text` | same | §3.3 text preprocessing | `tests/test_processing.py` |
+| `EXT-01` | File validation and PDF text extraction (v2 decision 43: PDF, DOCX, JPG, PNG by signature; column-aware text layer) | implemented | `apps/svc/app/validators/file_validator.py` → `validate_file`, `detect_type`; `apps/svc/app/validators/pdf.py`; `apps/svc/app/extractors/pdf_text.py` → `extract_page_text` | same; `apps/svc/app/api/extract.py` → `_read_text` picks the reader by type | §3.3 text preprocessing | `tests/test_processing.py`, `tests/test_file_validator.py`, `tests/test_text_pdf_identity.py` |
+| `EXT-05` | OCR with per-word confidence (v2 decision 43): images and scanned PDF pages, Tesseract 5, English | implemented | `apps/svc/app/extractors/ocr.py` → `ocr_image`, `summarize_confidence` | new (v2); scanned PDF pages rendered at 300 dpi (`render_pdf_page`) | §3.3 text preprocessing (OCR) | `tests/test_ocr.py` |
+| `EXT-06` | DOCX text, paragraphs and tables in document order (v2 decision 43; standard library, no python-docx) | implemented | `apps/svc/app/extractors/docx_text.py` → `extract_docx_text` | new (v2) | §3.3 text preprocessing | `tests/test_docx_text.py` |
 | `EXT-02` | Text cleaning and standardization (spelling variants, spelled-out abbreviations) | implemented | `app/cleaners/text.py` → `normalize_whitespace`; `app/standardizers/resume.py` → `standardize_text` | same; applied to resumes (`/extract`) and job text (`/match`) | §3.3 text preprocessing | `tests/test_processing.py`, `tests/test_similarity.py` |
 | `EXT-03` | Section segmentation (skills, experience, education…) | implemented | `app/extractors/sections.py` → `split_sections` | same | §3.3 section-based extraction | `tests/test_sections.py` |
 | `EXT-04` | Profile entity extraction for the auto-filled card | implemented | `app/extractors/regex.py` → `extract_regex_entities`; `app/extractors/profile.py` → `build_profile`, `extract_education_level` | same | §3.3 information extraction | `tests/test_regex.py`, `tests/test_profile.py`, `tests/test_extract_endpoint.py` |
@@ -118,11 +122,32 @@ export function interviewScore(weights, ratings) { ... }
 
 Notation: requirement phrases **J** = {j₁ … jₘ}, resume evidence phrases **E** = {e₁ … eₙ}, embedding function **f**.
 
-### EXT-01 … EXT-04 — Extraction
-1. **EXT-01** Validate the upload (PDF, ≤ 10 MB, has meaningful text). Extract text page by page; `extract_page_text` detects two-column layouts and reads the left column before the right so sentences are not interleaved.
+### EXT-01 … EXT-06 — Extraction
+1. **EXT-01** Validate the upload *(v2, decision 43: a PDF, Word (DOCX), JPG or PNG)* and read it.
+   - **Type:** it comes from the file's first bytes:
+     - `%PDF-`;
+     - `PK\x03\x04` with `word/document.xml` inside;
+     - `FF D8 FF`;
+     - `89 50 4E 47 0D 0A 1A 0A`.
+
+     The extension must name the same type (a renamed file is refused), ≤ 10 MB.
+   - **PDF:** text is read page by page; `extract_page_text` detects two-column layouts and reads the left column before the right, so sentences are not interleaved.
+   - **Text PDFs are read exactly as before 43:** byte-identical text, sections and scores (`tests/test_text_pdf_identity.py` against a snapshot taken before the change).
+   - **Other paths:** a page with no text layer but an image goes to **EXT-05**; a Word file goes to **EXT-06**. Every path then runs the same EXT-02…EXT-04 and MAT steps.
+   - **Source:** `/extract` returns `pdf_text`, `docx` or `ocr`. A PDF with any OCR'd page is `ocr` (owner), with the confidence of the OCR'd pages only.
 2. **EXT-02** Normalize whitespace and standardize spelling variants and spelled-out abbreviations (e.g. "Node js" → "Node.js", "point-of-sale" → "POS") so the same skill is written one way. It runs on the resume (`/extract`) **and** on the job requirements (`/match`). Why the abbreviation rule: the model scores "POS system operation" vs "point-of-sale terminal" only ≈ 0.22 (listed as missing, MAT-05) but vs "POS terminal" ≈ 0.65.
 3. **EXT-03** Split the text into sections by heading (summary, experience, education, skills, certifications…). Matching uses only **skills** and **experience**.
 4. **EXT-04** Extract profile fields to pre-fill the profile card (`app/extractors/profile.py → build_profile`): name, contact, birthdate (→ `YYYY-MM-DD`; numeric dates read as MM/DD/YYYY), gender, height (→ cm; 1 ft = 30.48 cm, 1 in = 2.54 cm), address line (house no./street/barangay before the city), city, province, and **education level** (the highest level found; degree abbreviations and SHS strand names count only inside the education section and never as "MS Office/Word/Excel…"; "Doctor" counts only as "Doctor of …"/"Doctorate"; an in-progress degree counts one level lower; an old-curriculum "High School" counts as `senior_high`, PRD FR-PROF-02). These fields are **never** used in the matching score; they are only used by prescreening after the applicant confirms them.
+5. **EXT-05** *(v2, decision 43)* OCR for a JPG / PNG and for scanned PDF pages.
+   - **Engine:** Tesseract 5 `image_to_data`, English (`eng`, A29), page segmentation mode 3.
+   - **Scanned pages:** a scanned PDF page is first rendered at **300 dpi**. A phone photo is turned upright from its EXIF rotation.
+   - **Words:** each word comes with a confidence 0–100. Layout boxes (`conf = -1`) and blanks are dropped, and the words are joined into lines in Tesseract's (block, paragraph, line) order.
+   - **Low confidence:** `meanConfidence` is the mean over the words; **low-confidence** words are those with `conf < 60` (at most 200 listed, with page and line). The applicant's Capture check highlights them.
+   - **Effect on the score:** scans were refused before 43; their score now depends on how well the scan reads.
+6. **EXT-06** *(v2, decision 43)* Word (DOCX) text is read with Python's standard library (`zipfile` + `xml.etree`).
+   - **Not python-docx:** its lxml dependency was blocked by Windows Application Control on the development machine.
+   - **Order:** the first section's header paragraphs, then the body's paragraphs **and table cells in document order**, one line each. `w:tab` is a space, `w:br` a new line, and blank lines are dropped. A vertically merged cell repeats as an empty cell, so it counts once.
+   - **Safeguards:** at most 500 zip entries; at most 20 MB read from any XML part, whatever size the zip declares; no DTD or entity declarations. Any of these gives a 400 "could not read".
 
 ### MAT-01 — Chunking
 SBERT works best on short phrases, and all-MiniLM-L6-v2 truncates input after 256 word pieces. Comparing a whole resume against a whole job description would also hide *which* requirement matched.
@@ -349,6 +374,9 @@ order: final DESC, then matching DESC, then applied_at ASC, then application_id 
 | Rounding | 2 dp, half-up, computed in exact hundredths (`round2` in `algorithm.py` for MAT-04, on the decimal value like the API; `apps/api/src/domain/round.js` for RANK-02; integer hundredths in `packages/shared/src/scoring.js` for WSM-01 / FIN-01) | `RANK-02`, `WSM-01`, `FIN-01` | same numbers in JS, SQL, and the UI |
 | Probability bands | 80 / 60 / 40 / 20 → ratings 5 / 4 / 3 / 2, else 1 | `WSM-02` | Competency Profile form; informational |
 | Final score weights | 0.5 / 0.5 | `FIN-01` | PRD BR-07 |
+| `LOW_CONFIDENCE` | 60 (an OCR word with confidence < 60 is highlighted as low confidence; at most 200 listed) | `EXT-05` | v2 decision 43 (p2): the applicant checks those words before the review |
+| `OCR_DPI`, language, mode | 300 dpi for scanned PDF pages; Tesseract `eng`, `--psm 3` (automatic page layout) | `EXT-05` | v2 decision 43; English only (A29) |
+| DOCX limits | ≤ 500 zip entries, ≤ 20 MB per XML part, no DTD / entities | `EXT-06` | v2 decision 43 (owner): a hostile or zip-bomb file is refused before it is expanded |
 | Reapply rule default | 1 year from the result date, any failed result, early reapply off (`system_setting` `default_reapply_rule`; per client in `company_reapply_rule`; copied into each vacancy) | `RANK-06` | v2 decision 52 (A3): replaces decision 5's fixed 1 year; months are clamped at month end like Postgres intervals |
 | Location | applicant city ∈ the vacancy's deployment cities (PSGC city / municipality codes); no cities = any location | `RANK-01` | v2 decision 47 (panel p5): applicants outside the client's area are not shortlisted; a hard filter, never a score |
 
@@ -436,6 +464,7 @@ Print `docs/ALGORITHM_CODE.md` (`pnpm algo:snippets`) as the handout.
 | Why are skills taken only from the Skills section? | Decision 26 (Oct 19, 2026): a skill counts when the applicant lists it. A duty line ("Processed cash and issued receipts") is experience evidence and is scored in MAT-03; counting it again as a skill would score the same line twice. Without a Skills heading the whole resume is used (decision 12). |
 | What if the resume has no Skills or Experience heading? | The missing section is replaced by the whole resume text (decision 12), so a resume is never scored 0 just for its layout; a detected section is used as is. |
 | Why no minimum years of experience? | Decision 11: the experience score is how relevant the experience is (`S_exp = R`). Years are shown to HR but never scored, so a long but unrelated work history earns nothing and a short relevant one is not penalized. |
+| Can I upload a Word file or a photo of my resume? | v2 decision 43: yes: a PDF, Word (DOCX), JPG or PNG. Photos and scanned PDFs are read by OCR (Tesseract 5, English), and the Capture check highlights the words it was unsure of before you review the details. A text PDF is read exactly as before. |
 | Does the system use age or gender in scoring? | No. Those are vacancy prescreen conditions set by HR; matching and interview scores never use them. |
 | Can a rejected applicant apply to the same client again? | v2 decision 52: after the vacancy's reapply wait (by default 1 year from the result, as before). Each client can have its own rule (wait, which results count, from the result or the application date), a vacancy may override it, and HR may allow one early reapply with a reason when the rule allows it. The applicant only sees fewer jobs, never which client or why (RANK-06). |
 | How does location work? | v2 decision 47: HR lists the cities the job deploys to; RANK-01 passes only applicants whose address city is one of them (no list = anywhere). It is a yes/no filter like age, so a nearby applicant gets no extra points, and the applicant sees the reason. |

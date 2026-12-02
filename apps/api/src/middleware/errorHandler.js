@@ -19,7 +19,7 @@ export function errorHandler(err, req, res, next) {
   }
   if (err instanceof multer.MulterError) {
     const message =
-      err.code === "LIMIT_FILE_SIZE" ? "The file is larger than 10 MB. Upload a smaller PDF." : "Upload one PDF file.";
+      err.code === "LIMIT_FILE_SIZE" ? "The file is larger than 10 MB. Upload a smaller file." : "Upload one file."; // decision 43: not only PDFs
     return send(res, 400, "VALIDATION_ERROR", message);
   }
   if (err.type === "entity.parse.failed") {

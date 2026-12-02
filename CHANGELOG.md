@@ -16,6 +16,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`f119a32` in this repository's history, Oct 27, 2026). Everything from **[Unreleased]** below downward is v1; v2 changes go in this section.
 
 ### Database
+- Decision 43 (v2, Dec 3, 2026; owner yes): migration `20261206009500_v2_resume_formats.sql` (43's part of #19d).
+  - `resume_extraction.extraction_source` (`pdf_text` default | `docx` | `ocr`, check).
+  - `resume_extraction.ocr_confidence` (jsonb, only with `ocr`, check).
+  - The `resumes` bucket accepts PDF, DOCX, JPG and PNG; `documents` is unchanged.
+  - **Not yet applied:** the owner runs it in the SQL Editor before starting the new API code.
+  - ERD: 2 attributes.
 - Decision 52 (v2, Dec 2, 2026; owner yes): migration `20261206009000_v2_reapply_rules.sql` (#20d; the rest of the old #20 is now #20e).
   - Enums `reapply_wait_unit`, `reapply_scope` and `reapply_counts_from`.
   - `company_reapply_rule` (one per client).
@@ -65,6 +71,15 @@ v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`
   - ERD: entity `email_template`, attribute `notification.email_attempts`.
 
 ### Added
+- Decision 43 (v2, Dec 3, 2026): **resumes as PDF, Word (DOCX), JPG or PNG, with OCR and a Capture check** (p2).
+  - **svc:**
+    - EXT-01 signature validation;
+    - **EXT-05** OCR (Tesseract 5, English, per-word confidence, low < 60; scanned pages at 300 dpi);
+    - **EXT-06** DOCX text (standard library, with size / entry / DTD safeguards);
+    - `/extract` returns `source` and `ocr`; a mixed PDF is `ocr`.
+  - **Dependencies:** pytesseract 0.3.13 and Pillow 13.0.0, plus `apps/svc/requirements.lock.txt`. The Tesseract 5 program is needed for OCR (`TESSERACT_CMD`, optional).
+  - **API:** `uploadResume` checks the 4 types by bytes; `capture` in the parse response; `mime_type` and the extraction source stored; the packet adds an image page for a JPG / PNG and a note page for a DOCX.
+  - **Web:** the **Capture check** in Setup (now Upload → Check your file → Review) and in Replace resume; the resume dropzones take the 4 types.
 - Decision 52 (v2, Dec 2, 2026): **reapply rules** (p9; A3).
   - **System Settings → Reapply rules:** the default and per-client rules: wait, applies to, counts from and early reapply. Edit and Use the default rule both ask first.
   - **Vacancy form "Reapply rule":** "Using the {client} rule", or Override for this vacancy; locked after publishing.
@@ -149,6 +164,8 @@ v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`
   - Nothing new is sent or stored; Part B (API + `consent_record`) comes with decision 42.
 
 ### Changed
+- Decision 43: EXT-01 is renamed "File validation and PDF text extraction". A text PDF gives byte-identical text and identical scores (snapshot test). The svc `extractorVersion` is 1.1.0. Multer's size message no longer says PDF.
+- Decision 43: python-docx (approved) was **not** kept. Its lxml dependency was blocked by Windows Application Control, so DOCX is read with the standard library (owner, Dec 3, 2026).
 - Decision 52: **RANK-06 replaces the fixed 1-year company block (decision 5, superseded)**.
   - `domain/eligibility.js` → `reapplyBlock` (was `atFailedCompany`) is applied with each vacancy's own rule, the same way, in:
     - apply and its re-check;

@@ -123,7 +123,7 @@ describe("My Documents", () => {
     const use = within(dialog).getByRole("button", { name: "Use this resume" });
     expect(use).toBeDisabled(); // nothing read yet
 
-    await user.upload(within(dialog).getByLabelText("Choose a PDF file"), pdf());
+    await user.upload(within(dialog).getByLabelText("Choose your resume file"), pdf());
     expect(await within(dialog).findByText("Juan_2026.pdf is ready")).toBeInTheDocument();
     expect(within(dialog).getByText(/whole resume was used for skills/)).toBeInTheDocument();
     expect(api.post).toHaveBeenCalledWith("/applicant/resume/parse", expect.any(FormData));
@@ -151,7 +151,7 @@ describe("My Documents", () => {
     await user.click(await screen.findByRole("tab", { name: "Resume" }));
     await user.click(await screen.findByRole("button", { name: "Re-upload Resume" }));
     const dialog = await screen.findByRole("dialog", { name: "Replace resume" });
-    await user.upload(within(dialog).getByLabelText("Choose a PDF file"), pdf());
+    await user.upload(within(dialog).getByLabelText("Choose your resume file"), pdf());
     await user.click(await within(dialog).findByRole("button", { name: "Use this resume" }));
     await user.click(within(await screen.findByRole("dialog", { name: "Replace your resume?" })).getByRole("button", { name: "Replace resume" }));
 
@@ -170,7 +170,7 @@ describe("My Documents", () => {
     await user.click(await screen.findByRole("tab", { name: "Resume" }));
     await user.click(await screen.findByRole("button", { name: "Re-upload Resume" }));
     const dialog = await screen.findByRole("dialog", { name: "Replace resume" });
-    await user.upload(within(dialog).getByLabelText("Choose a PDF file"), pdf());
+    await user.upload(within(dialog).getByLabelText("Choose your resume file"), pdf());
     await user.click(await within(dialog).findByRole("button", { name: "Use this resume" }));
     const confirm = await screen.findByRole("dialog", { name: "Replace your resume?" });
     await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
@@ -401,3 +401,50 @@ describe("My Documents", () => {
     });
   });
 });
+
+describe("decision 43: Replace resume shows the Capture check", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    documents = [DIPLOMA, CERT];
+    requests = [];
+    api.get.mockImplementation(async (path) => {
+      if (path === "/applicant/resume") return RESUME;
+      if (path === "/applicant/documents") return documents;
+      if (path === "/applicant/document-requests") return requests;
+      throw new Error(`unexpected ${path}`);
+    });
+  });
+
+  const CAPTURE = {
+    fileName: "Juan_2026.docx", fileSizeBytes: 50_000, mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    source: "docx", pageCount: 2, text: "JUAN DELA CRUZ\nCashier", ocr: null,
+    found: { personalInfo: true, education: true, experience: true, skills: true },
+  };
+
+  it("after reading: the check (no continue button: Use this resume is the dialog's), and Replace file brings the upload back", async () => {
+    api.post.mockImplementation(async (path) => {
+      if (path === "/applicant/resume/parse") return { fileName: "Juan_2026.docx", warnings: [], yearsExperience: 1, capture: CAPTURE };
+      throw new Error(`unexpected ${path}`);
+    });
+    const user = userEvent.setup({ applyAccept: false });
+    renderPage();
+    await user.click(await screen.findByRole("tab", { name: "Resume" }));
+    const row = (await screen.findByText("Juan_Resume.pdf")).closest("tr");
+    await user.click(within(row).getByRole("button", { name: "Re-upload Resume" }));
+    const dialog = await screen.findByRole("dialog", { name: "Replace resume" });
+    expect(within(dialog).getByLabelText("Choose your resume file").getAttribute("accept")).toContain(".docx");
+
+    await user.upload(within(dialog).getByLabelText("Choose your resume file"), new File(["docx"], "Juan_2026.docx"));
+    expect(await within(dialog).findByRole("heading", { name: "Check your file" })).toBeInTheDocument();
+    expect(within(dialog).getByText(/Word document · 2 pages/)).toBeInTheDocument();
+    expect(within(dialog).getByText("Completeness 100%")).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Review extracted details" })).not.toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Use this resume" })).toBeEnabled();
+    expect(within(dialog).queryByLabelText("Choose your resume file")).not.toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: "Replace file" }));
+    expect(within(dialog).getByLabelText("Choose your resume file")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Use this resume" })).toBeDisabled();
+  });
+});
+

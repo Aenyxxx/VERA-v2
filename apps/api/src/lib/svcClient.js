@@ -34,9 +34,9 @@ async function callSvc(path, init, timeoutMs = SVC_TIMEOUT_MS) {
  * @param {Buffer} buffer the uploaded PDF
  * @param {string} filename original file name (only used for the svc's extension check)
  */
-export function extractResume(buffer, filename) {
+export function extractResume(buffer, filename, mime = "application/pdf") {
   const form = new FormData();
-  form.append("file", new Blob([buffer], { type: "application/pdf" }), filename);
+  form.append("file", new Blob([buffer], { type: mime }), filename); // decision 43: PDF, DOCX, JPG or PNG
   return callSvc("/extract", { method: "POST", body: form });
 }
 
