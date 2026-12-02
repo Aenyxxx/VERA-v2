@@ -253,7 +253,35 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 
 ### 47 — Vacancy allowed cities; applicants outside are not shortlisted (reason shown); job list filters by city (p5)
 
-**Current state**: `job_vacancy.deployment_location text` free text (`initial_schema.sql:299`), form field `VacancyForm.jsx:129`; prescreen `apps/api/src/domain/prescreen.js:14-39` (age, gender, education, height; RANK-01); applicant list API `public-vacancies.repository.js:20-23` (search on title only, `features/jobs/api.js:9`, `pages/applicant/Jobs.jsx`).
+**Status: built (Dec 2, 2026).**
+- **Migration:** `20261206007000_v2_vacancy_cities.sql` (#20c, owner yes):
+  - `job_vacancy_city`: `job_vacancy_id` cascade; `city_code` / `province_code` are 10-digit PSGC codes; `city_name` and `province_name` are written by the API from the PSGC data.
+  - Primary key `(job_vacancy_id, city_code)`, index `job_vacancy_city_city_code_idx`, RLS on.
+  - No backfill: older vacancies have no rows, which means **any location**.
+- **Vacancy form:** **Deployment cities (optional)** in Qualifications (prescreen).
+  - Choose a province, then tick cities / municipalities (with search). They show as chips "City of Baliwag, Bulacan", from any number of provinces. None means "Any location".
+  - **Deployment location** follows the chosen cities ("Baliuag, Bulacan"; "A, B, Bulacan"; "A, Bulacan and N more") until HR types their own line.
+  - Locked after publishing like every requirement. Vacancy detail shows the cities, or "Any location".
+  - **Past postings carry their cities. Templates do not** (a template is per job role; cities depend on the client).
+- **RANK-01 location condition:**
+  - The applicant's `city_code` must be in the list. An empty list passes.
+  - A profile without a city code fails a set list, with "Complete your address (city or municipality) in My Profile."
+  - **"Your city or municipality is outside this job's area."** → `prescreen_failed` (applicant pool), named in the notice.
+  - Pool matching (RANK-05), the rematch scan (RANK-04) and both offer accepts use the same RANK-01.
+  - Algorithm docs and regenerated index / snippets updated.
+- **Applicant Job Vacancies (p5):**
+  - A **Filters** card: Province (with counts), City / Municipality (search + checkboxes with counts, "+ N open to any location"), Job role (51), Employment type.
+  - Active-filter chips with ×, **Clear all**, Sort (**Newest first** / Job title A–Z), "N vacancies". Filters live in the URL.
+  - **Default = the applicant's province** (`province=any` = all provinces). Any-location jobs match every location filter (owner) and carry an "Any location" tag.
+  - Owner addition: when the default province has no vacancies, the page says "No open vacancies in {province} right now." It shows "N vacancies in other provinces" when there are any, and a **Show all provinces** button.
+  - Cards show location, employment type, slots and the posted date, never the company.
+  - Job detail warns **"This job is outside your city"**; Apply stays available and the prescreen decides.
+- **API:**
+  - The vacancy body gains `cityCodes` (≤ 50, unique, known PSGC codes, else 400); the city rows are written in the vacancy's transaction. GET and `/:id/copy` return `cities`.
+  - `GET /api/applicant/vacancies` gains `provinceCode`, `cityCodes`, `jobRoleId`, `employmentType` and `sort`; rows add `slotsNeeded` and `anyLocation`; `meta.facets` holds the counts. The detail adds `anyLocation` and `outsideYourCity`.
+- **Not built (61 / cosmetic):** the phone filter sheet with "Show N vacancies", and the "Want jobs closer to home?" tile.
+
+**Current state (before 47)**: `job_vacancy.deployment_location text` free text (`initial_schema.sql:299`), form field `VacancyForm.jsx:129`; prescreen `apps/api/src/domain/prescreen.js:14-39` (age, gender, education, height; RANK-01); applicant list API `public-vacancies.repository.js:20-23` (search on title only, `features/jobs/api.js:9`, `pages/applicant/Jobs.jsx`).
 
 **Changes**
 - Vacancy form: **Deployment cities** multi-select (province → cities; empty = anywhere); `deployment_location` stays as the display line (auto-filled "Baliuag, Bulacan", editable).
@@ -697,10 +725,10 @@ New dependencies to approve: `pytesseract`, `Pillow`, `python-docx` (svc) · `@d
 | 44 Review, versions, diff, flag, recompute | L | yes | 43, 45, 49, 50 |
 | 45 Employment history | M | yes | 43, 44, 49 |
 | 46 PSGC address — **built (Dec 2, 2026)** | M | yes (`20261205006000_v2_applicant_address.sql`) | — |
-| 47 Vacancy cities + location prescreen + job filters | M | yes | 46, 51 |
+| 47 Vacancy cities + location prescreen + job filters — **built (Dec 2, 2026)** | M | yes (`20261206007000_v2_vacancy_cities.sql`) | 46, 51 |
 | 48 Profile photo — **built (Dec 2, 2026)** | S | yes (`20261205005000_v2_applicant_photo.sql`) | 49 |
 | 49 Confirm on every submit + declaration — **Part A and Part B built (Dec 2, 2026)** | M | uses 42's table (Part B) | 42 |
-| 50 Skills bank + alias mapping — **Part A built (Dec 2, 2026); Part B with 44** | L | yes (`20261206000000_v2_skills_bank.sql`; Part B in #20c) | — |
+| 50 Skills bank + alias mapping — **Part A built (Dec 2, 2026); Part B with 44** | L | yes (`20261206000000_v2_skills_bank.sql`; Part B in #20d) | — |
 | 51 Job roles, templates, past postings + System Settings shell — **built (Dec 2, 2026)**; reapply fields with 52 | M | yes (`20261206005000_v2_job_roles_templates.sql`) | 50, 52 |
 | 52 Reapply rules | M | yes | 51 |
 | 53 Google Calendar + Meet + settings | L | yes | 55, 49 |
@@ -729,7 +757,8 @@ Each file needs the owner's yes before it is written; the owner applies it in th
 | 19d | `20261205010000_v2_applicant_data.sql` (planned; sorts after 19a–19c; the photo parts moved to 19b, the address parts to 19c) | enum `data_version_kind`; `applicant.current_data_version_id`; `employment_history`; `employment_gap_note`; `applicant_data_version` (+ v1 backfill); `application.data_version_id`; `resume_extraction.extraction_source, ocr_confidence`; bucket `resumes` mime types | Days 2–5 |
 | 20a | `20261206000000_v2_skills_bank.sql` (**written Dec 2, 2026; owner yes**) | `skill_category`, `skill`, `skill_alias`, `job_vacancy_skill` (decision 50 Part A; no seed rows, no `audit_log`) | Day 3 (50 Part A) |
 | 20b | `20261206005000_v2_job_roles_templates.sql` (**written Dec 2, 2026; owner yes**) | `job_role`, `vacancy_template`, `vacancy_template_skill`; `job_vacancy.job_role_id, created_from_template_id` (decision 51; no reapply columns, no seed rows) | Day 3 (51) |
-| 20c | `20261206010000_v2_vacancy_catalog.sql` (planned; the rest of the old #20, sorts after 20b) | `applicant_skill`, `unmapped_skill_term` (50 Part B); `vacancy_template.reapply_*` (52); `job_vacancy_city`; enums `reapply_wait_unit`, `reapply_scope`, `reapply_counts_from`; `company_reapply_rule`; `job_vacancy.reapply_*` (6 columns, defaults = today's rule); `reapply_exception`; `competency_section.default_weight` (+ backfill A 30 / B 30 / C 40, A32); `competency_rating.competency_label` (+ backfill, then not null); `audit_log` (moved from #18); `system_setting` row `default_reapply_rule` (moved from #18) | Days 3–6 |
+| 20c | `20261206007000_v2_vacancy_cities.sql` (**written Dec 2, 2026; owner yes**) | `job_vacancy_city` (decision 47; no backfill: no rows = any location) | Day 4 (47) |
+| 20d | `20261206010000_v2_vacancy_catalog.sql` (planned; the rest of the old #20, sorts after 20c) | `applicant_skill`, `unmapped_skill_term` (50 Part B); `vacancy_template.reapply_*` (52); enums `reapply_wait_unit`, `reapply_scope`, `reapply_counts_from`; `company_reapply_rule`; `job_vacancy.reapply_*` (6 columns, defaults = today's rule); `reapply_exception`; `competency_section.default_weight` (+ backfill A 30 / B 30 / C 40, A32); `competency_rating.competency_label` (+ backfill, then not null); `audit_log` (moved from #18); `system_setting` row `default_reapply_rule` (moved from #18) | Days 3–6 |
 | 21 | `20261208000000_v2_interviews.sql` | `google_calendar_connection`; `interview_schedule.calendar_event_id, meeting_link_source, calendar_synced_at, reminders_minutes`; `system_setting` rows `calendar_settings`, `interview_default_reminders` (moved from #18) (`saved_report` removed by the cut line, A24) | Day 7 |
 | 22 | `20261208010000_v2_client_accounts.sql` | `company_user`; `company.requires_client_approval`; enum `client_approval_status`; `job_vacancy.client_approval_status, client_approval_requested_at, client_approved_at, client_approved_by, client_rejection_reason` (needs #17 committed) | Day 8 |
 
@@ -744,7 +773,7 @@ Each day = one or more tasks (plan → approval → build → tests → lint →
 | 1 | **Foundations**: 60 full width; 61 shell part (bottom tab bar, sheet variant of ConfirmDialog, `100dvh`); 49 shared `useConfirmedSubmit` + `DeclarationDialog` and the confirm on every existing form; 55 core (outbox in `notify()`, Gmail SMTP mailer via nodemailer (A7), worker, footer, templates seeded) | #18 |
 | 2 | 41 + 42 sign-up wizard, OTP, consent evidence (**built Dec 2, 2026**, with 49 Part B); 48 profile photo (**built Dec 2, 2026**); 46 PSGC address (data files + geo API + form; **built Dec 2, 2026**) | #19a, #19b, #19c (written), #19d |
 | 3 | 50 skills bank (+ MAT-06 mapping, import; **Part A built Dec 2, 2026**, MAT-06 with 44); 51 job roles + templates + past postings; settings page shell (tabs) (**built Dec 2, 2026**) | #20a, #20b (written), #20c |
-| 4 | 47 vacancy cities + RANK-01 location + applicant job filters; 52 reapply rules (RANK-06, settings tab, vacancy fields, early reapply) | — |
+| 4 | 47 vacancy cities + RANK-01 location + applicant job filters (**built Dec 2, 2026**); 52 reapply rules (RANK-06, settings tab, vacancy fields, early reapply) | #20c (written), #20d |
 | 5 | 43 svc multi-format extraction (EXT-05 OCR, EXT-06 DOCX) + capture check screen (OCR moves to Day 9 morning if the Tesseract setup slips, A24); 45 svc work-history extraction (EXT-07) | — |
 | 6 | 44 review extracted data, versions, diff, HR resume history, recompute before interview; 45 employment history page | — |
 | 7 | 53 Google Calendar (OAuth, settings tab, schedule page, Meet, .ics, reschedule sync, dashboard Join); 55 templates tab + email log; 54 competency profile page | #21 |

@@ -514,3 +514,95 @@ describe("decision 51: job role and Save as a new template", () => {
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("Weights must total 100%; now 0%");
   });
 });
+
+describe("decision 47: deployment cities", () => {
+  const BULACAN = "0301400000";
+  const BALIWAG = "0301402000";
+  const MALOLOS = "0301410000";
+
+  beforeEach(() => {
+    api.get.mockImplementation(async (path) => {
+      if (path === "/geo/provinces") return [{ code: BULACAN, name: "Bulacan" }, { code: "0305400000", name: "Pampanga" }];
+      if (path === `/geo/provinces/${BULACAN}/cities`) return [{ code: BALIWAG, name: "City of Baliwag" }, { code: MALOLOS, name: "City of Malolos" }];
+      if (path === "/admin/skill-categories") return CATEGORIES;
+      return undefined;
+    });
+  });
+
+  async function pickCities(user, ...names) {
+    await user.selectOptions(await screen.findByLabelText("Deployment cities (optional)"), BULACAN);
+    for (const name of names) await user.click(await screen.findByRole("checkbox", { name }));
+  }
+
+  it("province → cities: chips, the Deployment location follows, and the payload sends the codes", async () => {
+    const { user, onSubmit } = renderForm();
+    await fillCashier(user);
+    expect(screen.getByText("Any location: applicants from anywhere can pass the prescreen.")).toBeInTheDocument();
+    await pickCities(user, "City of Baliwag");
+    expect(within(screen.getByRole("list", { name: "Deployment cities" })).getByText("City of Baliwag, Bulacan")).toBeInTheDocument();
+    expect(screen.getByLabelText("Deployment location")).toHaveValue("City of Baliwag, Bulacan");
+    await user.click(screen.getByRole("checkbox", { name: "City of Malolos" }));
+    expect(screen.getByLabelText("Deployment location")).toHaveValue("City of Baliwag, City of Malolos, Bulacan");
+
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+    expect(onSubmit.mock.calls[0][0].cityCodes).toEqual([BALIWAG, MALOLOS]);
+    expect(onSubmit.mock.calls[0][0]).not.toHaveProperty("cities");
+  });
+
+  it("a Deployment location HR typed is kept; a chip × removes the city", async () => {
+    const { user, onSubmit } = renderForm();
+    await fillCashier(user);
+    await set(user, "Deployment location", "Baliuag town proper");
+    await pickCities(user, "City of Baliwag");
+    expect(screen.getByLabelText("Deployment location")).toHaveValue("Baliuag town proper");
+    await user.click(screen.getByRole("button", { name: "Remove City of Baliwag, Bulacan" }));
+    expect(screen.queryByRole("list", { name: "Deployment cities" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ cityCodes: [], deploymentLocation: "Baliuag town proper" });
+  });
+
+  it("a draft starts with its cities; an API error on a code shows at the picker", async () => {
+    const vacancy = {
+      companyId: "co-1", jobRoleId: "r1", jobRoleName: "Cashier", jobTitle: "Cashier", jobDescription: "x", keyResponsibilities: "x",
+      deploymentLocation: "City of Baliwag, Bulacan", employmentType: "", requiredSkills: "Cash handling", skillsLinked: true,
+      skills: [{ skillId: "s1", name: "Cash handling", isActive: true }],
+      cities: [{ cityCode: BALIWAG, cityName: "City of Baliwag", provinceCode: BULACAN, provinceName: "Bulacan" }],
+      experienceRequirement: null, minAge: null, maxAge: null, genderRequirement: "any", minEducationLevel: null, minHeightCm: null,
+      slotsNeeded: 2, applicationCap: 16, endorsementCount: 3, matchingThreshold: 40, passingScore: 75, sectionWeights: [],
+    };
+    const { ApiError } = await import("@/lib/apiClient");
+    const onSubmit = vi.fn(async () => {
+      throw new ApiError(400, "VALIDATION_ERROR", "Invalid request", [{ path: "cityCodes.0", message: "Choose cities from the list" }]);
+    });
+    const user = userEvent.setup({ delay: null });
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <VacancyForm mode="draft" vacancy={vacancy} defaults={DEFAULTS} rubric={RUBRIC} companies={COMPANIES} jobRoles={ROLES} onSubmit={onSubmit} />
+      </QueryClientProvider>,
+    );
+    expect(within(screen.getByRole("list", { name: "Deployment cities" })).getByText("City of Baliwag, Bulacan")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    expect(await screen.findByText("Choose cities from the list")).toBeInTheDocument();
+    expect(onSubmit.mock.calls[0][0].cityCodes).toEqual([BALIWAG]);
+  });
+
+  it("published: the cities are shown, not editable, and never sent", async () => {
+    const vacancy = {
+      companyId: "co-1", jobTitle: "Cashier", jobDescription: "x", keyResponsibilities: "x", deploymentLocation: "Baliwag",
+      employmentType: "", requiredSkills: "Cash handling", skills: [], skillsLinked: false, experienceRequirement: null,
+      cities: [{ cityCode: BALIWAG, cityName: "City of Baliwag", provinceCode: BULACAN, provinceName: "Bulacan" }],
+      minAge: null, maxAge: null, genderRequirement: "any", minEducationLevel: null, minHeightCm: null, slotsNeeded: 2,
+      applicationCap: 16, endorsementCount: 3, matchingThreshold: 40, passingScore: 75,
+      sectionWeights: RUBRIC.map((s) => ({ sectionCode: s.sectionCode, weight: 0 })),
+    };
+    const { user, onSubmit } = renderForm({ mode: "published", vacancy });
+    expect(screen.queryByLabelText("Deployment cities (optional)")).not.toBeInTheDocument();
+    expect(screen.getByText("City of Baliwag, Bulacan")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+    expect(onSubmit.mock.calls[0][0]).not.toHaveProperty("cityCodes");
+  });
+});

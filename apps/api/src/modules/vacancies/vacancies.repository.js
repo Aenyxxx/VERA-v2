@@ -225,6 +225,30 @@ export async function replaceVacancySkills(client, vacancyId, skillIds) {
   }
 }
 
+/** Decision 47: the vacancy's deployment cities by province, then city ([] = anywhere). */
+export async function listVacancyCities(vacancyId, db = pool) {
+  const { rows } = await db.query(
+    `select city_code as "cityCode", city_name as "cityName", province_code as "provinceCode", province_name as "provinceName"
+       from public.job_vacancy_city
+      where job_vacancy_id = $1
+      order by province_name, city_name`,
+    [vacancyId],
+  );
+  return rows;
+}
+
+/** Decision 47: replace the vacancy's deployment cities (codes and the PSGC names). */
+export async function replaceVacancyCities(client, vacancyId, cities) {
+  await client.query("delete from public.job_vacancy_city where job_vacancy_id = $1", [vacancyId]);
+  for (const c of cities) {
+    await client.query(
+      `insert into public.job_vacancy_city (job_vacancy_id, city_code, city_name, province_code, province_name)
+       values ($1, $2, $3, $4, $5)`,
+      [vacancyId, c.cityCode, c.cityName, c.provinceCode, c.provinceName],
+    );
+  }
+}
+
 /** Replace the section weights; the deferred trigger checks total = 0 or 100 at commit. */
 export async function replaceSectionWeights(client, vacancyId, sectionWeights) {
   await client.query("delete from public.job_section_weight where job_vacancy_id = $1", [vacancyId]);

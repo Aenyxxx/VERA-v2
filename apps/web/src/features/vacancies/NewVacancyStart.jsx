@@ -126,6 +126,8 @@ function previewFields(start, jobRoles) {
     ["Experience requirement", start.experienceRequirement],
     ["Minimum education", start.minEducationLevel ? EDUCATION_LEVEL_LABELS[start.minEducationLevel] : ""],
     ["Competency weights", weights.length > 0 ? weights.map((w) => `${w.sectionCode} ${w.weight}%`).join(" · ") : ""],
+    // decision 47: a past posting carries its deployment cities (a template has none)
+    ...(start.cities?.length ? [["Deployment cities", start.cities.map((c) => `${c.cityName}, ${c.provinceName}`).join(" · ")]] : []),
   ];
 }
 

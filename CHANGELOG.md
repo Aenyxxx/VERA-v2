@@ -16,6 +16,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`f119a32` in this repository's history, Oct 27, 2026). Everything from **[Unreleased]** below downward is v1; v2 changes go in this section.
 
 ### Database
+- Decision 47 (v2, Dec 2, 2026; owner yes): migration `20261206007000_v2_vacancy_cities.sql` (#20c; the rest of the old #20 is now #20d).
+  - New table `job_vacancy_city` (PSGC city / province codes with their names, cascade with the vacancy, index on `city_code`, RLS on). No backfill: no rows = any location.
+  - **Not yet applied:** the owner runs it in the SQL Editor before starting the new API code.
+  - ERD: 1 new entity.
 - Decision 51 (v2, Dec 2, 2026; owner yes): migration `20261206005000_v2_job_roles_templates.sql` (#20b; the rest of the old #20 is now #20c).
   - New tables:
     - `job_role` (name unique ignoring case, active / inactive);
@@ -51,6 +55,19 @@ v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`
   - ERD: entity `email_template`, attribute `notification.email_attempts`.
 
 ### Added
+- Decision 47 (v2, Dec 2, 2026): **deployment cities and job filters** (p5, A9).
+  - Vacancy form **Deployment cities** (province → cities; none = any location; locked after publishing). The deployment location line follows them until HR types their own. Vacancy detail lists them; past postings copy them.
+  - Applicant **Job Vacancies**:
+    - a Filters card (province, city / municipality with counts, job role, employment type), chips, Clear all and Sort;
+    - it starts on the applicant's province; any-location jobs match every location filter;
+    - an empty own province shows "No open vacancies in {province} right now.", "N vacancies in other provinces" and **Show all provinces**;
+    - cards show slots and the posted date.
+  - Job detail **"This job is outside your city"** warning.
+  - **API:**
+    - `cityCodes` on the vacancy body;
+    - `cities` on GET and copy;
+    - `GET /api/applicant/vacancies` takes `provinceCode`, `cityCodes`, `jobRoleId`, `employmentType` and `sort`, and returns `meta.facets` (still no company fields);
+    - the detail adds `anyLocation` and `outsideYourCity`.
 - Decision 51 (v2, Dec 2, 2026): **job roles, vacancy templates and past postings** (p14), and the **System Settings** page (p8; A14).
   - **System Settings** `/admin/settings` (HR and admin; the last nav item, after Recruitment Reports). Only the **Job roles and skills** tab, with:
     - the **Job roles** card: add, rename, deactivate / activate (each asks first; no delete);
@@ -112,6 +129,7 @@ v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`
   - Nothing new is sent or stored; Part B (API + `consent_record`) comes with decision 42.
 
 ### Changed
+- Decision 47: **RANK-01 gains the location condition**. An applicant whose city / municipality is not among a vacancy's deployment cities is `prescreen_failed` with "Your city or municipality is outside this job's area." Pool invitations (RANK-05) and rematch offers (RANK-04) skip them the same way. A vacancy without cities accepts anyone, and scores are unchanged. Docs: ALGORITHM.md registry, §4, §5, §8; INDEX and CODE regenerated.
 - Decision 51: Recruitment Reports is no longer the last nav item. **System Settings** comes after it (owner). Decision 34's nav test is updated.
 - Decision 51: the Skills Bank refuses to delete a skill a vacancy template uses ("used by N vacancies and M templates"); it can only be deactivated.
 - Decision 42, owner change 2 (v2, Dec 2, 2026): the sign-up form asks only **email and password** (as v1; names and contact number are entered in Setup, contact number still required on save). The metadata carries only the consent evidence (no `full_name`, `first_name`, `last_name`, `mobile`; `user_account.full_name` stays null as in v1). Setup no longer pre-fills from sign-up. Web only; no API / DB / trigger / DFD change.

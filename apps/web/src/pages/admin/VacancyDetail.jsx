@@ -57,6 +57,10 @@ function Details({ v }) {
           <Item label="Company">{v.companyName}</Item>
           <Item label="Job role">{v.jobRoleName}</Item>
           <Item label="Deployment location">{v.deploymentLocation}</Item>
+          <Item label="Deployment cities">
+            {/* decision 47: the prescreen location condition; none = any location */}
+            {(v.cities ?? []).length > 0 ? v.cities.map((c) => `${c.cityName}, ${c.provinceName}`).join(" · ") : "Any location"}
+          </Item>
           <Item label="Employment type">{v.employmentType}</Item>
           <Item label="Posted">{v.postedAt && formatDateTime(v.postedAt)}</Item>
           <div className="sm:col-span-2">

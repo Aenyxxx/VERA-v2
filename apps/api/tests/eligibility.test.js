@@ -9,7 +9,7 @@ const { pool } = await import("../src/db/pool.js");
 const { atFailedCompany, COMPANY_BLOCK_YEARS, FAILED_STATUSES, notAtFailedCompany } = await import("../src/domain/eligibility.js");
 const { isAtFailedCompany } = await import("../src/modules/applications/applications.repository.js");
 const { listRematchVacancies } = await import("../src/modules/rematch/rematch.repository.js");
-const { findOpenVacancy, listOpenVacancies } = await import("../src/modules/public-vacancies/public-vacancies.repository.js");
+const { findOpenVacancy, listJobFacets, listOpenVacancies } = await import("../src/modules/public-vacancies/public-vacancies.repository.js");
 
 const WINDOW = "fa.status_changed_at > now() - make_interval(years => 1)";
 const flat = (sql) => sql.replace(/\s+/g, " ").trim();
@@ -21,7 +21,8 @@ beforeEach(() => {
   queries = [];
   pool.query.mockImplementation(async (sql, params) => {
     queries.push({ sql: flat(sql), params });
-    return { rows: sql.includes("count(*)::int as total") ? [{ total: 0 }] : [] };
+    // the totals (count(*)::int as total) and, decision 47, the filter-count totals (as "total")
+    return { rows: /count\(\*\)::int as "?total/.test(sql) ? [{ total: 0, anyLocation: 0 }] : [] };
   });
 });
 
@@ -61,10 +62,11 @@ describe("every caller uses the 1-year rule", () => {
     expect(queries[0].sql).not.toMatch(/min_years/); // decision 11
   });
 
-  it("applicant job list and count, and job detail", async () => {
+  it("applicant job list and count, the filter counts (decision 47), and job detail", async () => {
     await listOpenVacancies({ search: "", page: 1, pageSize: 20, openStatus: "open", userId: USER });
+    await listJobFacets({ openStatus: "open", userId: USER, provinceCode: "0301400000" });
     await findOpenVacancy("v-1", "open", USER);
-    expect(queries).toHaveLength(3);
+    expect(queries).toHaveLength(8); // list, count, 5 count queries, detail
     for (const { sql } of queries) {
       expect(sql).toContain("not exists ( select 1 from public.application fa");
       expect(sql).toContain(WINDOW);

@@ -80,6 +80,7 @@ let roles; // decision 51: job_role_id → { isActive }
 let vacancyRole; // decision 51: the vacancy's current job role (draft edit keeps an inactive one)
 let templates; // decision 51: vacancy_template_id → { isActive }
 let copyRow; // decision 51: findVacancyCopy row (null = unknown vacancy)
+let storedCities; // decision 47: job_vacancy_city rows of the vacancy
 
 /** findSkillsForVacancy, answered from BANK (same query through the pool on create and the client on edit). */
 const skillRows = (params) => ({
@@ -98,6 +99,7 @@ beforeEach(() => {
   linked = [];
   roles = { [ROLE_ID]: { isActive: true }, [OTHER_ROLE]: { isActive: false } };
   vacancyRole = null;
+  storedCities = [];
   templates = { [TEMPLATE_ID]: { isActive: true } };
   copyRow = {
     jobRoleId: ROLE_ID, jobTitle: "Cashier", jobDescription: CASHIER.jobDescription, keyResponsibilities: CASHIER.keyResponsibilities,
@@ -119,6 +121,7 @@ beforeEach(() => {
       return { rows: t ? [{ templateId: params[0], isActive: t.isActive, sectionWeights: { A: 30, B: 30, C: 40 } }] : [] };
     }
     if (sql.includes('as "jobRoleId", v.job_title as "jobTitle"')) return { rows: copyRow ? [copyRow] : [] };
+    if (sql.includes("from public.job_vacancy_city")) return { rows: storedCities }; // decision 47
     if (sql.includes("from public.job_vacancy_skill j") && sql.includes("order by j.sort_order")) {
       return { rows: linked.map((id) => ({ skillId: id, name: BANK[id], isActive: !inactive.includes(id) })) };
     }
@@ -801,6 +804,7 @@ describe("decision 51: job role, template and past postings", () => {
         { skillId: skill(2), name: "POS system operation", isActive: true },
         { skillId: skill(1), name: "Cash handling", isActive: true },
       ],
+      cities: [], // decision 47: the posting's deployment cities (none = anywhere)
     });
     for (const key of [
       "companyId", "companyName", "slotsNeeded", "status", "applicationCap", "endorsementCount", "matchingThreshold",
@@ -822,5 +826,67 @@ describe("decision 51: job role, template and past postings", () => {
     role = "applicant";
     expect((await as("get", "/api/admin/vacancies/past-postings")).status).toBe(403);
     expect((await as("get", `/api/admin/vacancies/${VACANCY_ID}/copy`)).status).toBe(403);
+  });
+});
+
+describe("decision 47: deployment cities", () => {
+  // tests/fixtures/psgc: City of Baliwag and City of Malolos (Bulacan), Angeles City (Pampanga)
+  const BALIWAG = "0301402000";
+  const ANGELES = "0330100000";
+  const cityInserts = () => txSql().filter((q) => q.sql.startsWith("insert into public.job_vacancy_city"));
+
+  it("create: the cities are stored with their PSGC names and geographic province, in the vacancy's transaction", async () => {
+    const res = await as("post", "/api/admin/vacancies").send({ ...CASHIER, cityCodes: [BALIWAG, ANGELES] });
+    expect(res.status).toBe(201);
+    expect(withTransaction).toHaveBeenCalledOnce();
+    const sql = txSql();
+    const clear = sql.findIndex((q) => q.sql.startsWith("delete from public.job_vacancy_city"));
+    expect(clear).toBeGreaterThan(0); // after the vacancy insert
+    expect(cityInserts().map((q) => q.params)).toEqual([
+      [VACANCY_ID, BALIWAG, "City of Baliwag", "0301400000", "Bulacan"],
+      [VACANCY_ID, ANGELES, "Angeles City", "0305400000", "Pampanga"],
+    ]);
+  });
+
+  it("no cities = anywhere: the list is cleared and nothing inserted", async () => {
+    expect((await as("post", "/api/admin/vacancies").send(CASHIER)).status).toBe(201);
+    expect(txSql().some((q) => q.sql.startsWith("delete from public.job_vacancy_city"))).toBe(true);
+    expect(cityInserts()).toEqual([]);
+  });
+
+  it.each([
+    ["an unknown code", ["0999999999"], "cityCodes", "Choose cities from the list"],
+    ["a malformed code", ["12345"], "cityCodes.0", "Choose cities from the list"],
+    ["the same city twice", [BALIWAG, BALIWAG], "cityCodes", "Each city can be chosen once"],
+    ["more than 50 cities", Array.from({ length: 51 }, (_, i) => String(1000000000 + i)), "cityCodes", "At most 50 cities"],
+  ])("refuses %s (400 at cityCodes, nothing written)", async (_label, cityCodes, path, message) => {
+    const res = await as("post", "/api/admin/vacancies").send({ ...CASHIER, cityCodes });
+    expect(res.status).toBe(400);
+    expect(res.body.error.details).toContainEqual({ path, message });
+    expect(withTransaction).not.toHaveBeenCalled();
+  });
+
+  it("draft edit replaces the cities inside the transaction, after the vacancy lock", async () => {
+    const res = await as("patch", `/api/admin/vacancies/${VACANCY_ID}`).send({ ...CASHIER, cityCodes: [ANGELES] });
+    expect(res.status).toBe(200);
+    const sql = txSql();
+    expect(sql[0].sql).toMatch(/for update$/);
+    expect(cityInserts().map((q) => q.params.slice(1, 3))).toEqual([[ANGELES, "Angeles City"]]);
+  });
+
+  it("after publishing the cities are locked like the other requirements (422)", async () => {
+    locked.status = "open";
+    const res = await as("patch", `/api/admin/vacancies/${VACANCY_ID}`).send({ jobTitle: "Cashier", cityCodes: [BALIWAG] });
+    expect(res.status).toBe(422);
+    expect(res.body.error.details).toEqual([{ path: "cityCodes", message: "Locked after publishing" }]);
+    expect(cityInserts()).toEqual([]);
+  });
+
+  it("GET and the past-posting copy return the cities", async () => {
+    storedCities = [{ cityCode: BALIWAG, cityName: "City of Baliwag", provinceCode: "0301400000", provinceName: "Bulacan" }];
+    expect((await as("get", `/api/admin/vacancies/${VACANCY_ID}`)).body.data.cities).toEqual(storedCities);
+    expect((await as("get", `/api/admin/vacancies/${VACANCY_ID}/copy`)).body.data.cities).toEqual(storedCities);
+    const read = poolQueries.find((q) => q.sql.includes("from public.job_vacancy_city"));
+    expect(read.sql).toContain("order by province_name, city_name");
   });
 });

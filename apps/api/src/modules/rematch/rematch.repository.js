@@ -62,7 +62,7 @@ export async function findPendingOffer(talentPoolId, db = pool) {
  * Open vacancies the applicant may be rematched to (BR-23): open; not at a company where the applicant has a failed
  * application within 1 year (covers the not_hired company, BR-19, decision 5); endorsement not full (notified + confirmed + endorsed <
  * endorsement count); never applied there (BR-14); never offered from this pool entry (declined / expired skipped).
- * Prescreen and matching inputs included (internal only).
+ * Prescreen and matching inputs included (internal only); decision 47: cityCodes for the RANK-01 location condition.
  */
 export async function listRematchVacancies({ applicantId, userId, talentPoolId }, db = pool) {
   const { rows } = await db.query(
@@ -71,7 +71,9 @@ export async function listRematchVacancies({ applicantId, userId, talentPoolId }
             v.min_age as "minAge", v.max_age as "maxAge",
             v.gender_requirement as "genderRequirement", v.min_education_level as "minEducationLevel",
             v.min_height_cm::float as "minHeightCm", v.matching_threshold::float as "matchingThreshold",
-            v.passing_score::float as "passingScore"
+            v.passing_score::float as "passingScore",
+            array(select vc.city_code from public.job_vacancy_city vc
+                        where vc.job_vacancy_id = v.job_vacancy_id order by vc.city_code) as "cityCodes"
        from public.job_vacancy v
        join public.company c on c.company_id = v.company_id
       where v.status = $1::public.vacancy_status

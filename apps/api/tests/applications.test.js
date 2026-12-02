@@ -226,6 +226,34 @@ describe("POST /api/applicant/applications", () => {
     expect(txCalls).toEqual([]);
   });
 
+  it("decision 47: a city outside the vacancy's deployment cities → prescreen_failed with the location reason, no svc call", async () => {
+    vacancyRow.cityCodes = ["0301402000"];
+    applicantRow.cityCode = "0301410000";
+    const res = await post();
+
+    expect(res.status).toBe(201);
+    expect(res.body.data).toMatchObject({ status: "prescreen_failed", failedConditions: ["Your city or municipality is outside this job's area."] });
+    expect(matchResume).not.toHaveBeenCalled();
+    const [insert] = txSql("insert into public.application ");
+    expect(insert.params[4]).toBe("prescreen_failed");
+    expect(insert.params[5]).toBe("Your city or municipality is outside this job's area.");
+    const [notice] = txSql("insert into public.notification");
+    expect(notice.params[4]).toContain("You do not meet this job's requirements: Your city or municipality is outside this job's area.");
+    // the inputs come from the SQL: the applicant's city code and the vacancy's deployment cities
+    const sqls = pool.query.mock.calls.map(([sql]) => sql.replace(/\s+/g, " "));
+    expect(sqls.some((s) => s.includes('a.city_code as "cityCode"') && s.includes("from public.v_applicant_profile p"))).toBe(true);
+    expect(sqls.some((s) => s.includes('from public.job_vacancy_city vc where vc.job_vacancy_id = v.job_vacancy_id order by vc.city_code) as "cityCodes"'))).toBe(true);
+  });
+
+  it("decision 47: a city among the deployment cities passes the prescreen and is matched", async () => {
+    vacancyRow.cityCodes = ["0301402000"];
+    applicantRow.cityCode = "0301402000";
+    const res = await post();
+    expect(res.status).toBe(201);
+    expect(res.body.data.status).not.toBe("prescreen_failed");
+    expect(matchResume).toHaveBeenCalledOnce();
+  });
+
   it("TC-30: prescreen fails on age → prescreen_failed, no svc call, the notification names the condition", async () => {
     applicantRow.age = 40;
     const res = await post();

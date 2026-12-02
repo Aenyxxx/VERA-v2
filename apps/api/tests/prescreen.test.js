@@ -75,3 +75,37 @@ describe("prescreen (RANK-01)", () => {
     ]);
   });
 });
+
+describe("prescreen location (RANK-01, decision 47)", () => {
+  const BALIWAG = "0301402000"; // City of Baliwag, Bulacan
+  const MALOLOS = "0301410000"; // City of Malolos, Bulacan
+  const IN_BALIWAG = { ...CASHIER, cityCodes: [BALIWAG, "0330100000"] };
+
+  it("passes an applicant whose city is one of the deployment cities", () => {
+    expect(prescreen({ ...A1, cityCode: BALIWAG }, IN_BALIWAG)).toEqual({ passed: true, failedConditions: [] });
+  });
+
+  it("fails an applicant outside the deployment cities and names the location", () => {
+    expect(prescreen({ ...A1, cityCode: MALOLOS }, IN_BALIWAG)).toEqual({
+      passed: false,
+      failedConditions: [{ condition: "location", message: "Your city or municipality is outside this job's area." }],
+    });
+  });
+
+  it("no deployment cities (empty or not given) = anywhere: always passes", () => {
+    expect(prescreen({ ...A1, cityCode: MALOLOS }, { ...CASHIER, cityCodes: [] }).passed).toBe(true);
+    expect(prescreen({ ...A1, cityCode: MALOLOS }, CASHIER).passed).toBe(true);
+    expect(prescreen({ ...A1, cityCode: null }, { ...CASHIER, cityCodes: [] }).passed).toBe(true);
+  });
+
+  it("a profile without a city code fails only when the vacancy lists cities, and is told to complete the address", () => {
+    expect(prescreen({ ...A1, cityCode: null }, IN_BALIWAG).failedConditions).toEqual([
+      { condition: "location", message: "Complete your address (city or municipality) in My Profile." },
+    ]);
+    expect(prescreen({ ...A1 }, IN_BALIWAG).failedConditions[0].condition).toBe("location"); // cityCode missing
+  });
+
+  it("location is reported together with the other unmet conditions, last", () => {
+    expect(conditions(prescreen({ ...A1, age: 40, cityCode: MALOLOS }, IN_BALIWAG))).toEqual(["age", "location"]);
+  });
+});

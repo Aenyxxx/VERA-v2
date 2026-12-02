@@ -1,72 +1,208 @@
-import { AlertCircle, BriefcaseBusiness, Search, SearchX } from "lucide-react";
+import { AlertCircle, BriefcaseBusiness, MapPin, Search, SearchX } from "lucide-react";
 import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 
+import { Chip } from "@/components/shared/Chip";
 import { EmptyState } from "@/components/shared/EmptyState";
+import { SELECT_CLASS } from "@/components/shared/fieldClasses";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useBlockingApplication } from "@/features/applications/api";
 import { OngoingApplicationNotice } from "@/features/applications/OngoingApplicationNotice";
+import { useCities, useProvinces } from "@/features/geo/api";
 import { useJobs } from "@/features/jobs/api";
 import { JobCard } from "@/features/jobs/JobCard";
+import { JobFilters } from "@/features/jobs/JobFilters";
+import { useProfile } from "@/features/profile/api";
 import { useDebounce } from "@/hooks/useDebounce";
 
+const ANY = "any";
+const SORTS = { newest: "Newest first", title: "Job title (A–Z)" };
+const vacancies = (n) => `${n} ${n === 1 ? "vacancy" : "vacancies"}`;
+
 /**
- * Applicant Job Vacancies (FR-VAC-04): open jobs only, agency-branded, 2-column cards. Vacancies of companies
- * where the applicant failed never arrive from the API (BR-19). While an application is ongoing, a notice says
- * why Apply is unavailable (BR-17).
+ * Applicant Job Vacancies (FR-VAC-04): open jobs only, agency-branded, never the company (A2, rule 4). Vacancies of
+ * companies where the applicant failed never arrive from the API (BR-19). While an application is ongoing, a notice
+ * says why Apply is unavailable (BR-17).
+ * Decision 47 (p5): a Filters card (province, city / municipality with counts, job role, employment type), filter
+ * chips with Clear all, and Sort; the filters live in the URL. With no province in the URL the applicant's own
+ * province is the default (`province=any` = all provinces). Jobs open to any location match every location filter.
  */
 export default function Jobs() {
+  const [params, setParams] = useSearchParams();
   const [search, setSearch] = useState("");
   const debouncedSearch = useDebounce(search.trim());
-  const jobs = useJobs(debouncedSearch);
+  const profile = useProfile();
+  const provinces = useProvinces();
+
+  const provinceParam = params.get("province");
+  const usingDefault = provinceParam === null;
+  const filters = {
+    provinceCode: usingDefault ? (profile.data?.provinceCode ?? "") : provinceParam === ANY ? "" : provinceParam,
+    cityCodes: params.getAll("city"),
+    jobRoleId: params.get("role") ?? "",
+    employmentType: params.get("type") ?? "",
+  };
+  const sort = SORTS[params.get("sort")] ? params.get("sort") : "newest";
+  const jobs = useJobs({ search: debouncedSearch, ...filters, sort }, !profile.isPending); // the default needs the profile
+  const cities = useCities(filters.provinceCode);
   const rows = jobs.data?.data ?? [];
+  const facets = jobs.data?.meta?.facets;
   const { blocking } = useBlockingApplication();
+
+  function update(changes) {
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if ("provinceCode" in changes) next.set("province", changes.provinceCode || ANY);
+        if ("cityCodes" in changes) {
+          next.delete("city");
+          for (const code of changes.cityCodes) next.append("city", code);
+        }
+        for (const [key, param] of [["jobRoleId", "role"], ["employmentType", "type"]]) {
+          if (!(key in changes)) continue;
+          if (changes[key]) next.set(param, changes[key]);
+          else next.delete(param);
+        }
+        if ("sort" in changes) next.set("sort", changes.sort);
+        return next;
+      },
+      { replace: true },
+    );
+  }
+  const clearAll = () => update({ provinceCode: "", cityCodes: [], jobRoleId: "", employmentType: "" });
+
+  const provinceName = provinces.data?.find((p) => p.code === filters.provinceCode)?.name ?? "your province";
+  const cityName = (code) => cities.data?.find((c) => c.code === code)?.name ?? facets?.cities?.find((c) => c.code === code)?.name ?? code;
+  const chips = [
+    filters.provinceCode && { key: "province", label: provinceName, remove: () => update({ provinceCode: "", cityCodes: [] }) },
+    ...filters.cityCodes.map((code) => ({
+      key: `city-${code}`,
+      label: cityName(code),
+      remove: () => update({ cityCodes: filters.cityCodes.filter((c) => c !== code) }),
+    })),
+    filters.jobRoleId && {
+      key: "role",
+      label: facets?.jobRoles?.find((r) => r.jobRoleId === filters.jobRoleId)?.name ?? "Job role",
+      remove: () => update({ jobRoleId: "" }),
+    },
+    filters.employmentType && { key: "type", label: filters.employmentType, remove: () => update({ employmentType: "" }) },
+  ].filter(Boolean);
+  const otherFilters = filters.cityCodes.length > 0 || filters.jobRoleId || filters.employmentType;
+
+  function emptyState() {
+    if (debouncedSearch) return <EmptyState icon={SearchX} title="No matches" description="Try a different job title." />;
+    // Owner (decision 47): the default province has nothing open → offer every province
+    if (usingDefault && filters.provinceCode && !otherFilters) {
+      const elsewhere = facets?.total ?? 0;
+      return (
+        <EmptyState
+          icon={MapPin}
+          title={`No open vacancies in ${provinceName} right now.`}
+          description={elsewhere > 0 ? `${vacancies(elsewhere)} in other provinces` : undefined}
+          action={<Button onClick={() => update({ provinceCode: "" })}>Show all provinces</Button>}
+        />
+      );
+    }
+    if (chips.length > 0) {
+      return (
+        <EmptyState
+          icon={SearchX}
+          title="No matches"
+          description="No open job fits these filters."
+          action={
+            <Button variant="secondary" onClick={clearAll}>
+              Clear all
+            </Button>
+          }
+        />
+      );
+    }
+    return <EmptyState icon={BriefcaseBusiness} title="No open jobs right now" description="Check again soon; new jobs are posted regularly." />;
+  }
 
   return (
     <>
       <PageHeader title="Job Vacancies" description="Jobs offered through Confiable Manpower Solutions." />
       {blocking && <OngoingApplicationNotice blocking={blocking} className="mb-6" />}
 
-      <div className="relative mb-6">
-        <Search className="pointer-events-none absolute top-1/2 left-3.5 size-5 -translate-y-1/2 text-primary" aria-hidden="true" />
-        <Input
-          type="search"
-          aria-label="Search job title"
-          placeholder="Search job title"
-          className="h-11 bg-card pl-11"
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-        />
-      </div>
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[280px_minmax(0,1fr)]">
+        <JobFilters filters={filters} facets={facets} provinces={provinces.data ?? []} onChange={update} />
 
-      {jobs.isPending ? (
-        <div className="grid grid-cols-1 gap-4 sm:gap-6 md:grid-cols-2" aria-busy="true">
-          {Array.from({ length: 4 }, (_, i) => (
-            <Skeleton key={i} className="h-48 w-full rounded-xl" />
-          ))}
+        <div className="flex min-w-0 flex-col gap-4">
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-3.5 size-5 -translate-y-1/2 text-primary" aria-hidden="true" />
+            <Input
+              type="search"
+              aria-label="Search job title"
+              placeholder="Search job title"
+              className="h-11 bg-card pl-11"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+          </div>
+
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-body font-semibold text-heading tabular" role="status">
+              {jobs.data ? vacancies(jobs.data.meta?.total ?? rows.length) : " "}
+            </p>
+            <select
+              aria-label="Sort by"
+              className={`${SELECT_CLASS} sm:w-48`}
+              value={sort}
+              onChange={(event) => update({ sort: event.target.value })}
+            >
+              {Object.entries(SORTS).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {chips.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <ul aria-label="Active filters" className="flex flex-wrap gap-2">
+                {chips.map((chip) => (
+                  <li key={chip.key}>
+                    <Chip label={chip.label} onRemove={chip.remove}>
+                      {chip.label}
+                    </Chip>
+                  </li>
+                ))}
+              </ul>
+              <Button variant="ghost" size="sm" onClick={clearAll}>
+                Clear all
+              </Button>
+            </div>
+          )}
+
+          {profile.isPending || jobs.isPending ? (
+            <div className="grid grid-cols-1 gap-4 sm:gap-6 xl:grid-cols-2" aria-busy="true">
+              {Array.from({ length: 4 }, (_, i) => (
+                <Skeleton key={i} className="h-48 w-full rounded-xl" />
+              ))}
+            </div>
+          ) : jobs.isError ? (
+            <EmptyState
+              icon={AlertCircle}
+              title="Jobs could not be loaded"
+              description={jobs.error.message}
+              action={<Button onClick={() => jobs.refetch()}>Try again</Button>}
+            />
+          ) : rows.length === 0 ? (
+            emptyState()
+          ) : (
+            <div className="grid grid-cols-1 gap-4 sm:gap-6 xl:grid-cols-2">
+              {rows.map((job) => (
+                <JobCard key={job.vacancyId} job={job} />
+              ))}
+            </div>
+          )}
         </div>
-      ) : jobs.isError ? (
-        <EmptyState
-          icon={AlertCircle}
-          title="Jobs could not be loaded"
-          description={jobs.error.message}
-          action={<Button onClick={() => jobs.refetch()}>Try again</Button>}
-        />
-      ) : rows.length === 0 ? (
-        debouncedSearch ? (
-          <EmptyState icon={SearchX} title="No matches" description="Try a different job title." />
-        ) : (
-          <EmptyState icon={BriefcaseBusiness} title="No open jobs right now" description="Check again soon; new jobs are posted regularly." />
-        )
-      ) : (
-        <div className="grid grid-cols-1 gap-4 sm:gap-6 md:grid-cols-2">
-          {rows.map((job) => (
-            <JobCard key={job.vacancyId} job={job} />
-          ))}
-        </div>
-      )}
+      </div>
     </>
   );
 }

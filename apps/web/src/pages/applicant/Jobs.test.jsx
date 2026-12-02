@@ -1,6 +1,7 @@
-// Applicant Job Vacancies list + detail (FR-VAC-04, BR-16; TC-26).
+// Applicant Job Vacancies list + detail (FR-VAC-04, BR-16; TC-26); decision 47 (p5): filters, counts, chips, the
+// default province, the outside-your-city warning.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -95,7 +96,7 @@ describe("Job Vacancies (applicant)", () => {
     await screen.findByRole("heading", { name: "Cashier" });
 
     await user.type(screen.getByLabelText("Search job title"), "cash");
-    await waitFor(() => expect(api.list).toHaveBeenLastCalledWith("/applicant/vacancies?search=cash&pageSize=100"));
+    await waitFor(() => expect(api.list).toHaveBeenLastCalledWith("/applicant/vacancies?search=cash&sort=newest&pageSize=100"));
   });
 
   it("shows empty, no-match, and error states", async () => {
@@ -208,5 +209,142 @@ describe("Job detail (applicant)", () => {
     expect(await screen.findByText("No work experience required")).toBeInTheDocument();
     expect(screen.queryByText(/Height:/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Education:/)).not.toBeInTheDocument();
+  });
+});
+
+describe("decision 47: job filters (p5)", () => {
+  const BULACAN = "0301400000";
+  const PAMPANGA = "0305400000";
+  const BALIWAG = "0301402000";
+  const MALOLOS = "0301410000";
+  const FACETS = {
+    provinces: [{ code: BULACAN, name: "Bulacan", count: 2 }],
+    cities: [{ code: BALIWAG, name: "City of Baliwag", count: 2 }],
+    anyLocation: 1,
+    total: 5,
+    jobRoles: [{ jobRoleId: "r1", name: "Cashier", count: 2 }],
+    employmentTypes: [{ value: "Full-time", count: 4 }],
+  };
+  const ROW = { ...CARD, slotsNeeded: 3, anyLocation: true, postedAt: "2026-10-08T01:00:00.000Z" };
+  let rows;
+  let profile;
+  const lastQuery = () => new URL(api.list.mock.calls.at(-1)[0], "http://x").searchParams;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    rows = [ROW];
+    profile = { provinceCode: BULACAN, cityCode: BALIWAG };
+    api.get.mockImplementation(async (path) => {
+      if (path === "/applicant/profile") return profile;
+      if (path === "/geo/provinces") return [{ code: BULACAN, name: "Bulacan" }, { code: PAMPANGA, name: "Pampanga" }];
+      if (path === `/geo/provinces/${BULACAN}/cities`) return [{ code: BALIWAG, name: "City of Baliwag" }, { code: MALOLOS, name: "City of Malolos" }];
+      return []; // the applicant's applications
+    });
+    api.list.mockImplementation(async () => ({ data: rows, meta: { total: rows.length, facets: FACETS } }));
+  });
+
+  it("starts with the applicant's province: the request, the select, a chip, the city counts and the any-location line", async () => {
+    renderAt("/applicant/jobs");
+    await screen.findByRole("heading", { name: "Cashier" });
+    expect(lastQuery().get("provinceCode")).toBe(BULACAN);
+    expect(api.list).toHaveBeenCalledTimes(1); // waited for the profile: no unfiltered request first
+    expect(screen.getByLabelText("Province")).toHaveValue(BULACAN);
+    expect(screen.getByRole("option", { name: "Bulacan (2)" })).toBeInTheDocument();
+    expect(within(screen.getByRole("list", { name: "Active filters" })).getByText("Bulacan")).toBeInTheDocument();
+    expect(await screen.findByRole("checkbox", { name: /City of Baliwag/ })).toBeInTheDocument();
+    expect(screen.getByLabelText("2 vacancies")).toBeInTheDocument();
+    expect(screen.getByLabelText("0 vacancies")).toBeInTheDocument(); // Malolos: none listed
+    expect(screen.getByText("+ 1 vacancy open to any location")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("1 vacancy");
+  });
+
+  it("cities, job role, employment type and sort change the request; chips remove them; Clear all shows every province", async () => {
+    const user = userEvent.setup();
+    renderAt("/applicant/jobs");
+    await user.click(await screen.findByRole("checkbox", { name: /City of Baliwag/ }));
+    await waitFor(() => expect(lastQuery().get("cityCodes")).toBe(BALIWAG));
+    await user.selectOptions(screen.getByLabelText("Job role"), "r1");
+    await user.selectOptions(screen.getByLabelText("Employment type"), "Full-time");
+    await user.selectOptions(screen.getByLabelText("Sort by"), "title");
+    await waitFor(() => {
+      const q = lastQuery();
+      expect([q.get("provinceCode"), q.get("cityCodes"), q.get("jobRoleId"), q.get("employmentType"), q.get("sort")]).toEqual([
+        BULACAN, BALIWAG, "r1", "Full-time", "title",
+      ]);
+    });
+    const chips = screen.getByRole("list", { name: "Active filters" });
+    expect(within(chips).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Bulacan", "City of Baliwag", "Cashier", "Full-time"]);
+
+    await user.click(screen.getByRole("button", { name: "Remove City of Baliwag" }));
+    await waitFor(() => expect(lastQuery().get("cityCodes")).toBeNull());
+
+    await user.click(screen.getByRole("button", { name: "Clear all" }));
+    await waitFor(() => {
+      const q = lastQuery();
+      expect([q.get("provinceCode"), q.get("jobRoleId"), q.get("employmentType")]).toEqual([null, null, null]);
+    });
+    expect(screen.queryByRole("list", { name: "Active filters" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Province")).toHaveValue(""); // province=any, not the default again
+  });
+
+  it("the card shows the location, Any location, slots and the posted date; never a company", async () => {
+    rows = [{ ...ROW, companyName: "Kabayan Mart" }];
+    renderAt("/applicant/jobs");
+    const card = (await screen.findByRole("heading", { name: "Cashier" })).closest("article");
+    expect(card).toHaveTextContent("Baliuag, Bulacan");
+    expect(card).toHaveTextContent("Any location");
+    expect(card).toHaveTextContent("3 slots");
+    expect(card).toHaveTextContent("Posted Oct 8, 2026");
+    expect(document.body.textContent).not.toMatch(/Kabayan Mart/);
+  });
+
+  it("owner: no vacancies in the default province → that message, the count elsewhere, and Show all provinces", async () => {
+    rows = [];
+    const user = userEvent.setup();
+    renderAt("/applicant/jobs");
+    expect(await screen.findByText("No open vacancies in Bulacan right now.")).toBeInTheDocument();
+    expect(screen.getByText("5 vacancies in other provinces")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Show all provinces" }));
+    await waitFor(() => expect(lastQuery().get("provinceCode")).toBeNull());
+    expect(screen.getByLabelText("Province")).toHaveValue("");
+  });
+
+  it("owner: with no vacancies anywhere, the default-province message has no 'other provinces' line", async () => {
+    rows = [];
+    api.list.mockImplementation(async () => ({ data: [], meta: { total: 0, facets: { ...FACETS, total: 0, provinces: [] } } }));
+    renderAt("/applicant/jobs");
+    expect(await screen.findByText("No open vacancies in Bulacan right now.")).toBeInTheDocument();
+    expect(screen.queryByText(/in other provinces/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Show all provinces" })).toBeInTheDocument();
+  });
+
+  it("a province the applicant chose (not the default) with no match shows No matches with Clear all", async () => {
+    rows = [];
+    renderAt(`/applicant/jobs?province=${PAMPANGA}`);
+    expect(await screen.findByText("No matches")).toBeInTheDocument();
+    expect(screen.queryByText(/No open vacancies in/)).not.toBeInTheDocument();
+    expect(lastQuery().get("provinceCode")).toBe(PAMPANGA);
+  });
+
+  it("a profile without a province code: no default province", async () => {
+    profile = { provinceCode: null };
+    renderAt("/applicant/jobs");
+    await screen.findByRole("heading", { name: "Cashier" });
+    expect(lastQuery().get("provinceCode")).toBeNull();
+    expect(screen.queryByRole("list", { name: "Active filters" })).not.toBeInTheDocument();
+  });
+
+  it("job detail: 'This job is outside your city' when the API says so; Apply stays available", async () => {
+    api.get.mockImplementation(async (path) => (path === "/applicant/applications" ? [] : { ...JOB, outsideYourCity: true }));
+    renderAt("/applicant/jobs/v1");
+    expect(await screen.findByText("This job is outside your city")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Apply" })).toBeEnabled());
+  });
+
+  it("job detail: no warning inside the area or for any location", async () => {
+    api.get.mockImplementation(async (path) => (path === "/applicant/applications" ? [] : { ...JOB, outsideYourCity: false, anyLocation: true }));
+    renderAt("/applicant/jobs/v1");
+    await screen.findByRole("heading", { name: "Cashier", level: 1 });
+    expect(screen.queryByText("This job is outside your city")).not.toBeInTheDocument();
   });
 });

@@ -8,6 +8,7 @@ import {
   FileText,
   GraduationCap,
   MapPin,
+  MapPinOff,
   Send,
 } from "lucide-react";
 import { useState } from "react";
@@ -130,6 +131,20 @@ export function JobDetail({ job }) {
 
         <ApplyAction job={job} blocking={blockedElsewhere} />
       </header>
+
+      {job.outsideYourCity && (
+        // decision 47 (A9): a warning only; Apply stays available and the prescreen decides
+        <div role="note" className="flex gap-3 rounded-xl bg-warning-soft px-4 py-3 text-body text-warning ring-1 ring-warning/20">
+          <MapPinOff className="mt-0.5 size-5 shrink-0" aria-hidden="true" />
+          <div>
+            <p className="font-semibold">This job is outside your city</p>
+            <p className="text-text">
+              It is for applicants in other cities or municipalities. You can still apply; the prescreen checks your city
+              against the job's area.
+            </p>
+          </div>
+        </div>
+      )}
 
       {blockedElsewhere && (
         <div id="ongoing-application">

@@ -3,12 +3,13 @@
 // condition is named only in the prescreen_failed notification.
 import { EDUCATION_LEVEL_LABELS, EDUCATION_LEVELS, GENDER_REQUIREMENT } from "@vera/shared";
 
-// VERA-ALGO[RANK-01] BEGIN Prescreen hard filters (age, gender, education, height)
-// Rule: passed = (min_age ≤ age ≤ max_age) ∧ (gender_req = any ∨ gender = gender_req) ∧ (education ≥ min_education) ∧ (height ≥ min_height); an unset condition always passes   Ref: docs/ALGORITHM.md §4 RANK-01
+// VERA-ALGO[RANK-01] BEGIN Prescreen hard filters (age, gender, education, height, location)
+// Rule: passed = (min_age ≤ age ≤ max_age) ∧ (gender_req = any ∨ gender = gender_req) ∧ (education ≥ min_education) ∧ (height ≥ min_height) ∧ (cities = ∅ ∨ city ∈ cities); an unset condition always passes   Ref: docs/ALGORITHM.md §4 RANK-01
 /**
- * @param {{ age: number, gender: string, educationLevel: string, heightCm: number|null }} profile
+ * @param {{ age: number, gender: string, educationLevel: string, heightCm: number|null, cityCode?: string|null }} profile
  * @param {{ minAge: number|null, maxAge: number|null, genderRequirement: string,
- *           minEducationLevel: string|null, minHeightCm: number|null }} vacancy
+ *           minEducationLevel: string|null, minHeightCm: number|null, cityCodes?: string[] }} vacancy
+ *   cityCodes = the vacancy's deployment cities (PSGC codes, decision 47); empty = anywhere
  * @returns {{ passed: boolean, failedConditions: { condition: string, message: string }[] }}
  */
 export function prescreen(profile, vacancy) {
@@ -40,6 +41,18 @@ export function prescreen(profile, vacancy) {
     failedConditions.push({
       condition: "height",
       message: `Height must be at least ${vacancy.minHeightCm} cm${profile.heightCm == null ? " (no height in your profile)" : ""}.`,
+    });
+  }
+
+  // Location (decision 47): the applicant's city / municipality must be one of the vacancy's deployment cities.
+  // No cities = anywhere. A profile without a city code (made before decision 46) cannot show where it is.
+  const cities = vacancy.cityCodes ?? [];
+  if (cities.length > 0 && !cities.includes(profile.cityCode)) {
+    failedConditions.push({
+      condition: "location",
+      message: profile.cityCode
+        ? "Your city or municipality is outside this job's area."
+        : "Complete your address (city or municipality) in My Profile.",
     });
   }
 

@@ -1,6 +1,6 @@
 import { getOpenVacancy, searchOpenVacancies } from "./public-vacancies.service.js";
 
-// GET /api/applicant/vacancies?search=&page=&pageSize=
+// GET /api/applicant/vacancies?search=&provinceCode=&cityCodes=&jobRoleId=&employmentType=&sort=&page=&pageSize= (decision 47)
 export async function list(req, res) {
   res.json(await searchOpenVacancies(req.valid.query, req.auth.userId));
 }

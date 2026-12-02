@@ -40,6 +40,15 @@ export const sectionWeightsSchema = weightsSchema({ allowNone: true }).default([
 /** Decision 51: a vacancy template's weights always total 100 (a template is a finished posting). */
 export const fullSectionWeightsSchema = weightsSchema({ allowNone: false });
 
+// Decision 47: the deployment cities (PSGC city / municipality codes, decision 46); empty = anywhere. RANK-01 checks
+// the applicant's city against them. The service writes the names from the PSGC data.
+export const MAX_VACANCY_CITIES = 50;
+export const cityCodesSchema = z
+  .array(z.string().regex(/^[0-9]{10}$/, "Choose cities from the list"))
+  .max(MAX_VACANCY_CITIES, `At most ${MAX_VACANCY_CITIES} cities`)
+  .refine((codes) => new Set(codes).size === codes.length, "Each city can be chosen once")
+  .default([]);
+
 // Decision 50 Part A: the required skills are picked from the skills bank, in order (also a template's, decision 51).
 export const skillIdsSchema = z
   .array(z.uuid("Choose a skill from the bank"), "Choose at least one skill")
@@ -70,6 +79,7 @@ export const vacancySchema = z
     skillIds: skillIdsSchema,
     // No minimum years (decision 11): an unknown minYearsExperience key from an old client is stripped by zod.
     experienceRequirement: optionalText(3000),
+    cityCodes: cityCodesSchema, // decision 47
     minAge: optionalNumber(z.number().int().min(15, "Minimum age is 15").max(100)),
     maxAge: optionalNumber(z.number().int().min(15, "Maximum age is at least 15").max(100)),
     genderRequirement: z.enum(Object.values(GENDER_REQUIREMENT)).default(GENDER_REQUIREMENT.ANY),

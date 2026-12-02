@@ -52,6 +52,10 @@ export const vacancyFormSchema = z
       .min(1, "Choose at least one skill")
       .max(MAX_VACANCY_SKILLS, `At most ${MAX_VACANCY_SKILLS} skills`),
     experienceRequirement: optionalText(3000),
+    // decision 47: deployment cities (names kept for the chips; the payload sends the codes); none = any location
+    cities: z
+      .array(z.object({ cityCode: z.string(), cityName: z.string(), provinceCode: z.string(), provinceName: z.string() }))
+      .max(50, "At most 50 cities"),
     minAge: optionalNumber,
     maxAge: optionalNumber,
     genderRequirement: z.enum(Object.values(GENDER_REQUIREMENT)),
@@ -95,10 +99,11 @@ export const publishedFormSchema = (currentCap) =>
     });
 
 /** Form values (strings) → API payload. All 3 sections are sent once any weight is set (empty = 0%). */
-export function toPayload({ weights, ...values }) {
+export function toPayload({ weights, cities, ...values }) {
   const anySet = SECTION_CODES.some((code) => (weights[code] ?? "") !== "");
   return {
     ...values,
+    cityCodes: (cities ?? []).map((c) => c.cityCode), // decision 47
     sectionWeights: anySet
       ? SECTION_CODES.map((code) => ({ sectionCode: code, weight: Number(weights[code] || 0) }))
       : [],
@@ -119,6 +124,7 @@ export function newVacancyValues({ matchingThreshold, capMultiplier }) {
     employmentType: "",
     skillIds: [],
     experienceRequirement: "",
+    cities: [],
     minAge: "",
     maxAge: "",
     genderRequirement: GENDER_REQUIREMENT.ANY,
@@ -136,8 +142,11 @@ export function newVacancyValues({ matchingThreshold, capMultiplier }) {
 /** API vacancy → form values. */
 export function toFormValues(vacancy) {
   const keys = Object.keys(newVacancyValues({}));
-  const values = Object.fromEntries(keys.filter((k) => k !== "weights" && k !== "skillIds").map((k) => [k, str(vacancy[k])]));
+  const values = Object.fromEntries(
+    keys.filter((k) => !["weights", "skillIds", "cities"].includes(k)).map((k) => [k, str(vacancy[k])]),
+  );
   values.skillIds = (vacancy.skills ?? []).map((s) => s.skillId); // decision 50: [] for a vacancy made before the bank
+  values.cities = vacancy.cities ?? []; // decision 47: [] = any location
   values.weights = Object.fromEntries(SECTION_CODES.map((code) => [code, str(vacancy.sectionWeights.find((w) => w.sectionCode === code)?.weight)]));
   return values;
 }
@@ -164,6 +173,7 @@ export function startValues(defaults, start) {
     experienceRequirement: str(start.experienceRequirement),
     minEducationLevel: str(start.minEducationLevel),
     skillIds: (start.skills ?? []).map((s) => s.skillId),
+    cities: start.cities ?? [], // decision 47: a past posting's cities (a template has none)
     weights: start.sectionWeights?.length ? weightValues(start.sectionWeights) : values.weights,
   };
 }

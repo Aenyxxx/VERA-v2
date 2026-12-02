@@ -7,6 +7,7 @@ import { expireJobInvitations } from "../../domain/invitationExpiry.js";
 import { assertTransition, PUBLISHED_EDITABLE_STATUSES, unarchiveStatus } from "../../domain/vacancyStatus.js";
 import { AppError, businessRule, notFound, validationError } from "../../lib/errors.js";
 import { countHired } from "../endorsements/endorsements.repository.js";
+import { findCity, findProvince } from "../geo/geo.data.js";
 import { findTemplate, incrementTemplateUsage } from "../templates/templates.repository.js";
 import { inactiveRole, toWeightList } from "../templates/templates.service.js";
 
@@ -20,9 +21,11 @@ import {
   insertVacancy,
   listPastPostings,
   listVacancies,
+  listVacancyCities,
   listVacancySkills,
   lockVacancy,
   replaceSectionWeights,
+  replaceVacancyCities,
   replaceVacancySkills,
   sectionWeightTotal,
   setApplicationCap,
@@ -61,6 +64,22 @@ async function resolveVacancySkills(db, skillIds, vacancyId = null) {
   const skills = skillIds.map((id) => found.get(id));
   if (skills.some((s) => !s || (!s.isActive && !s.linked))) throw skillNotInBank();
   return skills.map((s) => s.name).join("\n");
+}
+
+/**
+ * Decision 47: the chosen PSGC city / municipality codes → { cityCode, cityName, provinceCode, provinceName } with the
+ * names from the PSGC data (never from the client). The province is the geographic one, as on the applicant's address
+ * (decision 46). An unknown code → 400 at cityCodes.
+ */
+export function resolveCities(cityCodes) {
+  return cityCodes.map((code) => {
+    const city = findCity(code);
+    const province = city && findProvince(city.provinceCode);
+    if (!province) {
+      throw validationError("Choose cities from the list.", [{ path: "cityCodes", message: "Choose cities from the list" }]);
+    }
+    return { cityCode: city.code, cityName: city.name, provinceCode: province.code, provinceName: province.name };
+  });
 }
 
 const templateUnavailable = () =>
@@ -113,10 +132,15 @@ export async function searchVacancies(query) {
 export async function getVacancy(vacancyId) {
   const vacancy = await findVacancy(vacancyId);
   if (!vacancy) throw notFound("Vacancy not found.");
-  const [sectionWeights, skills] = await Promise.all([findVacancySectionWeights(vacancyId), listVacancySkills(vacancyId)]);
+  const [sectionWeights, skills, cities] = await Promise.all([
+    findVacancySectionWeights(vacancyId),
+    listVacancySkills(vacancyId),
+    listVacancyCities(vacancyId),
+  ]);
   const published = PUBLISHED_EDITABLE_STATUSES.includes(vacancy.status);
   return {
     ...vacancy,
+    cities, // decision 47: [] = anywhere
     // decision 50 Part A: the bank skills in order; skillsLinked false = made before the bank (requiredSkills typed)
     skills,
     skillsLinked: skills.length > 0,
@@ -145,6 +169,7 @@ function allSections(sectionWeights) {
  */
 export async function createVacancy(fields, userId) {
   const requiredSkills = await resolveVacancySkills(pool, fields.skillIds);
+  const cities = resolveCities(fields.cityCodes);
   await assertVacancyRole(pool, fields.jobRoleId);
   if (fields.createdFromTemplateId) {
     const template = await findTemplate(fields.createdFromTemplateId);
@@ -156,6 +181,7 @@ export async function createVacancy(fields, userId) {
       if (fields.createdFromTemplateId) await incrementTemplateUsage(client, fields.createdFromTemplateId);
       await replaceSectionWeights(client, id, allSections(fields.sectionWeights));
       await replaceVacancySkills(client, id, fields.skillIds);
+      await replaceVacancyCities(client, id, cities);
       return id;
     }),
   );
@@ -175,10 +201,15 @@ export async function getPastPostings({ search }) {
 export async function getVacancyCopy(vacancyId) {
   const copy = await findVacancyCopy(vacancyId);
   if (!copy) throw notFound("Vacancy not found.");
-  const [weights, skills] = await Promise.all([findVacancySectionWeights(vacancyId), listVacancySkills(vacancyId)]);
+  const [weights, skills, cities] = await Promise.all([
+    findVacancySectionWeights(vacancyId),
+    listVacancySkills(vacancyId),
+    listVacancyCities(vacancyId),
+  ]);
   const anySet = weights.some((w) => w.weight !== null);
   return {
     ...copy,
+    cities, // decision 47: a past posting carries its deployment cities
     sectionWeights: anySet ? toWeightList(Object.fromEntries(weights.map((w) => [w.sectionCode, w.weight ?? 0]))) : [],
     skills: skills.filter((skill) => skill.isActive),
   };
@@ -197,10 +228,12 @@ export async function editVacancy(vacancyId, body, userId) {
       if (current.status === VACANCY_STATUS.DRAFT) {
         const fields = vacancySchema.parse(body);
         const requiredSkills = await resolveVacancySkills(client, fields.skillIds, vacancyId);
+        const cities = resolveCities(fields.cityCodes);
         await assertVacancyRole(client, fields.jobRoleId, vacancyId);
         await updateVacancyFull(client, vacancyId, { ...fields, requiredSkills });
         await replaceSectionWeights(client, vacancyId, allSections(fields.sectionWeights));
         await replaceVacancySkills(client, vacancyId, fields.skillIds);
+        await replaceVacancyCities(client, vacancyId, cities);
         return;
       }
 

@@ -39,6 +39,7 @@ erDiagram
   skill_category ||--o{ skill : "groups (v2, decision 50)"
   skill ||--o{ skill_alias : "also read as"
   job_vacancy ||--o{ job_vacancy_skill : "requires (ordered)"
+  job_vacancy ||--o{ job_vacancy_city : "deploys to (v2, decision 47)"
   skill ||--o{ job_vacancy_skill : "required by"
   job_role ||--o{ vacancy_template : "has templates (v2, decision 51)"
   vacancy_template ||--o{ vacancy_template_skill : "lists (ordered)"
@@ -147,6 +148,15 @@ erDiagram
 - **Rules the database alone cannot hold** (checked by `skills.service.js` under `pg_advisory_xact_lock(hashtext('vera.skills_bank'))`): wording is never a skill name (its own included), and a skill is never named like existing wording.
 - No seed rows: HR adds skills or uses Import list; `seed:demo` adds "Retail" and the 8 demo skills (insert-only). RLS on, no policies.
 - Part B (planned in #20c, with decision 44): `applicant_skill`, `unmapped_skill_term`.
+
+**`job_vacancy_city`** *(v2, decision 47, migration `20261206007000_v2_vacancy_cities.sql`)*: a vacancy's deployment cities.
+- **Columns:** `job_vacancy_id` (cascade) + `city_code` (primary key), `city_name`, `province_code`, `province_name`.
+  - The codes are 10-digit PSGC codes from decision 46. The names are written by the API from the PSGC data, never from the client.
+  - The province is the geographic one, as on `applicant.province_code` (VERA's HUC mapping; Metro Manila = `1300000000`).
+  - Index on `city_code`.
+- **No rows = any location** (every vacancy made before 47).
+- **RANK-01** compares `applicant.city_code` with this list. The applicant job list filters and counts by it; an any-location vacancy matches every location filter.
+- Written with the vacancy (create, draft edit) in one transaction and locked after publishing. RLS on, no policies.
 
 **Job roles and vacancy templates** *(v2, decision 51, migration `20261206005000_v2_job_roles_templates.sql`; Settings → Job roles and skills; HR and admin, A14; DFD store D13, A31)*:
 - **`job_role`**: `name` (1–100, unique ignoring case, `job_role_name_key`), `is_active`, `created_by` → `user_account` (set null). No delete in the app: a deactivated role is not offered for new vacancies or templates, and the ones that use it keep it.
@@ -796,6 +806,22 @@ select (select count(*) from information_schema.tables where table_schema = 'pub
        (select count(*) from public.skill)                                                               as skills;        -- 0 until import / seed:demo
 ```
 Expected: `4`, `4`, `3`, `0`. After `pnpm --filter api seed:demo` on a reset database: 8 skills in "Retail", and each demo vacancy has 4 `job_vacancy_skill` rows whose names, in `sort_order`, equal its `required_skills` lines.
+
+**Verifying `20261206007000_v2_vacancy_cities.sql`** (v2, decision 47; approved by the owner Dec 2, 2026).
+- Run it in the SQL Editor **before** starting the new API code: vacancy create / edit and the applicant job list now read and write `job_vacancy_city`.
+- Then run:
+```sql
+select (select count(*) from information_schema.tables
+          where table_schema = 'public' and table_name = 'job_vacancy_city')                            as tbl,        -- 1
+       (select count(*) from pg_indexes where schemaname = 'public'
+          and indexname in ('job_vacancy_city_pkey', 'job_vacancy_city_city_code_idx'))                 as idx,        -- 2
+       (select relrowsecurity from pg_class where oid = 'public.job_vacancy_city'::regclass)            as rls_on,     -- true
+       (select count(*) from public.job_vacancy_city)                                                   as city_rows;  -- 0
+```
+- **Expected:** `1`, `2`, `true`, `0`.
+- **After a draft is saved with the city "City of Baliwag":**
+  - one row: `0301402000`, `City of Baliwag`, `0301400000`, `Bulacan`;
+  - an applicant whose `city_code` is another city gets `prescreen_failed` with "Your city or municipality is outside this job's area."
 
 **Verifying `20261206005000_v2_job_roles_templates.sql`** (v2, decision 51; approved by the owner Dec 2, 2026).
 - Run it in the SQL Editor **before** starting the new API code: vacancy create / edit now writes `job_role_id`, and New vacancy reads the templates.

@@ -214,6 +214,17 @@ describe("runPoolMatching (RANK-05, decision 17c/d)", () => {
     expect(txSql("update public.talent_pool")).toEqual([]);
   });
 
+  it("decision 47: a pool applicant outside the vacancy's deployment cities is skipped by the prescreen (no svc call, no invite)", async () => {
+    vacancy = { ...vacancy, cityCodes: ["0301402000"] };
+    candidates = [candidate(1, { cityCode: "0301402000" }), candidate(2, { cityCode: "0301410000" }), candidate(3, { cityCode: null })];
+    const summary = await runPoolMatching(USER_ID, VACANCY);
+    expect(summary).toMatchObject({ invited: 1, skipped: 2, failed: 0 });
+    expect(matchResume).toHaveBeenCalledOnce(); // only p1
+    expect(txSql("insert into public.pool_invitation").map((c) => c.params[0])).toEqual(["tp1"]);
+    const query = poolCalls.find((c) => c.sql.includes('as "talentPoolId", tp.applicant_id'));
+    expect(query.sql).toContain('(select ap.city_code from public.applicant ap where ap.applicant_id = tp.applicant_id) as "cityCode"');
+  });
+
   it("decision 42 / A8: an applicant who did not opt in to the talent pool is skipped first: no prescreen, no svc call, no invite", async () => {
     candidates = [candidate(1, { talentPoolOptIn: false }), candidate(2)];
     matchResume.mockResolvedValueOnce({ matchScore: 71.149, modelName: "all-MiniLM-L6-v2" });
@@ -356,6 +367,10 @@ describe("POST /api/applicant/offers/:id/accept | /decline for a job invitation 
     ["a failed company within 1 year (BR-19)", () => { failedCompany = true; }],
     ["already applied there (BR-14)", () => { underLock.p1 = { applied: true }; }],
     ["the profile no longer passes the prescreen", () => { applicantRow = { ...applicantRow, heightCm: 160 }; }],
+    ["the applicant's city is outside the deployment cities (decision 47)", () => {
+      vacancy = { ...vacancy, cityCodes: ["0301402000"] };
+      applicantRow = { ...applicantRow, cityCode: "0301410000" };
+    }],
     ["HR raised the threshold above the stored score", () => { vacancy = { ...vacancy, matchingThreshold: 80 }; }],
     ["the pool entry was replaced", () => { offerRow.poolActive = false; }],
   ])("re-check fails (%s) → invitation expired (committed), entry available, neutral notice, 409", async (_label, arrange) => {

@@ -1,7 +1,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { EDUCATION_LEVEL_LABELS, EDUCATION_LEVELS, GENDER_REQUIREMENT } from "@vera/shared";
 import { BookmarkPlus, BriefcaseBusiness, FileText, GraduationCap, ListChecks, Loader2, Lock, Scale, SlidersHorizontal } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
 
@@ -28,6 +28,8 @@ import {
   vacancyFormSchema,
   weightTotal,
 } from "./schemas";
+import { DeploymentCities } from "./DeploymentCities";
+import { locationLine } from "./location";
 import { SkillList, SkillPicker } from "./SkillPicker";
 
 const GENDER_LABELS = { any: "Any", male: "Male only", female: "Female only" };
@@ -99,6 +101,17 @@ export function VacancyForm({ mode, vacancy, defaults, rubric, companies, jobRol
   });
 
   const slots = useWatch({ control, name: "slotsNeeded" });
+  const cities = useWatch({ control, name: "cities" });
+  // Decision 47: Deployment location follows the chosen cities ("Baliuag, Bulacan") until HR types their own line.
+  const autoLocation = useRef(locationLine(vacancy?.cities ?? start?.cities ?? []));
+  useEffect(() => {
+    if (published) return;
+    const next = locationLine(cities ?? []);
+    const current = getValues("deploymentLocation");
+    if (current !== "" && current !== autoLocation.current) return; // HR wrote their own
+    autoLocation.current = next;
+    if (current !== next) setValue("deploymentLocation", next);
+  }, [published, cities, getValues, setValue]);
   const weights = useWatch({ control, name: "weights" });
   const total = weightTotal(weights);
 
@@ -129,8 +142,10 @@ export function VacancyForm({ mode, vacancy, defaults, rubric, companies, jobRol
       await onSubmit(payload, { publish });
     } catch (err) {
       const details = err instanceof ApiError && Array.isArray(err.details) ? err.details : [];
+      // decision 47: cityCodes (or cityCodes.0) belongs to the cities picker
+      const fieldOf = (path) => (path.startsWith("cityCodes") ? "cities" : path);
       const known = details.filter((d) => d.path && d.path !== "sectionWeights");
-      known.forEach((d) => setError(d.path, { message: d.message }));
+      known.forEach((d) => setError(fieldOf(d.path), { message: d.message }));
       const weightIssue = details.find((d) => d.path === "sectionWeights");
       if (weightIssue) setError("weights", { message: weightIssue.message });
       if (known.length === 0 && !weightIssue) setFormError(err.message);
@@ -286,6 +301,20 @@ export function VacancyForm({ mode, vacancy, defaults, rubric, companies, jobRol
           <Field id="minHeightCm" label="Minimum height in cm (optional)" error={error("minHeightCm")}>
             <Input type="number" min="100" max="250" step="0.1" {...field("minHeightCm")} />
           </Field>
+          <div className="sm:col-span-2 lg:col-span-3">
+            {published ? (
+              <div className="flex flex-col gap-1.5">
+                <Label>Deployment cities</Label>
+                <p className="text-body text-heading">
+                  {(vacancy.cities ?? []).length > 0
+                    ? vacancy.cities.map((c) => `${c.cityName}, ${c.provinceName}`).join(" · ")
+                    : "Any location"}
+                </p>
+              </div>
+            ) : (
+              <DeploymentCities control={control} />
+            )}
+          </div>
         </Section>
 
         <Section title="Selection Settings" icon={SlidersHorizontal} className="lg:grid-cols-3">

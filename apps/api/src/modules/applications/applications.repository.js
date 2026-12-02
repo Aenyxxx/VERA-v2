@@ -7,11 +7,12 @@ import { atFailedCompany, BLOCKS_APPLYING_STATUSES, FAILED_STATUSES } from "../.
 /**
  * Profile fields for prescreen + the current resume and its stored extraction, or null before setup. Decision 46 /
  * A9: addressComplete (province, city, barangay and ZIP set) from applicant, since v_applicant_profile has no codes.
+ * Decision 47: cityCode for the RANK-01 location condition.
  */
 export async function findApplicantForApply(userId, db = pool) {
   const { rows } = await db.query(
     `select p.applicant_id as "applicantId", p.age, p.gender, p.education_level as "educationLevel",
-            p.height_cm::float as "heightCm", r.resume_id as "resumeId", x.sections,
+            p.height_cm::float as "heightCm", r.resume_id as "resumeId", x.sections, a.city_code as "cityCode",
             (a.province_code is not null and a.city_code is not null and a.barangay_code is not null
              and a.zip_code is not null) as "addressComplete"
        from public.v_applicant_profile p
@@ -24,14 +25,19 @@ export async function findApplicantForApply(userId, db = pool) {
   return rows[0] ?? null;
 }
 
-/** Matching inputs, prescreen conditions and threshold. Internal only: never returned to the applicant. */
+/**
+ * Matching inputs, prescreen conditions and threshold. Internal only: never returned to the applicant.
+ * Decision 47: cityCodes = the deployment cities (empty = anywhere) for RANK-01.
+ */
 export async function findVacancyForApply(vacancyId, db = pool) {
   const { rows } = await db.query(
     `select v.job_title as "jobTitle", v.status, v.required_skills as "requiredSkills",
             v.experience_requirement as "experienceRequirement",
             v.min_age as "minAge", v.max_age as "maxAge", v.gender_requirement as "genderRequirement",
             v.min_education_level as "minEducationLevel", v.min_height_cm::float as "minHeightCm",
-            v.matching_threshold::float as "matchingThreshold"
+            v.matching_threshold::float as "matchingThreshold",
+            array(select vc.city_code from public.job_vacancy_city vc
+                        where vc.job_vacancy_id = v.job_vacancy_id order by vc.city_code) as "cityCodes"
        from public.job_vacancy v
       where v.job_vacancy_id = $1`,
     [vacancyId],

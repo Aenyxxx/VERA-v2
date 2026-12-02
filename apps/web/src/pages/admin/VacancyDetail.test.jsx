@@ -521,3 +521,25 @@ describe("decision 51: job role on the Details tab", () => {
     expect(within(role).getByRole("definition")).toHaveTextContent("—");
   });
 });
+
+describe("decision 47: deployment cities on the Details tab", () => {
+  const item = async (label) => (await screen.findByText(label)).closest("div").querySelector("dd");
+
+  it("lists the cities with their provinces", async () => {
+    api.get.mockResolvedValue({
+      ...DETAIL,
+      cities: [
+        { cityCode: "0301402000", cityName: "City of Baliwag", provinceCode: "0301400000", provinceName: "Bulacan" },
+        { cityCode: "0330100000", cityName: "Angeles City", provinceCode: "0305400000", provinceName: "Pampanga" },
+      ],
+    });
+    renderAt("/admin/vacancies/v1");
+    expect(await item("Deployment cities")).toHaveTextContent("City of Baliwag, Bulacan · Angeles City, Pampanga");
+  });
+
+  it("no cities = Any location", async () => {
+    api.get.mockResolvedValue({ ...DETAIL, cities: [] });
+    renderAt("/admin/vacancies/v1");
+    expect(await item("Deployment cities")).toHaveTextContent("Any location");
+  });
+});

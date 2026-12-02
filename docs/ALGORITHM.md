@@ -58,7 +58,7 @@ flowchart TD
 | `MAT-03` | Experience score = relevance (no minimum years, decision 11; years worked are shown, never scored) | implemented | `app/matchers/experience.py` → `experience_score` | `algorithm.py` → `experience_score` (`rules.py` → `total_years` is informational, no block) | §3.3 matching score | `tests/test_matcher_math.py` |
 | `MAT-04` | Weighted combination by applicant type | implemented | `app/matchers/scoring.py` → `run_algorithm` | `algorithm.py` → `run_algorithm`; weights per type in `packages/shared/src/matching.js` → `MATCHING_WEIGHTS`, `resolveMatchingWeights` (sent by the API, S11) | §3.3 matching score | `tests/test_matcher_math.py`, `tests/test_match_endpoint.py`, `apps/api/tests/applications.test.js` (TC-32/33), `apps/api/tests/matchingWeights.test.js` |
 | `MAT-05` | Explainability: matched and missing skills | implemented | `app/matchers/scoring.py` → `explain` | `algorithm.py` → `explain` | §3.3 explainability | `tests/test_matcher_math.py`, `tests/test_match_endpoint.py` |
-| `RANK-01` | Prescreen hard filters (age, gender, education, height) | implemented | `apps/api/src/domain/prescreen.js` → `prescreen` | same (S11); called by `modules/applications/applications.service.js` | §3.3 / PRD FR-APP-03 | `apps/api/tests/prescreen.test.js` |
+| `RANK-01` | Prescreen hard filters (age, gender, education, height, location — v2 decision 47) | implemented | `apps/api/src/domain/prescreen.js` → `prescreen` | same (S11); called by `modules/applications/applications.service.js`, pool matching (RANK-05), the rematch scan (RANK-04) and both offer accepts | §3.3 / PRD FR-APP-03 | `apps/api/tests/prescreen.test.js` |
 | `RANK-02` | Matching threshold and shortlist ranking per applicant type | implemented | `apps/api/src/domain/shortlist.js` → `refreshShortlist` | `shortlist.js` → `storedMatchingScore`, `meetsThreshold`, `compareCandidates`, `selectShortlist`, `refreshShortlist` (S11); rematch applications left out of the occupied count (S15, BR-23) | PRD BR-01, BR-05, BR-11, BR-12, BR-23 | `apps/api/tests/shortlist.test.js` |
 | `WSM-01` | Interview score: two-level Weighted Sum Model over the Competency Profile (15 items → 3 section % → weighted sum) | implemented | `packages/shared/src/scoring.js` → `sectionScores`, `interviewScore` | same (S14; shared so the API stores and the evaluation page previews the same numbers); the API recomputes from the ratings in `apps/api/src/domain/scoring.js` → `buildEvaluation` (validation, no formula) | §3.3 Weighted Sum Model | `apps/api/tests/scoring.test.js`, `apps/api/tests/evaluations.test.js` |
 | `WSM-02` | Overall rating of probability of success (band of the interview score; informational) | implemented | `packages/shared/src/competencies.js` → `SUCCESS_PROBABILITY_BANDS`, `successProbabilityFor`; `supabase/migrations/20261007000000_competency_profile_rubric.sql` (`final_evaluation.overall_rating` generated column) | same (S14); `packages/shared/src/scoring.js` → `overallRating` calls the band rule | Competency Profile form | `apps/api/tests/scoring.test.js` (band edges, SQL thresholds), `apps/api/tests/competency-rubric.test.js` |
@@ -182,7 +182,14 @@ missing = { jᵢ : bᵢ ≤ 0.35 }      matched = { jᵢ : bᵢ > 0.35 }        
 For each requirement: the best evidence phrase, its similarity, and its credit (`skillMatches`), plus `matchedSkills` / `missingSkills` from `explain`. Shown in **View matching details**. **Display only (decision 27):** the 0.35 cut-off never enters a score; a missing skill still adds its raw cosine to `S_skills`. It is the old no-credit cut-off, so HR sees the same lists as before, and it is compared with the similarity HR sees (3 decimals). *(Before Oct 19: missing = credit 0, which no longer happens with raw-cosine credit.)*
 
 ### RANK-01 — Prescreen
-Hard filters from the confirmed profile: age range (age computed from birthdate, inclusive limits), gender requirement (`any` always passes), minimum education level (ordered enum, "at least"), minimum height (a profile without a height fails a set minimum). An unset condition always passes. Failing any → `prescreen_failed`, the svc is not called, and the notification names every unmet condition (the posting never shows age or gender, RA 10911). Prescreen fields never enter any score.
+Hard filters from the confirmed profile:
+- age range (age computed from birthdate, inclusive limits);
+- gender requirement (`any` always passes);
+- minimum education level (ordered enum, "at least");
+- minimum height (a profile without a height fails a set minimum);
+- **location** *(v2, decision 47)*: the applicant's city / municipality (`applicant.city_code`, PSGC, decision 46) must be one of the vacancy's deployment cities (`job_vacancy_city`). A vacancy without cities accepts any location. A profile without a city code fails a set list and is told to complete the address; Apply already blocks such profiles. The reason shown is "Your city or municipality is outside this job's area."
+
+An unset condition always passes. Failing any → `prescreen_failed`, the svc is not called, and the notification names every unmet condition (the posting never shows age or gender, RA 10911). Pool matching (RANK-05) and the rematch scan (RANK-04) run the same function, so an applicant outside a vacancy's cities is never invited or offered it. Prescreen fields never enter any score.
 
 ### RANK-02 — Threshold and shortlist
 ```
@@ -319,6 +326,7 @@ order: final DESC, then matching DESC, then applied_at ASC, then application_id 
 | Rounding | 2 dp, half-up, computed in exact hundredths (`round2` in `algorithm.py` for MAT-04, on the decimal value like the API; `apps/api/src/domain/round.js` for RANK-02; integer hundredths in `packages/shared/src/scoring.js` for WSM-01 / FIN-01) | `RANK-02`, `WSM-01`, `FIN-01` | same numbers in JS, SQL, and the UI |
 | Probability bands | 80 / 60 / 40 / 20 → ratings 5 / 4 / 3 / 2, else 1 | `WSM-02` | Competency Profile form; informational |
 | Final score weights | 0.5 / 0.5 | `FIN-01` | PRD BR-07 |
+| Location | applicant city ∈ the vacancy's deployment cities (PSGC city / municipality codes); no cities = any location | `RANK-01` | v2 decision 47 (panel p5): applicants outside the client's area are not shortlisted; a hard filter, never a score |
 
 Changing any value = update this table, the CHANGELOG, and the tests in the same PR.
 
@@ -405,6 +413,7 @@ Print `docs/ALGORITHM_CODE.md` (`pnpm algo:snippets`) as the handout.
 | What if the resume has no Skills or Experience heading? | The missing section is replaced by the whole resume text (decision 12), so a resume is never scored 0 just for its layout; a detected section is used as is. |
 | Why no minimum years of experience? | Decision 11: the experience score is how relevant the experience is (`S_exp = R`). Years are shown to HR but never scored, so a long but unrelated work history earns nothing and a short relevant one is not penalized. |
 | Does the system use age or gender in scoring? | No. Those are vacancy prescreen conditions set by HR; matching and interview scores never use them. |
+| How does location work? | v2 decision 47: HR lists the cities the job deploys to; RANK-01 passes only applicants whose address city is one of them (no list = anywhere). It is a yes/no filter like age, so a nearby applicant gets no extra points, and the applicant sees the reason. |
 | Is the result deterministic? | Yes, for the same model version and inputs. The model name is stored with every result. |
 | Does a high score hire someone? | No. Scores rank and explain; HR verifies, interviews, and the client decides. |
 | How fast is it? | Model loaded once; embeddings cached; one match is an m × n matrix of a few dozen phrases — well under a second on CPU after warm-up. |

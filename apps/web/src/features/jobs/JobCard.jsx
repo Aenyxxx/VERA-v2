@@ -1,10 +1,14 @@
-import { BriefcaseBusiness, ChevronRight, Clock, MapPin } from "lucide-react";
+import { BriefcaseBusiness, CalendarDays, ChevronRight, Clock, Globe, MapPin, Users } from "lucide-react";
 import { Link } from "react-router-dom";
 
 /**
  * Applicant job card (from the legacy JobVacancies card; design 34: icon tile, title, summary, detail affordance).
- * The "View details" link stretches over the whole card, so the card is one click target.
+ * The "View details" link stretches over the whole card, so the card is one click target. Decision 47 (p5): slots, the
+ * posted date and an "Any location" tag (no deployment cities); never the company (A2, rule 4).
  */
+const postedDate = new Intl.DateTimeFormat("en-PH", { month: "short", day: "numeric", year: "numeric", timeZone: "Asia/Manila" });
+const TAG = "inline-flex min-w-0 items-center gap-1.5 rounded-md bg-surface-blue px-2 py-1";
+
 export function JobCard({ job }) {
   return (
     <article className="group/card relative flex gap-4 rounded-xl bg-card p-4 shadow-card ring-1 ring-border/80 transition-[box-shadow,transform] duration-150 ease-out hover:-translate-y-0.5 hover:shadow-raised has-[a:focus-visible]:ring-3 has-[a:focus-visible]:ring-ring/40 sm:p-5">
@@ -17,22 +21,38 @@ export function JobCard({ job }) {
 
         <p className="line-clamp-3 text-body text-muted-foreground">{job.summary}</p>
 
-        {(job.deploymentLocation || job.employmentType) && (
-          <div className="flex flex-wrap gap-2 pt-1 text-body-sm text-text">
-            {job.deploymentLocation && (
-              <span className="inline-flex min-w-0 items-center gap-1.5 rounded-md bg-surface-blue px-2 py-1">
-                <MapPin className="size-4 shrink-0 text-primary" aria-hidden="true" />
-                {job.deploymentLocation}
-              </span>
-            )}
-            {job.employmentType && (
-              <span className="inline-flex items-center gap-1.5 rounded-md bg-surface-blue px-2 py-1">
-                <Clock className="size-4 shrink-0 text-primary" aria-hidden="true" />
-                {job.employmentType}
-              </span>
-            )}
-          </div>
-        )}
+        <div className="flex flex-wrap gap-2 pt-1 text-body-sm text-text">
+          {job.deploymentLocation && (
+            <span className={TAG}>
+              <MapPin className="size-4 shrink-0 text-primary" aria-hidden="true" />
+              {job.deploymentLocation}
+            </span>
+          )}
+          {job.anyLocation && (
+            <span className={TAG}>
+              <Globe className="size-4 shrink-0 text-primary" aria-hidden="true" />
+              Any location
+            </span>
+          )}
+          {job.employmentType && (
+            <span className={TAG}>
+              <Clock className="size-4 shrink-0 text-primary" aria-hidden="true" />
+              {job.employmentType}
+            </span>
+          )}
+          {job.slotsNeeded != null && (
+            <span className={TAG}>
+              <Users className="size-4 shrink-0 text-primary" aria-hidden="true" />
+              {job.slotsNeeded} {job.slotsNeeded === 1 ? "slot" : "slots"}
+            </span>
+          )}
+          {job.postedAt && (
+            <span className="inline-flex items-center gap-1.5 px-1 py-1 text-muted-foreground">
+              <CalendarDays className="size-4 shrink-0" aria-hidden="true" />
+              Posted {postedDate.format(new Date(job.postedAt))}
+            </span>
+          )}
+        </div>
 
         <div className="mt-auto flex justify-end pt-2">
           <Link

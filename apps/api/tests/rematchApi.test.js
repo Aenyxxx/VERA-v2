@@ -280,6 +280,16 @@ describe("runRematch — scan and automatic offer after not_hired (BR-23, RANK-0
     expect(res.body.data).toMatchObject({ status: "offered", vacancyId: V_STORE, matchingScore: 71.15, interviewScore: 83.33, finalScore: 77.24 });
   });
 
+  it("decision 47: a vacancy whose deployment cities exclude the applicant is never matched or offered", async () => {
+    applicant.cityCode = "0301410000";
+    vacancies = [vacancyRow(V_BEST, "ZZ Best", "ZZ Co", { cityCodes: ["0301402000"] }), vacancyRow(V_STORE, "Store Crew", "ClayGo")];
+    const res = await runCall();
+    expect(res.body.data).toMatchObject({ status: "offered", vacancyId: V_STORE });
+    expect(matchResume).toHaveBeenCalledOnce(); // V_BEST stopped at the prescreen
+    const [listSql] = pool.query.mock.calls.find(([s]) => s.includes("not exists (select 1 from public.pool_invitation pi"));
+    expect(listSql.replace(/\s+/g, " ")).toContain('from public.job_vacancy_city vc where vc.job_vacancy_id = v.job_vacancy_id order by vc.city_code) as "cityCodes"');
+  });
+
   it("nothing kept (below threshold / below passing / prescreen) → no_match, no transaction", async () => {
     vacancies = [vacancyRow(V_OLD, "ZZ Old", "ZZ Co", { minAge: 40 }), vacancyRow(V_HIGH_PASS, "ZZ Low", "ZZ Co", { passingScore: 100 })];
     const res = await runCall();
@@ -412,6 +422,10 @@ describe("POST /api/applicant/offers/:id/accept | /decline (BR-23)", () => {
     ["failed company (BR-19)", () => { atFailed = true; }],
     ["already applied there", () => { applied = true; }],
     ["prescreen fails now", () => { vacancyForApply.minAge = 40; }],
+    ["the applicant's city is now outside the deployment cities (decision 47)", () => {
+      vacancyForApply.cityCodes = ["0301402000"];
+      applicant.cityCode = "0301410000";
+    }],
     ["threshold raised", () => { vacancyForApply.matchingThreshold = 99.5; }],
     ["passing score raised", () => { offer.passingScore = 95; }],
     ["pool entry replaced", () => { offer.poolActive = false; }],

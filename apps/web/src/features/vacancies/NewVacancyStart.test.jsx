@@ -216,6 +216,33 @@ describe("decision 51: New vacancy (p14)", () => {
     expect(payload).toMatchObject({ jobRoleId: "r2", skillIds: ["s2"], sectionWeights: [] });
   });
 
+  it("decision 47: a past posting also carries its deployment cities (preview row, the form, the payload)", async () => {
+    const BALIWAG = { cityCode: "0301402000", cityName: "City of Baliwag", provinceCode: "0301400000", provinceName: "Bulacan" };
+    api.get.mockImplementation(async (path) => {
+      if (path === "/admin/vacancies/v1/copy") return { ...COPY, cities: [BALIWAG] };
+      if (path === "/admin/vacancies/defaults") return { matchingThreshold: 40, capMultiplier: 8 };
+      if (path === "/admin/competencies") return RUBRIC;
+      if (path === "/admin/job-roles?status=active") return ROLES;
+      if (path.startsWith("/admin/vacancies/past-postings")) return POSTINGS;
+      if (path.startsWith("/admin/vacancy-templates")) return TEMPLATES;
+      return [];
+    });
+    const { user } = renderNew();
+    await user.click(await screen.findByRole("tab", { name: "Past postings" }));
+    await user.click(await screen.findByRole("button", { name: /Cashier · Kabayan Mart/ }));
+    expect(await screen.findByText("6 fields filled")).toBeInTheDocument();
+    expect(screen.getByText("City of Baliwag, Bulacan")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Continue to vacancy form" }));
+    expect(within(await screen.findByRole("list", { name: "Deployment cities" })).getByText("City of Baliwag, Bulacan")).toBeInTheDocument();
+    expect(screen.getByLabelText("Deployment location")).toHaveValue("City of Baliwag, Bulacan");
+
+    await user.selectOptions(screen.getByLabelText("Company"), "co-1");
+    await set(user, "Passing score (%)", "75");
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/admin/vacancies", expect.anything()));
+    expect(api.post.mock.calls.find(([p]) => p === "/admin/vacancies")[1].cityCodes).toEqual(["0301402000"]);
+  });
+
   it("Start blank opens an empty form; Back to templates returns to the choice", async () => {
     const { user } = renderNew();
     await user.click(await screen.findByRole("button", { name: "Start blank" }));

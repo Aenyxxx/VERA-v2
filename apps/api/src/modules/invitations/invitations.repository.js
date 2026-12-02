@@ -18,13 +18,15 @@ const num = (value) => (value == null ? null : Number(value));
  * Decision 37D: an applicant whose account HR deactivated from the Applicant Pool is never invited (account inactive,
  * entry availability 'unavailable'); both are checked so a run that started before the deactivation still skips them.
  * Decision 42 / A8: `talentPoolOptIn` is returned so RANK-05 (invitationExclusion) can skip who did not opt in.
+ * Decision 47: `cityCode` for the RANK-01 location condition.
  */
 export async function listPoolCandidates(vacancyId, db = pool) {
   const { rows } = await db.query(
     `select tp.talent_pool_id as "talentPoolId", tp.applicant_id as "applicantId", p.user_account_id as "userId",
             sa.applicant_type as "applicantType", p.age, p.gender, p.education_level as "educationLevel",
             p.height_cm::float as "heightCm", r.resume_id as "resumeId", x.sections,
-            ua.talent_pool_opt_in as "talentPoolOptIn"
+            ua.talent_pool_opt_in as "talentPoolOptIn",
+            (select ap.city_code from public.applicant ap where ap.applicant_id = tp.applicant_id) as "cityCode"
        from public.talent_pool tp
        join public.application sa on sa.application_id = tp.source_application_id
        join public.v_applicant_profile p on p.applicant_id = tp.applicant_id
