@@ -67,7 +67,8 @@ describe("POST /api/applicant/resume/parse", () => {
       capture: {
         fileName: "resume.pdf", fileSizeBytes: PDF.length, mimeType: "application/pdf", source: "pdf_text", pageCount: 1,
         text: "JUAN DELA CRUZ ...", ocr: null,
-        found: { personalInfo: true, education: false, experience: true, skills: true },
+        jobsFound: 0,
+        found: { personalInfo: true, education: false, experience: true, skills: true, reasonForLeaving: null },
       },
     });
     expect(extractResume).toHaveBeenCalledWith(expect.any(Buffer), "resume.pdf", "application/pdf");
@@ -154,7 +155,8 @@ describe("POST /api/applicant/resume/parse", () => {
       capture: {
         fileName: "resume.pdf", fileSizeBytes: PDF.length, mimeType: "application/pdf", source: "pdf_text", pageCount: 1,
         text: "JUAN DELA CRUZ ...", ocr: null,
-        found: { personalInfo: true, education: false, experience: true, skills: true },
+        jobsFound: 0,
+        found: { personalInfo: true, education: false, experience: true, skills: true, reasonForLeaving: null },
       },
     });
     expect(extractResume).toHaveBeenCalledWith(expect.any(Buffer), "resume.pdf", "application/pdf");
@@ -228,7 +230,8 @@ describe("decision 43: resume types and the Capture check", () => {
       fileName: "scan.png", fileSizeBytes: PNG.length, mimeType: "image/png", source: "ocr", pageCount: 2,
       text: "JUAN DELA CRUZ\nKabayam Mart", ocr,
       // a name but no email or contact number → personal information not found; no skills section text
-      found: { personalInfo: false, education: true, experience: true, skills: false },
+      jobsFound: 0,
+      found: { personalInfo: false, education: true, experience: true, skills: false, reasonForLeaving: null },
     });
   });
 

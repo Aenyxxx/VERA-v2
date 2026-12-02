@@ -10,6 +10,8 @@ import { extractResume } from "../../lib/svcClient.js";
 import { insertExtraction, insertResume } from "../applicant-profile/applicant-profile.repository.js";
 import { lockApplicant } from "../applications/applications.repository.js";
 import { findApplicantId } from "../documents/documents.repository.js";
+import { listJobs } from "../employment/employment.repository.js";
+import { reasonsComplete } from "../employment/employment.service.js";
 import { matchAddress } from "../geo/geo.data.js";
 import { hasApplicantProfile } from "../me/me.repository.js";
 
@@ -30,8 +32,9 @@ const filled = (text) => String(text ?? "").trim() !== "";
 /**
  * Decision 43 (p2): what the applicant's Capture check shows: the file, how it was read (pdf_text | docx | ocr), the
  * text VERA read, the OCR confidence summary, and which checklist items were found (equal weight, A21).
+ * Decision 45: `reasonForLeaving` = null (no jobs: the item is hidden), or whether every previous job has its reason.
  */
-function captureOf(file, type, extraction) {
+function captureOf(file, type, extraction, reasonForLeaving = null) {
   const profile = extraction.profile ?? {};
   const sections = extraction.sections ?? {};
   return {
@@ -42,13 +45,30 @@ function captureOf(file, type, extraction) {
     pageCount: extraction.pageCount ?? null,
     text: extraction.rawText ?? "",
     ocr: extraction.ocr ?? null,
+    jobsFound: Array.isArray(extraction.workHistory) ? extraction.workHistory.length : 0, // decision 45 (EXT-07)
     found: {
       personalInfo: (filled(profile.firstName) || filled(profile.lastName)) && (filled(profile.email) || filled(profile.contactNumber)),
       education: filled(sections.education),
       experience: filled(sections.experience),
       skills: filled(sections.skills),
+      reasonForLeaving,
     },
   };
+}
+
+/**
+ * Decision 45: the Capture check's "Reason for leaving" item. At Setup the resume's jobs have no reason yet (false), or
+ * there are no jobs (null). When replacing, the saved Employment history decides (the new resume does not change it);
+ * with nothing saved, the new resume's jobs make it false.
+ */
+async function reasonForLeavingFound(userId, replacing, extraction) {
+  const resumeHasJobs = Array.isArray(extraction.workHistory) && extraction.workHistory.length > 0;
+  if (replacing) {
+    const applicantId = await findApplicantId(userId);
+    const saved = applicantId ? await listJobs(applicantId) : [];
+    if (saved.length) return reasonsComplete(saved);
+  }
+  return resumeHasJobs ? false : null;
 }
 
 /**
@@ -89,7 +109,7 @@ export async function parseResume({ userId, email, file, fileType = RESUME_TYPES
     warnings: extraction.warnings ?? [],
     fileName: file.originalname,
     yearsExperience: extraction.yearsExperience ?? 0,
-    capture: captureOf(file, fileType, extraction), // decision 43
+    capture: captureOf(file, fileType, extraction, await reasonForLeavingFound(userId, replacing, extraction)), // decisions 43, 45
   };
   if (replacing) return result;
   // The account email is the login and cannot be changed here (FR-PROF-05); the resume's email is ignored.

@@ -1,4 +1,4 @@
-"""POST /extract — resume file -> text, sections, skills/experience, years, and the auto-filled profile (TRD §8).
+"""POST /extract — resume file -> text, sections, skills/experience, years, the auto-filled profile and the work history (TRD §8).
 
 Decision 43: the file may be a PDF, a Word file (DOCX), a JPG or a PNG. Only the text step differs by type; the same
 cleaning, sections, profile and years pipeline runs after it. A text PDF is read exactly as before (byte-identical
@@ -13,12 +13,13 @@ from app.extractors.ocr import OcrUnavailable, UnreadableImage, ocr_image, open_
 from app.extractors.pdf_text import extract_page_text
 from app.extractors.profile import build_profile
 from app.extractors.sections import split_sections
+from app.extractors.work_history import extract_work_history
 from app.matchers.algorithm import prepare_resume
 from app.standardizers.resume import standardize_text
 from app.validators.file_validator import validate_file
 from app.validators.pdf import validate_pdf
 
-EXTRACTOR_VERSION = "1.1.0"  # 1.1.0: decision 43 (DOCX, JPG, PNG, OCR); text PDFs unchanged
+EXTRACTOR_VERSION = "1.2.0"  # 1.1.0: decision 43 (DOCX, JPG, PNG, OCR); 1.2.0: decision 45 workHistory (EXT-07); text PDFs unchanged
 
 UNREADABLE = "We could not read text from this file. Upload a clearer scan, a text-based PDF or a Word (DOCX) file."
 
@@ -116,6 +117,7 @@ async def extract(file: UploadFile = File(...)):
         "experienceText": sections.get("experience", ""),
         "yearsExperience": prep["years"],
         "profile": build_profile(cleaned, sections),                # EXT-04
+        "workHistory": extract_work_history(sections.get("experience", "")),  # EXT-07 (decision 45; never scored)
         "warnings": prep["warnings"],
         "extractorVersion": EXTRACTOR_VERSION,
     }

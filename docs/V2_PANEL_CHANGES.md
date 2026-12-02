@@ -234,6 +234,26 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 
 ### 45 — Employment history with reason for leaving, gap note, total experience (p4)
 
+**Status: built (Dec 3, 2026).**
+- **Migration** `20261206010000_v2_employment_history.sql` (#19d, 45's part; owner yes):
+  - the two tables below, as proposed;
+  - plus 3 integrity checks (owner yes): months on the 1st; `still_employed` only with no end month; a gap ends on or after its start.
+- **Owner answers (Dec 3, 2026):**
+  - **A reason is required for a previous job.** A current job (no end month) is always "Still employed here", and only a current job may have that reason.
+  - **One Save for the whole list:** declaration (49), then one `PUT /api/applicant/employment` (kept rows updated with their `source`, removed rows deleted, new rows `applicant`; gap notes replaced; the declaration row in the same transaction).
+  - The "Why we ask" note uses the p4 wording.
+- **svc EXT-07:** `extractors/work_history.py`, `/extract` `workHistory`, never scored. The text-PDF identity snapshot gained only `workHistory`; `extractorVersion` is 1.2.0.
+- **Setup:**
+  - Confirm pre-fills the rows from `workHistory` (`source resume`; a current job is "Still employed here", a previous job has no reason yet).
+  - The review step says how many jobs were found.
+  - The Capture check adds **Reason for leaving** (shown when there are jobs; missing until the applicant fills it).
+- **My Profile:** the **Employment history** card, under the Profile card.
+- **Total experience and gaps:** total = merged months (inclusive, overlaps once, a current job runs to this month, Manila); gap = ≥ 2 months between merged jobs (not after the last job). Computed by `@vera/shared` `employmentSummary`, used by both the API and the web.
+- **HR:** the review sheet's **Employment history** section (jobs, reasons, total, gaps with notes). Never in the client packet (56 decides the score sheet).
+- **Not done:**
+  - Existing (pre-45) applicants have no rows, so their card starts empty with Add a job.
+  - Versions / recompute stay with 44.
+
 **Current state**
 - No structured work history anywhere: experience is the free text `resume_extraction.sections.experience` / `experience_text`. Total years: svc `apps/svc/app/matchers/rules.py:20-67` (`total_years`, merged date ranges) only when an experience section is detected (`algorithm.py:136`), stored in `resume_extraction.years_experience` and `matching_result.years_experience`, shown in screening, never scored (decision 11).
 
@@ -802,7 +822,7 @@ New dependencies to approve: `pytesseract`, `Pillow`, `python-docx` (svc) · `@d
 | 42 3-step sign-up + consent evidence — **built (Dec 2, 2026)** | M | yes (`20261205000000_v2_applicant_consent.sql`) | 41, 49 |
 | 43 PDF/DOCX/JPG/PNG + OCR + capture check — **built (Dec 3, 2026)** | L | yes (`20261206009500_v2_resume_formats.sql`) | — |
 | 44 Review, versions, diff, flag, recompute | L | yes | 43, 45, 49, 50 |
-| 45 Employment history | M | yes | 43, 44, 49 |
+| 45 Employment history — **built (Dec 3, 2026)** | M | yes (`20261206010000_v2_employment_history.sql`) | 43, 49 (44 later snapshots it) |
 | 46 PSGC address — **built (Dec 2, 2026)** | M | yes (`20261205006000_v2_applicant_address.sql`) | — |
 | 47 Vacancy cities + location prescreen + job filters — **built (Dec 2, 2026)** | M | yes (`20261206007000_v2_vacancy_cities.sql`) | 46, 51 |
 | 48 Profile photo — **built (Dec 2, 2026)** | S | yes (`20261205005000_v2_applicant_photo.sql`) | 49 |
@@ -834,7 +854,8 @@ Each file needs the owner's yes before it is written; the owner applies it in th
 | 19b | `20261205005000_v2_applicant_photo.sql` (**written Dec 2, 2026; owner yes**) | `applicant.photo_path`, `applicant.photo_updated_at` (checks: path format, set together); new private bucket `photos` (2 MB, jpeg/png) | Day 2 (48) |
 | 19c | `20261205006000_v2_applicant_address.sql` (**written Dec 2, 2026; owner yes**) | `applicant.province_code, city_code, barangay_code, barangay, zip_code` (ZIP check `^[0-9]{4}$`), index `applicant_city_code_idx` | Day 2 (46) |
 | 19d (43) | `20261206009500_v2_resume_formats.sql` (**written Dec 3, 2026; owner yes**; sorts after #20d) | `resume_extraction.extraction_source` (check), `resume_extraction.ocr_confidence` (OCR only, check); bucket `resumes` mime types (PDF, DOCX, JPG, PNG) (decision 43) | Day 5 (43) |
-| 19d (rest) | planned with 44 / 45 (a new file sorting after the last applied one) | enum `data_version_kind`; `applicant.current_data_version_id`; `employment_history`; `employment_gap_note`; `applicant_data_version` (+ v1 backfill); `application.data_version_id` | Days 5–6 |
+| 19d (45) | `20261206010000_v2_employment_history.sql` (**written Dec 3, 2026; owner yes**; sorts after 19d (43)) | `employment_history` (A11 reason check, `source` resume/applicant, 3 integrity checks), `employment_gap_note` (unique per applicant + gap); RLS on, no policies (decision 45) | Day 6 (45) |
+| 19d (rest) | planned with 44 (a new file sorting after the last applied one) | enum `data_version_kind`; `applicant.current_data_version_id`; `applicant_data_version` (+ v1 backfill); `application.data_version_id` | Day 6 (44) |
 | 20a | `20261206000000_v2_skills_bank.sql` (**written Dec 2, 2026; owner yes**) | `skill_category`, `skill`, `skill_alias`, `job_vacancy_skill` (decision 50 Part A; no seed rows, no `audit_log`) | Day 3 (50 Part A) |
 | 20b | `20261206005000_v2_job_roles_templates.sql` (**written Dec 2, 2026; owner yes**) | `job_role`, `vacancy_template`, `vacancy_template_skill`; `job_vacancy.job_role_id, created_from_template_id` (decision 51; no reapply columns, no seed rows) | Day 3 (51) |
 | 20c | `20261206007000_v2_vacancy_cities.sql` (**written Dec 2, 2026; owner yes**) | `job_vacancy_city` (decision 47; no backfill: no rows = any location) | Day 4 (47) |
@@ -855,8 +876,8 @@ Each day = one or more tasks (plan → approval → build → tests → lint →
 | 2 | 41 + 42 sign-up wizard, OTP, consent evidence (**built Dec 2, 2026**, with 49 Part B); 48 profile photo (**built Dec 2, 2026**); 46 PSGC address (data files + geo API + form; **built Dec 2, 2026**) | #19a, #19b, #19c (written), #19d |
 | 3 | 50 skills bank (+ MAT-06 mapping, import; **Part A built Dec 2, 2026**, MAT-06 with 44); 51 job roles + templates + past postings; settings page shell (tabs) (**built Dec 2, 2026**) | #20a, #20b (written), #20c |
 | 4 | 47 vacancy cities + RANK-01 location + applicant job filters (**built Dec 2, 2026**); 52 reapply rules (RANK-06, settings tab, vacancy fields, early reapply) (**built Dec 2, 2026**) | #20c, #20d (written), #20e |
-| 5 | 43 svc multi-format extraction (EXT-05 OCR, EXT-06 DOCX) + capture check screen (**built Dec 3, 2026**; OCR did not slip) (OCR moves to Day 9 morning if the Tesseract setup slips, A24); 45 svc work-history extraction (EXT-07) | — |
-| 6 | 44 review extracted data, versions, diff, HR resume history, recompute before interview; 45 employment history page | — |
+| 5 | 43 svc multi-format extraction (EXT-05 OCR, EXT-06 DOCX) + capture check screen (**built Dec 3, 2026**; OCR did not slip) (OCR moves to Day 9 morning if the Tesseract setup slips, A24); 45 svc work-history extraction (EXT-07) (**built Dec 3, 2026**) | — |
+| 6 | 44 review extracted data, versions, diff, HR resume history, recompute before interview; 45 employment history page (**built Dec 3, 2026**) | — |
 | 7 | 53 Google Calendar (OAuth, settings tab, schedule page, Meet, .ics, reschedule sync, dashboard Join); 55 templates tab + email log; 54 competency profile page | #21 |
 | 8 | 56 score sheet (page + PDF); 57 reports builder + CSV export (no saved reports, no PDF; A24); 58 board, simplified (desktop drag + phone "Move to"; A24); 59 data side only (A24); 61 remaining mobile cards | #17, #22 |
 | 9 | 43's OCR in the morning if it slipped from Day 5 (A24). **Full test**: `pnpm test`, `pnpm lint`, `pnpm algo:check` / `algo:map` / `algo:snippets`; edit check scripts (s11–s18, p1–p4 + new `check-v2-*.ps1` for email outbox, reapply, recompute, board moves) — owner runs them on a throwaway reset; manual mobile pass (p15 widths) | — |

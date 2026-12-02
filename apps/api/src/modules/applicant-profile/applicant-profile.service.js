@@ -6,6 +6,7 @@ import { businessRule, conflict, notFound } from "../../lib/errors.js";
 import { logger } from "../../lib/logger.js";
 import { moveFile } from "../../lib/storage.js";
 import { insertDeclaration } from "../consents/consents.repository.js";
+import { insertWorkHistoryFromResume } from "../employment/employment.service.js";
 import { hasApplicantProfile } from "../me/me.repository.js";
 import { deleteDraft, findDraft } from "../resumes/resumes.repository.js";
 
@@ -24,6 +25,7 @@ const ALREADY_SET_UP = "Your profile is already set up.";
  * Confirm profile (FR-PROF-04): applicant + resume + resume_extraction are saved together, the draft is removed.
  * The file is moved out of drafts/ before the transaction (storage is not transactional) and moved back on failure.
  * Decision 49 Part B: the applicant's declaration is stored in the same transaction (consent_record, source profile).
+ * Decision 45: the resume's work history (svc EXT-07) pre-fills the Employment history (source resume) in it too.
  */
 export async function confirmProfile({ userId, profile, evidence = {} }) {
   if (await hasApplicantProfile(userId)) throw conflict(ALREADY_SET_UP);
@@ -44,6 +46,7 @@ export async function confirmProfile({ userId, profile, evidence = {} }) {
         fileSizeBytes: draft.fileSizeBytes,
       });
       await insertExtraction(client, resumeId, draft.extraction);
+      await insertWorkHistoryFromResume(client, applicantId, draft.extraction?.workHistory);
       await deleteDraft(userId, client);
       await insertDeclaration(client, { userId, source: "profile", evidence });
     });

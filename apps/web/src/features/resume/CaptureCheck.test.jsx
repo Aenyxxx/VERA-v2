@@ -115,3 +115,18 @@ describe("CaptureCheck (decision 43, p2)", () => {
     expect(screen.getByRole("button", { name: "Replace file" })).toBeInTheDocument();
   });
 });
+
+describe("decision 45: the 'Reason for leaving' item", () => {
+  it("shown when there are jobs; missing until the applicant fills it (with where to add it), and counted equally", () => {
+    renderCheck({ ...PDF_CAPTURE, found: { ...ALL_FOUND, reasonForLeaving: false } });
+    const items = within(screen.getByRole("list", { name: "Checklist" })).getAllByRole("listitem").map((li) => li.textContent);
+    expect(items.at(-1)).toBe("Reason for leaving: not found — add it on My Profile → Employment history.");
+    expect(screen.getByText("Completeness 80%")).toBeInTheDocument(); // 4 of 5
+    expect(captureChecklist({ ...PDF_CAPTURE, found: { ...ALL_FOUND, reasonForLeaving: true } })).toMatchObject({ completeness: 100 });
+  });
+
+  it("hidden without jobs (null) and for an older answer without the field", () => {
+    expect(captureChecklist({ ...PDF_CAPTURE, found: { ...ALL_FOUND, reasonForLeaving: null } }).items.map((i) => i.key)).not.toContain("reasonForLeaving");
+    expect(captureChecklist(PDF_CAPTURE).items).toHaveLength(4);
+  });
+});

@@ -16,6 +16,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`f119a32` in this repository's history, Oct 27, 2026). Everything from **[Unreleased]** below downward is v1; v2 changes go in this section.
 
 ### Database
+- Decision 45 (v2, Dec 3, 2026; owner yes): migration `20261206010000_v2_employment_history.sql` (45's part of #19d).
+  - **`employment_history`:** the applicant's jobs; months on the 1st; end null = current job; `reason_for_leaving` from the A11 list; `reason_detail` ≤ 500; `source` resume / applicant; `sort_order`; `set_updated_at`.
+  - **`employment_gap_note`:** a note per gap, unique per applicant + gap.
+  - **Checks:** months; still_employed only for a current job; gap order.
+  - RLS on, no policies.
+  - **Not yet applied:** the owner runs it before starting the new API code.
+  - ERD: 2 entities.
 - Decision 43 (v2, Dec 3, 2026; owner yes): migration `20261206009500_v2_resume_formats.sql` (43's part of #19d).
   - `resume_extraction.extraction_source` (`pdf_text` default | `docx` | `ocr`, check).
   - `resume_extraction.ocr_confidence` (jsonb, only with `ocr`, check).
@@ -71,6 +78,19 @@ v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`
   - ERD: entity `email_template`, attribute `notification.email_attempts`.
 
 ### Added
+- Decision 45 (v2, Dec 3, 2026): **Employment history** (p4).
+  - **svc:** **EXT-07** `workHistory` from the experience section (title, employer, start / end month, duties); informational, never scored.
+  - **API:**
+    - `GET` / `PUT /api/applicant/employment` (one Save with the declaration; a reason required for previous jobs; gap notes only for real gaps);
+    - the resume's jobs pre-fill the history at confirm;
+    - `capture.found.reasonForLeaving` and `capture.jobsFound`;
+    - `employmentHistory` on HR's review sheet (never the packet).
+  - **Shared:** `employment.js` (A11 list, total experience with overlaps once, gaps ≥ 2 months).
+  - **Web:**
+    - the Employment history card on My Profile (job cards, reason select, Tell us more, Add / Remove a job, Total experience, Jobs listed, gap cards with notes, Why we ask);
+    - the Capture check item "Reason for leaving";
+    - the Setup note;
+    - the review sheet section.
 - Decision 43 (v2, Dec 3, 2026): **resumes as PDF, Word (DOCX), JPG or PNG, with OCR and a Capture check** (p2).
   - **svc:**
     - EXT-01 signature validation;
@@ -164,6 +184,7 @@ v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`
   - Nothing new is sent or stored; Part B (API + `consent_record`) comes with decision 42.
 
 ### Changed
+- Decision 45: the svc `extractorVersion` is 1.2.0 (`/extract` adds `workHistory`). Text PDFs are otherwise unchanged: the identity snapshot gained only that key.
 - Decision 43: EXT-01 is renamed "File validation and PDF text extraction". A text PDF gives byte-identical text and identical scores (snapshot test). The svc `extractorVersion` is 1.1.0. Multer's size message no longer says PDF.
 - Decision 43: python-docx (approved) was **not** kept. Its lxml dependency was blocked by Windows Application Control, so DOCX is read with the standard library (owner, Dec 3, 2026).
 - Decision 52: **RANK-06 replaces the fixed 1-year company block (decision 5, superseded)**.

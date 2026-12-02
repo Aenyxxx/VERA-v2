@@ -116,7 +116,7 @@ export function CaptureCheck({ capture, onReplace, onContinue, continueLabel = "
               {item.label}
               <span className="sr-only">{item.ok ? ": found" : ": not found"}</span>
               {!item.ok && item.key !== "lowConfidence" && (
-                <span className="text-muted-foreground"> — you can add it in the next step.</span>
+                <span className="text-muted-foreground"> — {item.hint ?? "you can add it in the next step."}</span>
               )}
             </span>
           </li>

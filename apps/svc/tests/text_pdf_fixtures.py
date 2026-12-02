@@ -11,7 +11,7 @@ import fitz
 
 GOLDEN = Path(__file__).parent / "fixtures" / "text_pdf_golden.json"
 COMPARED = ("pageCount", "rawText", "standardizedText", "sections", "skillsText", "experienceText",
-            "yearsExperience", "profile", "warnings")
+            "yearsExperience", "profile", "warnings", "workHistory")  # workHistory: decision 45 (EXT-07), added to the snapshot
 
 # docs/test-cases.md standard applicant (the lines of tests/test_extract_endpoint.py, with a closed date range: "Present"
 # would make yearsExperience depend on the day the test runs)
@@ -110,5 +110,5 @@ if __name__ == "__main__":
 
     GOLDEN.parent.mkdir(exist_ok=True)
     data = snapshot(TestClient(app), {"X-Internal-Key": "golden"})
-    GOLDEN.write_text(json.dumps(data, indent=2, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
+    GOLDEN.write_text(json.dumps(data, indent=2, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
     print(f"wrote {GOLDEN} ({', '.join(data)})")

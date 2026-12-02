@@ -4,6 +4,7 @@ import { useLocation } from "react-router-dom";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { StatusPanel } from "@/features/applications/StatusPanel";
 import { InterviewCard } from "@/features/interviews/InterviewCard";
+import { EmploymentHistoryCard } from "@/features/employment/EmploymentHistoryCard";
 import { RecentNotifications } from "@/features/notifications/RecentNotifications";
 import { ProfileCard } from "@/features/profile/ProfileCard";
 import { ProfilePhotoCard } from "@/features/profile/ProfilePhotoCard";
@@ -34,6 +35,7 @@ export default function Dashboard() {
         <div className="flex flex-col gap-6">
           <ProfilePhotoCard />
           <ProfileCard />
+          <EmploymentHistoryCard />
         </div>
         <div className="flex flex-col gap-6">
           <div id={MY_APPLICATIONS_ID} className="scroll-mt-20">

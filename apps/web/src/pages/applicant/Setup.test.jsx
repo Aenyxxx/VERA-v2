@@ -467,3 +467,42 @@ describe("decision 43: Setup has a Capture check step between upload and review 
     expect(api.post).not.toHaveBeenCalled();
   });
 });
+
+describe("decision 45: the resume's jobs on the review step", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    api.get.mockImplementation(
+      async (path) => geoResponse(path) ?? { userId: "u1", email: "juan@vera.test", role: "applicant", hasProfile: false },
+    );
+  });
+
+  const capture = (jobsFound) => ({
+    fileName: "Juan_Resume.pdf", fileSizeBytes: 500, mimeType: "application/pdf", source: "pdf_text", pageCount: 1,
+    text: "JUAN", ocr: null, jobsFound,
+    found: { personalInfo: true, education: true, experience: true, skills: true, reasonForLeaving: jobsFound ? false : null },
+  });
+
+  it("says how many jobs were found and where the reasons are added; the check lists Reason for leaving as missing", async () => {
+    api.post.mockResolvedValueOnce({ ...PARSED, capture: capture(2) });
+    const user = userEvent.setup();
+    renderSetup();
+    await user.upload(screen.getByLabelText("Choose your resume file"), resumePdf());
+    expect(await screen.findByText("Reason for leaving")).toBeInTheDocument();
+    expect(screen.getByText("Completeness 80%")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Review extracted details" }));
+    expect(await screen.findByRole("note")).toHaveTextContent(
+      "We found 2 jobs in your resume. They are added to My Profile → Employment history, where you add the reason for leaving.",
+    );
+  });
+
+  it("no jobs in the resume: no note", async () => {
+    api.post.mockResolvedValueOnce({ ...PARSED, capture: capture(0) });
+    const user = userEvent.setup();
+    renderSetup();
+    await user.upload(screen.getByLabelText("Choose your resume file"), resumePdf());
+    await user.click(await screen.findByRole("button", { name: "Review extracted details" }));
+    await screen.findByLabelText("First name");
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+  });
+});
+

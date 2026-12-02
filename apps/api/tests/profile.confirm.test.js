@@ -106,6 +106,34 @@ describe("POST /api/applicant/profile/confirm", () => {
     expect(extractionParams[6]).toBe(2.5);
   });
 
+  it("decision 45: the resume's work history (EXT-07) pre-fills the Employment history in the same transaction", async () => {
+    pool.query.mockImplementation(
+      fakeQueries({
+        draft: {
+          ...DRAFT,
+          extraction: {
+            ...DRAFT.extraction,
+            workHistory: [
+              { title: "Barista", employer: "Kape Co.", start: "2024-03", end: null, duties: "Made drinks" },
+              { title: "Cashier", employer: "Kabayan Mart", start: "2020-01", end: "2023-12", duties: "" },
+            ],
+          },
+        },
+      }),
+    );
+    const res = await confirm();
+    expect(res.status).toBe(201);
+    const applicantId = res.body.data.applicantId;
+    const sql = txStatements();
+    expect(sql.slice(3, 5).every((s) => s.startsWith("insert into public.employment_history"))).toBe(true);
+    expect(sql[5]).toMatch(/^delete from public.resume_draft/);
+    expect(sql[6]).toMatch(/^insert into public.consent_record/);
+    expect(txClient.query.mock.calls.slice(3, 5).map(([, params]) => params)).toEqual([
+      [applicantId, "Barista", "Kape Co.", "2024-03-01", null, "still_employed", null, "Made drinks", "resume", 0],
+      [applicantId, "Cashier", "Kabayan Mart", "2020-01-01", "2023-12-01", null, null, null, "resume", 1],
+    ]);
+  });
+
   it("moves the file back to drafts when the transaction fails", async () => {
     withTransaction.mockRejectedValueOnce(new Error("db down"));
     const res = await confirm();

@@ -25,6 +25,7 @@ import { isFullyVerified, responseDueAt } from "../../domain/verification.js";
 import { businessRule, conflict, notFound } from "../../lib/errors.js";
 import { signedUrl } from "../../lib/storage.js";
 import { lockApplicant } from "../applications/applications.repository.js";
+import { employmentOf } from "../employment/employment.service.js";
 import { findEvaluationSummary } from "../evaluations/evaluations.repository.js";
 import { withPhotoUrls } from "../photos/photos.service.js";
 import { lockVacancy } from "../vacancies/vacancies.repository.js";
@@ -147,6 +148,7 @@ export async function getApplicationForHr(applicationId) {
     reusedRatingsSource(pool, app.applicantId, applicationId),
     findEvaluationSummary(applicationId),
   ]);
+  const employment = await employmentOf(app.applicantId); // decision 45 (HR only; never the client packet)
   const { filePath: _resumePath, ...resume } = resumeRow ?? {};
   // Decision 16: marks what the applicant sent with this application; verification is unchanged.
   const documents = currentDocuments.map((doc) => ({ ...doc, attachedWhenApplying: attachedIds.includes(doc.documentId) }));
@@ -198,6 +200,13 @@ export async function getApplicationForHr(applicationId) {
             modelName: app.modelName,
             warnings: app.warnings ?? [], // e.g. the decision-12 whole-resume fallback (Phase 3, answer 15)
           },
+    // Decision 45: the applicant's current Employment history (jobs with reasons, total experience, gaps with notes).
+    employmentHistory: {
+      jobs: employment.jobs,
+      totalMonths: employment.summary.totalMonths,
+      jobCount: employment.summary.jobCount,
+      gaps: employment.summary.gaps,
+    },
     resume: resumeRow ? resume : null,
     documents,
     requests,

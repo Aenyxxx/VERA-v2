@@ -4,6 +4,7 @@ import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("@/features/employment/EmploymentHistoryCard", () => ({ EmploymentHistoryCard: () => <section aria-label="Employment history" /> }));
 vi.mock("@/features/applications/StatusPanel", () => ({ StatusPanel: () => <section aria-label="My applications" /> }));
 vi.mock("@/features/interviews/InterviewCard", () => ({ InterviewCard: () => null }));
 vi.mock("@/features/notifications/RecentNotifications", () => ({ RecentNotifications: () => null }));
@@ -48,5 +49,13 @@ describe("My Profile: My Applications anchor (A12)", () => {
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
     expect(scrollIntoView.mock.contexts[0]).toHaveAttribute("id", "my-applications");
     expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "smooth", block: "start" });
+  });
+});
+
+describe("decision 45: Employment history on My Profile (p4)", () => {
+  it("is in the left column, right under the profile card", () => {
+    renderAt("/applicant");
+    const profile = screen.getByRole("region", { name: "Profile" });
+    expect(profile.nextElementSibling).toBe(screen.getByRole("region", { name: "Employment history" }));
   });
 });

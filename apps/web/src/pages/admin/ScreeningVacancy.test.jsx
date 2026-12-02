@@ -542,3 +542,37 @@ describe("Review sheet (FR-SCR-02..06)", () => {
     expect(screen.getByRole("tablist", { hidden: true }).className).toContain("overflow-x-auto");
   });
 });
+
+describe("decision 45: Employment history on the review sheet (HR only)", () => {
+  it("lists the jobs with period and reason for leaving, the total experience, and each gap with its note", async () => {
+    review = sheet({
+      employmentHistory: {
+        jobs: [
+          { employmentId: "e1", jobTitle: "Barista", employer: "Kape Co.", startMonth: "2024-03", endMonth: "2025-08",
+            reasonForLeaving: "better_opportunity", reasonDetail: "Higher pay", duties: null, source: "applicant" },
+          { employmentId: "e2", jobTitle: "Cashier", employer: "Kabayan Mart", startMonth: "2020-01", endMonth: "2023-12",
+            reasonForLeaving: null, reasonDetail: null, duties: null, source: "resume" },
+        ],
+        totalMonths: 66,
+        jobCount: 2,
+        gaps: [{ start: "2024-01", end: "2024-02", months: 2, note: "Took care of family" }],
+      },
+    });
+    renderAt(`/admin/screening/${V}/a1`);
+    const dialog = await openSheet();
+    const list = within(dialog).getByRole("list", { name: "Employment history" });
+    const items = within(list).getAllByRole("listitem");
+    expect(items[0]).toHaveTextContent("Barista · Kape Co.");
+    expect(items[0]).toHaveTextContent("Mar 2024 – Aug 2025 (1 yr 6 mos)");
+    expect(items[0]).toHaveTextContent("Reason for leaving: Better opportunity — Higher pay");
+    expect(items[1]).toHaveTextContent("Reason for leaving: Not given");
+    expect(within(dialog).getByText("Total experience").nextElementSibling).toHaveTextContent("5 yrs 6 mos");
+    expect(within(dialog).getByText("Gap: Jan 2024 – Feb 2024 (2 months).").parentElement).toHaveTextContent("Took care of family");
+  });
+
+  it("no rows: 'No employment history on file.'", async () => {
+    renderAt(`/admin/screening/${V}/a1`);
+    const dialog = await openSheet();
+    expect(within(dialog).getByText("No employment history on file.")).toBeInTheDocument();
+  });
+});

@@ -36,6 +36,7 @@ import { formatBytes, formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 import { useDropApplication, useRequestDocument, useReviewApplication, useVerify, useWithdrawRequest } from "./api";
+import { EmploymentHistorySection } from "./EmploymentHistorySection";
 
 const fullName = (a) => [a.firstName, a.middleName, a.lastName, a.suffix].filter(Boolean).join(" ");
 const typeLabel = (doc) => (doc.label ? `${DOCUMENT_TYPE_LABELS[doc.documentType]} (${doc.label})` : DOCUMENT_TYPE_LABELS[doc.documentType]);
@@ -495,6 +496,11 @@ export function ReviewSheet({ applicationId, onClose }) {
                     .join(" ")}
                 </Fact>
               </dl>
+            </Section>
+
+            {/* decision 45: the applicant's jobs with reasons for leaving, total experience and gap notes (HR only) */}
+            <Section title="Employment history">
+              <EmploymentHistorySection history={data.employmentHistory} />
             </Section>
 
             <Section title="Matching details">

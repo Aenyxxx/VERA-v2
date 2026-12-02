@@ -227,6 +227,40 @@ describe("GET /api/admin/applications/:id (FR-SCR-02, FR-SCR-06; TC-42)", () => 
     expect(data.nextStep).toBeNull(); // TC-42: a pending document keeps the next step closed
   });
 
+  it("decision 45: the review sheet carries the applicant's employment history (jobs with reasons, total, gaps with notes)", async () => {
+    const jobs = [
+      { employmentId: "e1", jobTitle: "Cashier", employer: "Kabayan Mart", startMonth: "2022-03", endMonth: "2025-06",
+        reasonForLeaving: "end_of_contract", reasonDetail: "Five-month contract renewals ended", duties: null, source: "resume" },
+      { employmentId: "e2", jobTitle: "Sales Clerk", employer: "Puregold", startMonth: "2020-01", endMonth: "2021-10",
+        reasonForLeaving: "better_opportunity", reasonDetail: null, duties: null, source: "applicant" },
+    ];
+    const reads = [];
+    const base = pool.query.getMockImplementation();
+    pool.query.mockImplementation(async (sql, params) => {
+      if (sql.includes("from public.employment_history")) {
+        reads.push(params);
+        return { rows: jobs };
+      }
+      if (sql.includes("from public.employment_gap_note")) return { rows: [{ gapStart: "2021-11", gapEnd: "2022-02", note: "Studied" }] };
+      return base(sql, params);
+    });
+
+    const res = await hr("get", `/api/admin/applications/${APP_ID}`);
+    expect(res.status).toBe(200);
+    expect(reads).toEqual([[APPLICANT_ID]]);
+    expect(res.body.data.employmentHistory).toEqual({
+      jobs,
+      totalMonths: 40 + 22,
+      jobCount: 2,
+      gaps: [{ start: "2021-11", end: "2022-02", months: 4, note: "Studied" }],
+    });
+  });
+
+  it("decision 45: an applicant without employment rows gets an empty history", async () => {
+    const res = await hr("get", `/api/admin/applications/${APP_ID}`);
+    expect(res.body.data.employmentHistory).toEqual({ jobs: [], totalMonths: 0, jobCount: 0, gaps: [] });
+  });
+
   it("decision 16 (TC-113): documents attached when applying are marked; verification is unchanged", async () => {
     const OTHER_DOC = "99999999-9999-4999-8999-999999999991";
     documents = [

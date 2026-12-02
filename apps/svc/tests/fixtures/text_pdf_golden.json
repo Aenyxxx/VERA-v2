@@ -27,6 +27,15 @@
     "skillsText": "Cash handling, POS system, MS Office",
     "standardizedText": "JUAN DELA CRUZ\nBlk 5 Lot 3, Brgy. San Jose, Baliuag, Bulacan\nEmail: juan@example.com\nMobile: 0917-123-4567\nDate of Birth: July 10, 2002\nGender: Male\nHeight: 5'8\"\nEXPERIENCE\nCashier - Kabayan Mart\nMarch 2022 - June 2025\n- Processed cash and cashless payments and issued receipts\nEDUCATION\nBaliuag National High School\nHigh School Graduate\nSKILLS\nCash handling, POS system, MS Office",
     "warnings": [],
+    "workHistory": [
+      {
+        "duties": "Processed cash and cashless payments and issued receipts",
+        "employer": "Kabayan Mart",
+        "end": "2025-06",
+        "start": "2022-03",
+        "title": "Cashier"
+      }
+    ],
     "yearsExperience": 3.3
   },
   "two_column.pdf": {
@@ -59,6 +68,22 @@
     "skillsText": "Customer service\nStock counting\nCash handling",
     "standardizedText": "ANA REYES\nCONTACT\nEmail: ana.reyes@example.com\nMobile: 0918-765-4321\nMalolos, Bulacan\nSKILLS\nCustomer service\nStock counting\nCash handling\nEXPERIENCE\nStore Crew - ClayGo\nJune 2023 - May 2025\n- Stocked and arranged items on shelves\n- Assisted customers during busy hours\nSales Clerk - Puregold\nJanuary 2021 - April 2023\n- Counted stock and balanced the cash drawer\nEDUCATION\nBulacan State University\nBachelor of Science in Business Administration\n\nREFERENCES\nAvailable upon request\nCERTIFICATIONS\nFood Safety Training, 2024",
     "warnings": [],
+    "workHistory": [
+      {
+        "duties": "Stocked and arranged items on shelves\nAssisted customers during busy hours",
+        "employer": "ClayGo",
+        "end": "2025-05",
+        "start": "2023-06",
+        "title": "Store Crew"
+      },
+      {
+        "duties": "Counted stock and balanced the cash drawer",
+        "employer": "Puregold",
+        "end": "2023-04",
+        "start": "2021-01",
+        "title": "Sales Clerk"
+      }
+    ],
     "yearsExperience": 4.3
   }
 }

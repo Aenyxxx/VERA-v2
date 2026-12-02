@@ -16,6 +16,7 @@ flowchart TD
     A6[EXT-06 DOCX text] --> B
     B --> C[EXT-03 Section segmentation]
     C --> D[EXT-04 Profile entity extraction]
+    C --> W[EXT-07 Work history entries, informational]
     C --> E[MAT-01 Chunk requirements and resume into short phrases]
     E --> F[SBERT-01 Load all-MiniLM-L6-v2]
     F --> G[SBERT-02 Encode phrases into unit-length 384-d vectors]
@@ -51,6 +52,7 @@ flowchart TD
 | `EXT-01` | File validation and PDF text extraction (v2 decision 43: PDF, DOCX, JPG, PNG by signature; column-aware text layer) | implemented | `apps/svc/app/validators/file_validator.py` → `validate_file`, `detect_type`; `apps/svc/app/validators/pdf.py`; `apps/svc/app/extractors/pdf_text.py` → `extract_page_text` | same; `apps/svc/app/api/extract.py` → `_read_text` picks the reader by type | §3.3 text preprocessing | `tests/test_processing.py`, `tests/test_file_validator.py`, `tests/test_text_pdf_identity.py` |
 | `EXT-05` | OCR with per-word confidence (v2 decision 43): images and scanned PDF pages, Tesseract 5, English | implemented | `apps/svc/app/extractors/ocr.py` → `ocr_image`, `summarize_confidence` | new (v2); scanned PDF pages rendered at 300 dpi (`render_pdf_page`) | §3.3 text preprocessing (OCR) | `tests/test_ocr.py` |
 | `EXT-06` | DOCX text, paragraphs and tables in document order (v2 decision 43; standard library, no python-docx) | implemented | `apps/svc/app/extractors/docx_text.py` → `extract_docx_text` | new (v2) | §3.3 text preprocessing | `tests/test_docx_text.py` |
+| `EXT-07` | Work history entries from the experience section (v2 decision 45; informational, never scored) | implemented | `apps/svc/app/extractors/work_history.py` → `extract_work_history` | new (v2); pre-fills the applicant's Employment history at Setup | §3.3 text preprocessing | `tests/test_work_history.py` |
 | `EXT-02` | Text cleaning and standardization (spelling variants, spelled-out abbreviations) | implemented | `app/cleaners/text.py` → `normalize_whitespace`; `app/standardizers/resume.py` → `standardize_text` | same; applied to resumes (`/extract`) and job text (`/match`) | §3.3 text preprocessing | `tests/test_processing.py`, `tests/test_similarity.py` |
 | `EXT-03` | Section segmentation (skills, experience, education…) | implemented | `app/extractors/sections.py` → `split_sections` | same | §3.3 section-based extraction | `tests/test_sections.py` |
 | `EXT-04` | Profile entity extraction for the auto-filled card | implemented | `app/extractors/regex.py` → `extract_regex_entities`; `app/extractors/profile.py` → `build_profile`, `extract_education_level` | same | §3.3 information extraction | `tests/test_regex.py`, `tests/test_profile.py`, `tests/test_extract_endpoint.py` |
@@ -122,7 +124,7 @@ export function interviewScore(weights, ratings) { ... }
 
 Notation: requirement phrases **J** = {j₁ … jₘ}, resume evidence phrases **E** = {e₁ … eₙ}, embedding function **f**.
 
-### EXT-01 … EXT-06 — Extraction
+### EXT-01 … EXT-07 — Extraction
 1. **EXT-01** Validate the upload *(v2, decision 43: a PDF, Word (DOCX), JPG or PNG)* and read it.
    - **Type:** it comes from the file's first bytes:
      - `%PDF-`;
@@ -148,6 +150,18 @@ Notation: requirement phrases **J** = {j₁ … jₘ}, resume evidence phrases *
    - **Not python-docx:** its lxml dependency was blocked by Windows Application Control on the development machine.
    - **Order:** the first section's header paragraphs, then the body's paragraphs **and table cells in document order**, one line each. `w:tab` is a space, `w:br` a new line, and blank lines are dropped. A vertically merged cell repeats as an empty cell, so it counts once.
    - **Safeguards:** at most 500 zip entries; at most 20 MB read from any XML part, whatever size the zip declares; no DTD or entity declarations. Any of these gives a 400 "could not read".
+7. **EXT-07** *(v2, decision 45)* Work history entries from the experience section: `[{ title, employer, start, end, duties }]`, returned by `/extract` as `workHistory`.
+   - **Jobs:** each line with a date range (the same `DATE_RANGE_RE` as the total years) starts a job.
+   - **Months:** `rules.parse_range` gives the months, so a job counts the same months as `yearsExperience`. `start` / `end` are `YYYY-MM`; `end` is the last month worked, or `null` for "Present" / "Current" / … (the result never depends on today).
+     - Year-only dates: "2019 – 2021" → 2019-01 … 2020-12; "2021 – 2021" → one year.
+   - **Title and employer:** the job line is the date line without its date, else the line above it (if it is not a bullet). It is split at the first " - ", " – ", " — ", " | ", " at " or ", ", e.g. "Cashier - Kabayan Mart" → Cashier / Kabayan Mart. With no separator the employer stays empty.
+   - **Duties:** the lines after the date up to the next job's line, with bullets stripped.
+   - **Limits:** at most 20 jobs and 2,000 characters of duties each; a range that does not parse is skipped; no experience section → `[]`.
+   - **Informational only:** the entries pre-fill the applicant's Employment history at Setup, where the applicant corrects them and adds the reason for leaving (A11).
+     - The total experience and the gaps (≥ 2 months between jobs) are computed from those rows: inclusive months, overlaps once.
+     - **None of this is scored:** MAT-03 still reads the experience section text (`S_exp = R`).
+     - Decision 44 will make edited work history an input to MAT-01.
+   - **Text PDFs:** apart from the new `workHistory` field, they are read byte for byte as before (the identity snapshot gained only that key).
 
 ### MAT-01 — Chunking
 SBERT works best on short phrases, and all-MiniLM-L6-v2 truncates input after 256 word pieces. Comparing a whole resume against a whole job description would also hide *which* requirement matched.
@@ -377,6 +391,8 @@ order: final DESC, then matching DESC, then applied_at ASC, then application_id 
 | `LOW_CONFIDENCE` | 60 (an OCR word with confidence < 60 is highlighted as low confidence; at most 200 listed) | `EXT-05` | v2 decision 43 (p2): the applicant checks those words before the review |
 | `OCR_DPI`, language, mode | 300 dpi for scanned PDF pages; Tesseract `eng`, `--psm 3` (automatic page layout) | `EXT-05` | v2 decision 43; English only (A29) |
 | DOCX limits | ≤ 500 zip entries, ≤ 20 MB per XML part, no DTD / entities | `EXT-06` | v2 decision 43 (owner): a hostile or zip-bomb file is refused before it is expanded |
+| Work history limits, separators | ≤ 20 jobs, ≤ 2,000 characters of duties; title / employer split at " - ", " – ", " — ", " \| ", " at ", ", " | `EXT-07` | v2 decision 45; informational (the applicant corrects the entries) |
+| Employment gap | ≥ 2 months between jobs (`GAP_MIN_MONTHS`, `@vera/shared` employment.js; not a VERA-ALGO step, never scored) | — | v2 decision 45 (p4): the applicant may add a note |
 | Reapply rule default | 1 year from the result date, any failed result, early reapply off (`system_setting` `default_reapply_rule`; per client in `company_reapply_rule`; copied into each vacancy) | `RANK-06` | v2 decision 52 (A3): replaces decision 5's fixed 1 year; months are clamped at month end like Postgres intervals |
 | Location | applicant city ∈ the vacancy's deployment cities (PSGC city / municipality codes); no cities = any location | `RANK-01` | v2 decision 47 (panel p5): applicants outside the client's area are not shortlisted; a hard filter, never a score |
 
@@ -464,6 +480,7 @@ Print `docs/ALGORITHM_CODE.md` (`pnpm algo:snippets`) as the handout.
 | Why are skills taken only from the Skills section? | Decision 26 (Oct 19, 2026): a skill counts when the applicant lists it. A duty line ("Processed cash and issued receipts") is experience evidence and is scored in MAT-03; counting it again as a skill would score the same line twice. Without a Skills heading the whole resume is used (decision 12). |
 | What if the resume has no Skills or Experience heading? | The missing section is replaced by the whole resume text (decision 12), so a resume is never scored 0 just for its layout; a detected section is used as is. |
 | Why no minimum years of experience? | Decision 11: the experience score is how relevant the experience is (`S_exp = R`). Years are shown to HR but never scored, so a long but unrelated work history earns nothing and a short relevant one is not penalized. |
+| Does my reason for leaving or a gap in my work history affect my score? | v2 decision 45: no. Employment history (jobs, reasons for leaving, total experience, gap notes) is information for HR during screening. The matching score still compares the resume's skills and experience text with the job (MAT-03 unchanged). |
 | Can I upload a Word file or a photo of my resume? | v2 decision 43: yes: a PDF, Word (DOCX), JPG or PNG. Photos and scanned PDFs are read by OCR (Tesseract 5, English), and the Capture check highlights the words it was unsure of before you review the details. A text PDF is read exactly as before. |
 | Does the system use age or gender in scoring? | No. Those are vacancy prescreen conditions set by HR; matching and interview scores never use them. |
 | Can a rejected applicant apply to the same client again? | v2 decision 52: after the vacancy's reapply wait (by default 1 year from the result, as before). Each client can have its own rule (wait, which results count, from the result or the application date), a vacancy may override it, and HR may allow one early reapply with a reason when the rule allows it. The applicant only sees fewer jobs, never which client or why (RANK-06). |

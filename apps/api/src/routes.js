@@ -14,6 +14,7 @@ import { dashboardRouter } from "./modules/dashboard/dashboard.routes.js";
 import { documentRequestsRouter, documentsRouter } from "./modules/documents/documents.routes.js";
 import { earlyReapplyRouter } from "./modules/early-reapply/early-reapply.routes.js";
 import { endorsementsRouter } from "./modules/endorsements/endorsements.routes.js";
+import { employmentRouter } from "./modules/employment/employment.routes.js";
 import { evaluationsRouter } from "./modules/evaluations/evaluations.routes.js";
 import { geoRouter } from "./modules/geo/geo.routes.js";
 import { healthRouter } from "./modules/health/health.routes.js";
@@ -47,6 +48,7 @@ applicant.use(authenticate, requireRole(ROLES.APPLICANT));
 applicant.use("/resume", resumesRouter);
 applicant.use("/profile/photo", applicantPhotoRouter); // decision 48: PUT/DELETE photo, GET own signed URL
 applicant.use("/profile", applicantProfileRouter);
+applicant.use("/employment", employmentRouter); // decision 45: Employment history (GET, PUT with the declaration)
 applicant.use("/documents", documentsRouter);
 applicant.use("/document-requests", documentRequestsRouter); // FR-DOC-03 action items
 applicant.use("/vacancies", publicVacanciesRouter); // agency-branded: never company fields (rule 4)

@@ -198,6 +198,8 @@ describe("GET /api/admin/applications/:id/packet (decision 33: by application, f
     expect(packetSql).not.toContain("section_scores");
     // decision 43: the resume's type and original name decide how it is added (PDF pages, image page, DOCX note)
     expect(packetSql).toContain('r.mime_type as "resumeMimeType", r.original_filename as "resumeFileName"');
+    // decision 45: the employment history (reasons for leaving, gap notes) is HR-only; the client packet never reads it
+    expect(sql.some((q) => q.includes("employment_history") || q.includes("employment_gap_note"))).toBe(false);
     // decision 33: read by application id; the same sources (own evaluation, ratings source, application.resume_id)
     expect(packetSql).toContain("where a.application_id = $1::uuid");
     expect(packetSql).toContain("left join public.resume r on r.resume_id = a.resume_id");

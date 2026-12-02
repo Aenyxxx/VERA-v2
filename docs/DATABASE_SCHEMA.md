@@ -125,6 +125,17 @@ erDiagram
 - Replacement is **allowed during active applications**: every `application.resume_id` keeps pointing at the resume it was sent with, and HR screening, verification, interview scheduling and reused-ratings checks read **that** resume (`screening.repository.js` → `findApplicationResume`). New applications, pool matching and rematch read the current resume. Blocked while the applicant has a pending `pool_invitation` (rematch offer or job invitation), which stores matching from the current resume.
 - A new resume starts with `verification_status = 'pending'` (verification reset). Verification stays per resume row, so verifying an archived resume for its application never touches the new one.
 
+**`employment_history`** *(v2, decision 45; migration `20261206010000_v2_employment_history.sql`)* — applicant 1–N: the applicant's jobs (live data; decision 44 will snapshot it).
+- **Job:** `job_title`, `employer` (`''` allowed only for a resume row not yet corrected); `start_month` / `end_month` (dates on the 1st; `end_month` null = current job, `end_month ≥ start_month`); `duties`.
+- **Reason:** `reason_for_leaving` (A11: `still_employed`, `end_of_contract`, `better_opportunity`, `resigned_personal`, `relocation`, `health`, `company_closed`, `other`; `still_employed` only when `end_month` is null); `reason_detail` ≤ 500.
+- **`source`:** `resume` = pre-filled at Setup from the svc's `workHistory` (EXT-07), kept when the applicant edits the row; `applicant` = added on My Profile.
+- **Order and stamps:** `sort_order`; `created_at` / `updated_at` (`set_updated_at`).
+- **Writes:** the API sets the reason rule (a previous job needs one of the 7 other reasons) and saves the whole list with the declaration (`consent_record`, source `profile`).
+
+**`employment_gap_note`** *(v2, decision 45)* — applicant 1–N: `gap_start` / `gap_end` (first / last month of a gap of ≥ 2 months between jobs) and `note` (1–500), unique per applicant + gap. Replaced on each save; a note must match a gap of the saved jobs.
+- Neither table is part of any score.
+- HR reads both on the review sheet; the client packet never does.
+
 **`resume_extraction`** — 1:1 with `resume`. Stores `standardized_text`, `sections` (jsonb), `skills_text`, `experience_text`, `years_experience`, `extracted_profile` (for audit of the auto-fill), `warnings`. Matching runs from this row, so the PDF is never re-sent to the svc.
 - *v2, decision 43 (migration `20261206009500_v2_resume_formats.sql`):* **`extraction_source`** = how the text was read:
   - `pdf_text`: the PDF's text layer; every extraction before 43; the default.
@@ -857,6 +868,26 @@ select (select count(*) from information_schema.tables where table_schema = 'pub
        (select count(*) from public.skill)                                                               as skills;        -- 0 until import / seed:demo
 ```
 Expected: `4`, `4`, `3`, `0`. After `pnpm --filter api seed:demo` on a reset database: 8 skills in "Retail", and each demo vacancy has 4 `job_vacancy_skill` rows whose names, in `sort_order`, equal its `required_skills` lines.
+
+**Verifying `20261206010000_v2_employment_history.sql`** (v2, decision 45; approved by the owner Dec 3, 2026).
+- Run it in the SQL Editor **before** starting the new API code. Confirm writes `employment_history` rows, and My Profile reads them.
+- Then run:
+```sql
+select (select count(*) from information_schema.tables where table_schema = 'public'
+          and table_name in ('employment_history', 'employment_gap_note'))                               as tables,   -- 2
+       (select count(*) from pg_class where relname in ('employment_history', 'employment_gap_note')
+          and relrowsecurity)                                                                            as rls_on,   -- 2
+       (select count(*) from pg_policies where tablename in ('employment_history', 'employment_gap_note'))  as policies, -- 0
+       (select count(*) from pg_constraint where conname in ('employment_history_months_check',
+          'employment_history_first_of_month_check', 'employment_history_still_employed_check',
+          'employment_gap_note_unique', 'employment_gap_note_months_check'))                             as checks,   -- 5
+       (select count(*) from pg_trigger where tgname = 'set_updated_at'
+          and tgrelid = 'public.employment_history'::regclass)                                           as trigger,  -- 1
+       (select count(*) from public.employment_history)                                                  as job_rows; -- 0
+```
+- **Expected:** `2, 2, 0, 5, 1, 0`.
+- **After a new applicant confirms a profile** from a resume with jobs: one row per job with `source = 'resume'` (a current job has `still_employed`).
+- **After Save on My Profile:** a new `consent_record` row (`profile_declaration`, source `profile`).
 
 **Verifying `20261206009500_v2_resume_formats.sql`** (v2, decision 43; approved by the owner Dec 3, 2026).
 - Run it in the SQL Editor **before** starting the new API code. The API writes `extraction_source` / `ocr_confidence` and uploads DOCX / JPG / PNG resumes.

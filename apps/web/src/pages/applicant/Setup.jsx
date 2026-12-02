@@ -124,6 +124,13 @@ export default function Setup() {
                 </ul>
               </div>
             )}
+            {parsed.capture?.jobsFound > 0 && (
+              // decision 45: the resume's jobs are saved with the profile, as the Employment history on My Profile
+              <p role="note" className="mb-6 rounded-md bg-info-soft px-3 py-2 text-body text-info">
+                We found {parsed.capture.jobsFound} {parsed.capture.jobsFound === 1 ? "job" : "jobs"} in your resume. They are added
+                to My Profile → Employment history, where you add the reason for leaving.
+              </p>
+            )}
             <ProfileForm
               profile={profile}
               email={me?.email}

@@ -47,6 +47,7 @@ def test_extract_returns_sections_years_and_profile(auth_headers):
     assert set(body) == {
         "pageCount", "rawText", "standardizedText", "sections", "skillsText", "experienceText",
         "yearsExperience", "profile", "warnings", "extractorVersion", "source", "ocr",  # decision 43
+        "workHistory",  # decision 45
     }
     assert body["pageCount"] == 1
     assert {"experience", "education", "skills"} <= set(body["sections"])
