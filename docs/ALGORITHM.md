@@ -26,6 +26,7 @@ flowchart TD
     L --> M[MAT-05 Explainability: matched / missing skills]
   end
   subgraph API["apps/api (Node) + Postgres"]
+    N0[RANK-06 Reapply rule] --> N
     N[RANK-01 Prescreen hard filters] --> O[RANK-02 Threshold + shortlist ranking]
     P[WSM-01 Interview score - two-level Weighted Sum Model] --> Q[FIN-01 Final score + pass rule]
     P --> P2[WSM-02 Overall rating of probability of success]
@@ -67,6 +68,7 @@ flowchart TD
 | `RANK-03` | Final ranking per vacancy | implemented | `apps/api/src/domain/ranking.js` → `compareRanking`, `rankApplications` | same (S15); called by `apps/api/src/modules/ranking/ranking.service.js` → `getRanking` (`GET /api/admin/vacancies/:id/ranking`) | PRD FR-END-01, FR-VAC-06 | `apps/api/tests/ranking.test.js`, `apps/api/tests/rankingApi.test.js` |
 | `RANK-04` | Rematch ranking after a client rejection: keep matching ≥ threshold and final ≥ passing; order matching DESC, final DESC, vacancy id ASC; rank 1 is offered | implemented | `apps/api/src/domain/rematch.js` → `excludedReason`, `compareRematch`, `rankRematch` | same (S17); the scan (RANK-01, MAT-04, RANK-02, WSM-01/03, FIN-01 per vacancy) and the automatic offer in `apps/api/src/modules/rematch/rematch.service.js` → `runRematch` | PRD BR-23, FR-END-10 | `apps/api/tests/rematch.test.js`, `apps/api/tests/rematchApi.test.js`, `scripts/check-s17.ps1` (real DB) |
 | `RANK-05` | Pool matching on publish: invite a free pool applicant iff they opted in to the talent pool (v2, decision 42 / A8), prescreen passes and M ≥ threshold (source applicant type's weights); no ranking | implemented | `apps/api/src/domain/poolMatching.js` → `invitationExclusion` | same (Phase 3); the background run (RANK-01, MAT-04, RANK-02, 15 s svc timeout) and the invitations in `apps/api/src/modules/invitations/invitations.service.js` → `runPoolMatching` | PRD FR-VAC-02, FR-POOL-02, decision 17 | `apps/api/tests/poolMatching.test.js`, `apps/api/tests/invitations.test.js`, `scripts/check-p3.ps1` (real DB) |
+| `RANK-06` | Reapply rule (v2, decision 52; replaces the fixed 1-year company block of decision 5): an earlier finished application at the vacancy's client blocks it for the vacancy's wait; one early reapply per client | implemented | `apps/api/src/domain/eligibility.js` → `reapplyBlock` (SQL), `blocksReapply` / `reapplyOpensOn` (JS mirror) | same (v2); used by apply and its re-check (`applications.repository.js` → `isReapplyBlocked`), the applicant job list / counts / detail (`public-vacancies.repository.js`), pool matching (`invitations.repository.js` → `listPoolCandidates`) and the rematch scan (`rematch.repository.js` → `listRematchVacancies`); consumed by `consumeReapplyException` | PRD BR-19 (v2 rule), FINAL_DESIGN_DECISIONS 52 | `apps/api/tests/eligibility.test.js`, `apps/api/tests/earlyReapply.test.js` |
 
 ---
 
@@ -191,6 +193,27 @@ Hard filters from the confirmed profile:
 
 An unset condition always passes. Failing any → `prescreen_failed`, the svc is not called, and the notification names every unmet condition (the posting never shows age or gender, RA 10911). Pool matching (RANK-05) and the rematch scan (RANK-04) run the same function, so an applicant outside a vacancy's cities is never invited or offered it. Prescreen fields never enter any score.
 
+### RANK-06 — Reapply rule *(v2, decision 52; replaces decision 5's fixed 1 year)*
+Before anything else (apply, the job list, pool matching, the rematch scan), RANK-06 asks whether the vacancy's **reapply rule** blocks the applicant.
+
+**The rule.** Every vacancy carries its own rule, copied from its client's rule (System Settings → Reapply rules) or the default rule when it is saved; HR may override it, and it is locked after publishing:
+- **wait**: 1–120 months or years;
+- **applies to**: which earlier results count:
+  - any failed result (did not pass, not hired, training failed, dropped);
+  - not hired or training failed;
+  - not hired only;
+  - any finished application (failed or neutral);
+- **counts from**: the result date (`status_changed_at`) or the application date (`applied_at`);
+- **early reapply**: whether HR may let the applicant apply early, once.
+
+**The check.** Blocked ⇔ the applicant has an earlier application at the same client whose status is in the scope and whose date is after `now − wait`. It is not blocked while the vacancy allows early reapply and HR granted an unused early reapply for that client.
+
+**Every vacancy made before decision 52** has the defaults: 1 year from the result, any failed result, early reapply off. That is the old rule exactly. The test proves it on dates and on the SQL text.
+
+**Where it applies.** One SQL fragment is used everywhere. Blocked jobs are hidden from the applicant's list and the detail answers like a closed job, with no date (rule 4). HR sees the "can apply again on" date in the early reapply dialog.
+
+**Early reapply.** The next application to that client uses it up: one use.
+
 ### RANK-02 — Threshold and shortlist
 ```
 stored = round₂(matchScore)                (hundredths, half-up: 39.995 → 40.00)
@@ -201,7 +224,7 @@ shortlist  = top open-slots candidates by matching DESC, applied_at ASC, applica
 The score from `/match` is rounded **once**, stored in `matching_result.matching_score`, and the threshold is checked on that stored value. Otherwise the application enters the waiting pool and its group's shortlist is refreshed under the vacancy row lock: candidates are the `waiting_pool` and unlocked `shortlisted` applications of that group, **every** application included (invitations and applications whose ratings will be reused compete like the rest, PRD BR-21); the top ones become `shortlisted` and the remaining unlocked shortlisted go back to `waiting_pool`. Slots locked by verification (`verification_started_at`) are never displaced (DATABASE_SCHEMA §6.2). The ranking is sorted in JS (`compareCandidates`) so it can be read and tested. Refresh moves are recorded as system changes (`changed_by` null, reason "shortlist refresh"). The application cap counts qualified applications only (not `prescreen_failed` / `below_threshold`; PRD FR-APP-07).
 
 ### RANK-04 — Rematch ranking *(S17; PRD BR-23)*
-After a client rejection (`not_hired`), every open vacancy is a candidate unless it is at a company where the applicant failed within the last year (BR-19, decision 5: the same `atFailedCompany` rule as applying), its endorsement is full (notified + confirmed + endorsed ≥ endorsement count), the applicant already applied there (BR-14), it was already offered from this pool entry (a declined or expired offer is skipped on a re-run), or prescreen (RANK-01) fails. For each remaining vacancy:
+After a client rejection (`not_hired`), every open vacancy is a candidate unless the vacancy's reapply rule blocks the applicant (RANK-06, v2 decision 52: the same `reapplyBlock` rule as applying; with the default rule, a not_hired result at that client within the last year), its endorsement is full (notified + confirmed + endorsed ≥ endorsement count), the applicant already applied there (BR-14), it was already offered from this pool entry (a declined or expired offer is skipped on a re-run), or prescreen (RANK-01) fails. For each remaining vacancy:
 ```
 M  = round₂(/match score)  with MAT-04 weights of the CARRIED-OVER applicant type      (RANK-02 storedMatchingScore)
      excluded if M < threshold                                                         (RANK-02 meetsThreshold)
@@ -213,7 +236,7 @@ order: M DESC, then F DESC, then vacancy_id ASC   →  rank 1 is offered to the 
 Matching decides first (the vacancy that fits the resume best), the final score breaks ties, and the vacancy id makes the order deterministic. `excludedReason` names why a matched vacancy is left out (`below_threshold`, `below_passing`). **Sprint decision (Oct 10, 2026):** rank 1 is offered automatically instead of being suggested to HR; HR sees every offer and can run the rematch again. Only the offer is stored (`pool_invitation` with M, I, F, section scores, the svc result, and the ratings source), so the accept creates the application without calling svc again. On accept the application (source `rematch`) starts at `for_endorsement` with `final_evaluation.ratings_source_application_id` = the original interview; I and F are recomputed under the locks with the vacancy's current passing score and the stored values must equal the JS (FIN-01). **RANK-02 change (S15):** accepted rematch applications do not count as occupied shortlist slots.
 
 ### RANK-05 — Pool matching on publish *(Phase 3; decision 17, PRD FR-VAC-02, FR-POOL-02)*
-When HR publishes a vacancy (or clicks **Run pool matching again**), VERA runs in the background — the publish has already answered — over every **free** applicant-pool entry (no ongoing or hired application, no pending offer or invitation on the entry, never invited to or applied for this vacancy, not at a company where they failed within 1 year):
+When HR publishes a vacancy (or clicks **Run pool matching again**), VERA runs in the background — the publish has already answered — over every **free** applicant-pool entry (no ongoing or hired application, no pending offer or invitation on the entry, never invited to or applied for this vacancy, not blocked by the vacancy's reapply rule, RANK-06):
 ```
 not opted in to the talent pool (A8, decision 42)      → not invited (checked first; svc is not called)
 prescreen (RANK-01) fails                              → not invited (svc is not called)
@@ -326,6 +349,7 @@ order: final DESC, then matching DESC, then applied_at ASC, then application_id 
 | Rounding | 2 dp, half-up, computed in exact hundredths (`round2` in `algorithm.py` for MAT-04, on the decimal value like the API; `apps/api/src/domain/round.js` for RANK-02; integer hundredths in `packages/shared/src/scoring.js` for WSM-01 / FIN-01) | `RANK-02`, `WSM-01`, `FIN-01` | same numbers in JS, SQL, and the UI |
 | Probability bands | 80 / 60 / 40 / 20 → ratings 5 / 4 / 3 / 2, else 1 | `WSM-02` | Competency Profile form; informational |
 | Final score weights | 0.5 / 0.5 | `FIN-01` | PRD BR-07 |
+| Reapply rule default | 1 year from the result date, any failed result, early reapply off (`system_setting` `default_reapply_rule`; per client in `company_reapply_rule`; copied into each vacancy) | `RANK-06` | v2 decision 52 (A3): replaces decision 5's fixed 1 year; months are clamped at month end like Postgres intervals |
 | Location | applicant city ∈ the vacancy's deployment cities (PSGC city / municipality codes); no cities = any location | `RANK-01` | v2 decision 47 (panel p5): applicants outside the client's area are not shortlisted; a hard filter, never a score |
 
 Changing any value = update this table, the CHANGELOG, and the tests in the same PR.
@@ -367,7 +391,7 @@ The similarity values below are **illustrative** (chosen to show the math); the 
 - Same ratings, different weights: Cashier 77.50, Store Crew 76.67. The ratings carry over; the vacancy decides how much each section counts.
 
 **Rematch (RANK-04, S17).** Juan is endorsed for Cashier and Kabayan Mart rejects him (`not_hired`). The rescan:
-- Every Kabayan Mart vacancy → excluded before matching (failed there within the last year, BR-19, decision 5).
+- Every Kabayan Mart vacancy → excluded before matching (RANK-06: with the default rule a not_hired result there blocks that client for 1 year).
 - Store Crew (ClayGo): open, prescreen passes, endorsement 0 of 1 → matched as **Experienced** (carried over); `M = 71.15` (demo, recorded before Oct 19) ≥ threshold; `I = 83.33` (Juan's demo ratings × Store Crew weights, below); `F = (71.15 + 83.33) / 2 = 77.24` ≥ 75 → kept.
 - **With decision 27 (raw-cosine credit, Oct 19)** the same resume matches Store Crew at `M = 63.16` → `F = (63.16 + 83.33) / 2 = 73.245 → 73.25` < 75 → `excludedReason = below_passing`: Store Crew would **not** be offered. The stored demo rows keep 71.15 / 77.24 (matching is never recomputed).
 - An illustrative second open vacancy with `M = 85.00` but `F = 72.40` against a passing score of 75 → `excludedReason = below_passing`, left out.
@@ -413,6 +437,7 @@ Print `docs/ALGORITHM_CODE.md` (`pnpm algo:snippets`) as the handout.
 | What if the resume has no Skills or Experience heading? | The missing section is replaced by the whole resume text (decision 12), so a resume is never scored 0 just for its layout; a detected section is used as is. |
 | Why no minimum years of experience? | Decision 11: the experience score is how relevant the experience is (`S_exp = R`). Years are shown to HR but never scored, so a long but unrelated work history earns nothing and a short relevant one is not penalized. |
 | Does the system use age or gender in scoring? | No. Those are vacancy prescreen conditions set by HR; matching and interview scores never use them. |
+| Can a rejected applicant apply to the same client again? | v2 decision 52: after the vacancy's reapply wait (by default 1 year from the result, as before). Each client can have its own rule (wait, which results count, from the result or the application date), a vacancy may override it, and HR may allow one early reapply with a reason when the rule allows it. The applicant only sees fewer jobs, never which client or why (RANK-06). |
 | How does location work? | v2 decision 47: HR lists the cities the job deploys to; RANK-01 passes only applicants whose address city is one of them (no list = anywhere). It is a yes/no filter like age, so a nearby applicant gets no extra points, and the applicant sees the reason. |
 | Is the result deterministic? | Yes, for the same model version and inputs. The model name is stored with every result. |
 | Does a high score hire someone? | No. Scores rank and explain; HR verifies, interviews, and the client decides. |

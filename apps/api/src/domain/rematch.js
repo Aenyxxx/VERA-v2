@@ -1,5 +1,6 @@
 // Automatic rematch after a client rejection (PRD BR-23, FR-END-10; ROADMAP S17, decided Oct 10, 2026).
-// The scan (modules/rematch/rematch.service.js) prescreens every eligible open vacancy (RANK-01), matches the stored
+// The scan (modules/rematch/rematch.service.js) prescreens every eligible open vacancy (not blocked by its reapply rule,
+// RANK-06, decision 52) (RANK-01), matches the stored
 // resume with svc /match using the carried-over applicant type (MAT-04), rounds and checks the threshold (RANK-02),
 // and scores the ORIGINAL interview ratings with that vacancy's section weights (WSM-01/03, FIN-01). This block only
 // decides which candidates stay and in which order; rank 1 is offered to the applicant automatically.

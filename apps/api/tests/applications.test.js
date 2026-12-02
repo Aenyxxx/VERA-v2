@@ -599,12 +599,15 @@ describe("one ongoing application and the company block (BR-17..BR-19)", () => {
     expect(matchResume).not.toHaveBeenCalled();
   });
 
-  it("TC-76: only failed outcomes block a company; prescreen_failed, below_threshold, not_selected, standby do not", async () => {
+  it("TC-76 (decision 52 default rule): only failed outcomes block a company; prescreen_failed, below_threshold, not_selected, standby do not", async () => {
     await post();
     const check = poolSql.find((q) => q.sql.includes('as "blocked"'));
-    expect(check.params).toEqual([VACANCY_ID, USER_ID, ["did_not_pass", "not_hired", "training_failed", "dropped"]]);
+    const scopes = JSON.parse(check.params[2]); // RANK-06: the vacancy's applies_to picks its list; default any_failed
+    expect(check.params.slice(0, 2)).toEqual([VACANCY_ID, USER_ID]);
+    expect(scopes.any_failed).toEqual(["did_not_pass", "not_hired", "training_failed", "dropped"]);
+    expect(check.sql).toContain("-> v.reapply_applies_to::text");
     for (const neutral of ["prescreen_failed", "below_threshold", "not_selected", "standby", "archived"]) {
-      expect(check.params[2]).not.toContain(neutral);
+      expect(scopes.any_failed).not.toContain(neutral);
     }
     expect(check.sql).not.toMatch(/public\.company\b|company_name/);
   });
@@ -698,5 +701,29 @@ describe("GET /api/applicant/applications", () => {
     role = "hr";
     const res = await request(app).get("/api/applicant/applications").set("Authorization", "Bearer t");
     expect(res.status).toBe(403);
+  });
+});
+
+describe("decision 52: the early reapply is used by the next application to that client", () => {
+  it("right after the application insert, in the same transaction, once", async () => {
+    expect((await post()).status).toBe(201);
+    const insertAt = txCalls.findIndex((c) => c.sql.startsWith("insert into public.application "));
+    const consumeAt = txCalls.findIndex((c) => c.sql.startsWith("update public.reapply_exception"));
+    expect(insertAt).toBeGreaterThan(-1);
+    expect(consumeAt).toBe(insertAt + 1);
+    expect(txCalls[consumeAt].params).toEqual([APPLICANT_ID, VACANCY_ID, NEW_APP]);
+    expect(txSql("update public.reapply_exception")).toHaveLength(1);
+  });
+
+  it("also when the application is prescreen_failed (any next application to that client uses it)", async () => {
+    applicantRow.age = 40;
+    expect((await post()).body.data.status).toBe("prescreen_failed");
+    expect(txSql("update public.reapply_exception")).toHaveLength(1);
+  });
+
+  it("a blocked apply (RANK-06) writes nothing, so nothing is used", async () => {
+    companyBlocked = true;
+    await post();
+    expect(txSql("update public.reapply_exception")).toEqual([]);
   });
 });

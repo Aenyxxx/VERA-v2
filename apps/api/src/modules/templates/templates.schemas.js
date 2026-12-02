@@ -1,9 +1,10 @@
 // Decision 51 (p14): vacancy templates, a job role's reusable posting. A template NEVER holds a company, slots or a
-// status: those keys are not in the schema, so zod drops them before the service sees the body. Reapply fields are
-// added by decision 52.
+// status: those keys are not in the schema, so zod drops them before the service sees the body. Decision 52: an optional
+// reapply rule (null = a vacancy from this template uses its client's rule).
 import { EDUCATION_LEVELS } from "@vera/shared";
 import { z } from "zod";
 
+import { reapplyRuleSchema } from "../reapply-rules/reapply-rules.schemas.js";
 import { cleanName } from "../skills/skills.schemas.js";
 import { fullSectionWeightsSchema, optionalNumber, optionalText, skillIdsSchema } from "../vacancies/vacancies.schemas.js";
 
@@ -19,6 +20,7 @@ export const templateBodySchema = z.object({
   minEducationLevel: optionalNumber(z.enum(EDUCATION_LEVELS)),
   sectionWeights: fullSectionWeightsSchema,
   skillIds: skillIdsSchema,
+  reapply: reapplyRuleSchema.nullable().default(null), // decision 52
 });
 
 export const templateStatusSchema = z.strictObject({ isActive: z.boolean("Choose active or inactive") });

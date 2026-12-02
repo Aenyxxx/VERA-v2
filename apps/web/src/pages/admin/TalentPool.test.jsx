@@ -75,7 +75,7 @@ describe("Applicant Pool page", () => {
     expect(screen.getByRole("tab", { name: "Waiting" })).toHaveAttribute("aria-selected", "true");
     const [header, ana, ben] = screen.getAllByRole("row");
     expect(within(header).getAllByRole("columnheader").map((c) => c.textContent)).toEqual([
-      "Applicant", "Reason", "Added", "From", "Latest offer or invitation", "Account",
+      "Applicant", "Reason", "Added", "From", "Latest offer or invitation", "Account", "Reapply", // decision 52
     ]);
     // the initials disc is decorative (design 23): its text leads the cell but is hidden from screen readers
     expect(within(ana).getByText("AC")).toHaveAttribute("aria-hidden", "true");
@@ -86,9 +86,10 @@ describe("Applicant Pool page", () => {
       "Store CrewClayGo",
       "Bagger at Kabayan MartJob invitationWaiting for the applicant",
       "Active", // decision 39-4: read-only (no Deactivate here)
+      "Early reapply", // decision 52
     ]);
     expect(within(ben).getAllByRole("cell").map((c) => c.textContent)).toEqual([
-      "BRBen Reyesben@example.com", "DroppedAvailable", "Oct 8, 2030, 10:00 AM", "CashierKabayan Mart", "None", "Active",
+      "BRBen Reyesben@example.com", "DroppedAvailable", "Oct 8, 2030, 10:00 AM", "CashierKabayan Mart", "None", "Active", "Early reapply",
     ]);
     expect(api.get.mock.calls).toEqual([["/admin/pool?tab=waiting"]]);
   });
@@ -107,6 +108,7 @@ describe("Applicant Pool page", () => {
       "CashierKabayan Mart",
       "Store Crew at ClayGoRematch offerWaiting for the applicant",
       "Active",
+      "Early reapply", // decision 52
     ]);
     expect(screen.queryByText("Ana Cruz")).not.toBeInTheDocument();
     expect(api.get).toHaveBeenLastCalledWith("/admin/pool?tab=client");
@@ -166,13 +168,13 @@ describe("decision 37D: search and account status", () => {
     renderPage("/admin/talent-pool?q=example");
     const cora = (await screen.findByText("Cora Lim")).closest("tr");
     expect(api.get).toHaveBeenCalledWith("/admin/pool?tab=waiting&q=example");
-    expect(within(cora).getAllByRole("cell").at(-1).textContent).toBe("InactiveReason: Asked to be removed.");
+    expect(within(cora).getAllByRole("cell").at(-2).textContent).toBe("InactiveReason: Asked to be removed.");
     expect(within(cora).getByText("Unavailable")).toBeInTheDocument();
 
     await user.click(screen.getByRole("tab", { name: "Returned by Client" }));
     const dan = (await screen.findByText("Dan Uy")).closest("tr");
     expect(api.get).toHaveBeenLastCalledWith("/admin/pool?tab=client&q=example");
-    expect(within(dan).getAllByRole("cell").at(-1).textContent).toBe("InactiveReason: Asked to be removed.");
+    expect(within(dan).getAllByRole("cell").at(-2).textContent).toBe("InactiveReason: Asked to be removed.");
   });
 
   it("decision 39-4: no Deactivate / Activate on any pool row (the control is on Applicant Management); nothing is sent", async () => {
@@ -181,7 +183,8 @@ describe("decision 37D: search and account status", () => {
     await screen.findByText("Cora Lim");
     expect(screen.queryAllByRole("button", { name: /Deactivate|Activate/ })).toEqual([]);
     for (const name of ["Ana Cruz", "Ben Reyes", "Cora Lim"]) {
-      expect(within(screen.getByText(name).closest("tr")).queryAllByRole("button")).toEqual([]);
+      // decision 52: the only row action is Early reapply
+      expect(within(screen.getByText(name).closest("tr")).queryAllByRole("button").map((b) => b.textContent)).toEqual(["Early reapply"]);
     }
     expect(api.patch).not.toHaveBeenCalled();
   });

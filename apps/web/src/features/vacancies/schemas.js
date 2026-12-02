@@ -1,6 +1,6 @@
 // Vacancy form (FR-VAC-01, BR-01..03). Mirrors apps/api/src/modules/vacancies/vacancies.schemas.js.
 // Inputs hold strings; the transforms produce the API payload. Weights are kept per section code (A, B, C; S9b).
-import { EDUCATION_LEVELS, GENDER_REQUIREMENT, MAX_VACANCY_SKILLS, SECTION_CODES } from "@vera/shared";
+import { EDUCATION_LEVELS, GENDER_REQUIREMENT, MAX_VACANCY_SKILLS, REAPPLY_WAIT_MAX, SECTION_CODES } from "@vera/shared";
 import { z } from "zod";
 
 const text = (label, max) => z.string().trim().min(1, `Enter the ${label}`).max(max);
@@ -56,6 +56,15 @@ export const vacancyFormSchema = z
     cities: z
       .array(z.object({ cityCode: z.string(), cityName: z.string(), provinceCode: z.string(), provinceName: z.string() }))
       .max(50, "At most 50 cities"),
+    // decision 52: { overridden: false } = the client's rule; { overridden: true, ...rule } = this vacancy's own rule
+    reapply: z
+      .object({ overridden: z.boolean() })
+      .loose()
+      .superRefine((r, ctx) => {
+        if (r.overridden && !(Number.isInteger(r.waitValue) && r.waitValue >= 1 && r.waitValue <= REAPPLY_WAIT_MAX)) {
+          ctx.addIssue({ code: "custom", path: ["waitValue"], message: `Use a whole number from 1 to ${REAPPLY_WAIT_MAX}` });
+        }
+      }),
     minAge: optionalNumber,
     maxAge: optionalNumber,
     genderRequirement: z.enum(Object.values(GENDER_REQUIREMENT)),
@@ -99,10 +108,20 @@ export const publishedFormSchema = (currentCap) =>
     });
 
 /** Form values (strings) → API payload. All 3 sections are sent once any weight is set (empty = 0%). */
-export function toPayload({ weights, cities, ...values }) {
+/** Decision 52: the five rule fields (a template stores no "overridden" flag). */
+const ruleOnly = ({ waitValue, waitUnit, appliesTo, countsFrom, allowEarly }) => ({ waitValue, waitUnit, appliesTo, countsFrom, allowEarly });
+
+/** Decision 52: the reapply rule as the API takes it ({ overridden: false } or the full override). */
+export function reapplyPayload(reapply) {
+  if (!reapply?.overridden) return { overridden: false };
+  return { overridden: true, ...ruleOnly(reapply) };
+}
+
+export function toPayload({ weights, cities, reapply, ...values }) {
   const anySet = SECTION_CODES.some((code) => (weights[code] ?? "") !== "");
   return {
     ...values,
+    reapply: reapplyPayload(reapply), // decision 52
     cityCodes: (cities ?? []).map((c) => c.cityCode), // decision 47
     sectionWeights: anySet
       ? SECTION_CODES.map((code) => ({ sectionCode: code, weight: Number(weights[code] || 0) }))
@@ -125,6 +144,7 @@ export function newVacancyValues({ matchingThreshold, capMultiplier }) {
     skillIds: [],
     experienceRequirement: "",
     cities: [],
+    reapply: { overridden: false },
     minAge: "",
     maxAge: "",
     genderRequirement: GENDER_REQUIREMENT.ANY,
@@ -143,8 +163,9 @@ export function newVacancyValues({ matchingThreshold, capMultiplier }) {
 export function toFormValues(vacancy) {
   const keys = Object.keys(newVacancyValues({}));
   const values = Object.fromEntries(
-    keys.filter((k) => !["weights", "skillIds", "cities"].includes(k)).map((k) => [k, str(vacancy[k])]),
+    keys.filter((k) => !["weights", "skillIds", "cities", "reapply"].includes(k)).map((k) => [k, str(vacancy[k])]),
   );
+  values.reapply = vacancy.reapply?.overridden ? { ...vacancy.reapply } : { overridden: false }; // decision 52
   values.skillIds = (vacancy.skills ?? []).map((s) => s.skillId); // decision 50: [] for a vacancy made before the bank
   values.cities = vacancy.cities ?? []; // decision 47: [] = any location
   values.weights = Object.fromEntries(SECTION_CODES.map((code) => [code, str(vacancy.sectionWeights.find((w) => w.sectionCode === code)?.weight)]));
@@ -174,6 +195,8 @@ export function startValues(defaults, start) {
     minEducationLevel: str(start.minEducationLevel),
     skillIds: (start.skills ?? []).map((s) => s.skillId),
     cities: start.cities ?? [], // decision 47: a past posting's cities (a template has none)
+    // decision 52: a template's rule or an overridden past posting's rule becomes this vacancy's override
+    reapply: start.reapply ? { overridden: true, ...start.reapply } : { overridden: false },
     weights: start.sectionWeights?.length ? weightValues(start.sectionWeights) : values.weights,
   };
 }
@@ -194,5 +217,6 @@ export function toTemplateBody(values, name) {
     minEducationLevel: values.minEducationLevel || null,
     sectionWeights,
     skillIds: values.skillIds,
+    reapply: values.reapply?.overridden ? ruleOnly(values.reapply) : null, // decision 52: the override, else none
   };
 }

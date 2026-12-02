@@ -1,6 +1,6 @@
 // Decision 51: the vacancy template form (Settings → Job roles and skills). Mirrors
 // apps/api/src/modules/templates/templates.schemas.js. A template never has a company, slots or a status.
-import { EDUCATION_LEVELS, MAX_VACANCY_SKILLS, SECTION_CODES } from "@vera/shared";
+import { EDUCATION_LEVELS, MAX_VACANCY_SKILLS, REAPPLY_WAIT_MAX, SECTION_CODES } from "@vera/shared";
 import { z } from "zod";
 
 import { toPayload, weightTotal } from "@/features/vacancies/schemas";
@@ -28,6 +28,16 @@ export const templateFormSchema = z
       .min(1, "Choose at least one skill")
       .max(MAX_VACANCY_SKILLS, `At most ${MAX_VACANCY_SKILLS} skills`),
     weights: z.record(z.string(), z.string()),
+    // decision 52: null = a vacancy from this template uses its client's rule
+    reapply: z
+      .object({ waitValue: z.any() })
+      .loose()
+      .nullable()
+      .superRefine((r, ctx) => {
+        if (r && !(Number.isInteger(r.waitValue) && r.waitValue >= 1 && r.waitValue <= REAPPLY_WAIT_MAX)) {
+          ctx.addIssue({ code: "custom", path: ["waitValue"], message: `Use a whole number from 1 to ${REAPPLY_WAIT_MAX}` });
+        }
+      }),
   })
   .superRefine((v, ctx) => {
     for (const [code, value] of Object.entries(v.weights)) {
@@ -52,6 +62,7 @@ export function templateValues(template) {
     experienceRequirement: str(template?.experienceRequirement),
     minEducationLevel: str(template?.minEducationLevel),
     skillIds: (template?.skills ?? []).map((s) => s.skillId),
+    reapply: template?.reapply ?? null, // decision 52
     weights: Object.fromEntries(
       SECTION_CODES.map((code) => [code, str(template?.sectionWeights.find((w) => w.sectionCode === code)?.weight)]),
     ),

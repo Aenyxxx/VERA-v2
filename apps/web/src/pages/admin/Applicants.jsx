@@ -1,5 +1,5 @@
 import { APPLICANT_FILTERS } from "@vera/shared";
-import { Search, UserCheck, UserX } from "lucide-react";
+import { History, Search, UserCheck, UserX } from "lucide-react";
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
@@ -15,12 +15,13 @@ import { Input } from "@/components/ui/input";
 import { AccountDialog } from "@/features/applicants/AccountDialog";
 import { useApplicants } from "@/features/applicants/api";
 import { tileLabel } from "@/features/dashboard/tileLabels";
+import { EarlyReapplyDialog } from "@/features/reapply/EarlyReapplyDialog";
 import { useDebounce } from "@/hooks/useDebounce";
 import { formatDateTime } from "@/lib/format";
 
 const PAGE_SIZE = 20;
 
-function columnsFor(onAccount) {
+function columnsFor(onAccount, onEarly) {
   return [
   {
     id: "applicant",
@@ -95,6 +96,18 @@ function columnsFor(onAccount) {
       );
     },
   },
+  {
+    // Decision 52: HR's one-use early reapply at a client whose rule allows it (HR and admin).
+    id: "reapply",
+    header: () => <span className="sr-only">Reapply</span>,
+    enableSorting: false,
+    cell: ({ row }) => (
+      <Button variant="ghost" size="sm" aria-label={`Early reapply for ${row.original.applicantName}`} onClick={() => onEarly(row.original)}>
+        <History aria-hidden="true" />
+        Early reapply
+      </Button>
+    ),
+  },
   ];
 }
 
@@ -116,6 +129,7 @@ export default function Applicants() {
   const rows = applicants.data?.data ?? [];
   const meta = applicants.data?.meta;
   const [changing, setChanging] = useState(null); // decision 39-4: the row whose account is being changed
+  const [early, setEarly] = useState(null); // decision 52: the row getting an early reapply
 
   /** Sets (or clears, for an empty value) URL params; a new search or filter starts again at page 1. */
   function update(changes, { replace = false } = {}) {
@@ -171,7 +185,7 @@ export default function Applicants() {
       </div>
 
       <DataTable
-        columns={columnsFor(setChanging)}
+        columns={columnsFor(setChanging, setEarly)}
         data={rows}
         pageSize={PAGE_SIZE}
         isLoading={applicants.isPending}
@@ -198,6 +212,7 @@ export default function Applicants() {
         }
       />
       {changing && <AccountDialog key={changing.applicantId} row={changing} onClose={() => setChanging(null)} />}
+      {early && <EarlyReapplyDialog key={early.applicantId} applicant={early} onClose={() => setEarly(null)} />}
     </>
   );
 }

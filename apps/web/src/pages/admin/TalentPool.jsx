@@ -1,5 +1,5 @@
 import { POOL_TABS } from "@vera/shared";
-import { Search } from "lucide-react";
+import { History, Search } from "lucide-react";
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
@@ -8,14 +8,16 @@ import { PageHeader } from "@/components/shared/PageHeader";
 import { PhotoDisc } from "@/components/shared/PhotoDisc";
 import { TONE_CLASSES } from "@/components/shared/tones";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { EarlyReapplyDialog } from "@/features/reapply/EarlyReapplyDialog";
 import { useApplicantPool } from "@/features/rematch/api";
 import { OFFER_KIND_LABELS, OFFER_STATUS_LOOK, POOL_AVAILABILITY_LABELS, POOL_REASON_LABELS } from "@/features/rematch/labels";
 import { useDebounce } from "@/hooks/useDebounce";
 import { formatDateTime } from "@/lib/format";
 
-const COLUMNS = [
+const columnsFor = (onEarly) => [
     {
       accessorKey: "applicantName",
       header: "Applicant",
@@ -107,6 +109,18 @@ const COLUMNS = [
         );
       },
     },
+    {
+      // Decision 52: HR's one-use early reapply at a client whose rule allows it (HR and admin).
+      id: "reapply",
+      header: () => <span className="sr-only">Reapply</span>,
+      enableSorting: false,
+      cell: ({ row }) => (
+        <Button variant="ghost" size="sm" aria-label={`Early reapply for ${row.original.applicantName}`} onClick={() => onEarly(row.original)}>
+          <History aria-hidden="true" />
+          Early reapply
+        </Button>
+      ),
+    },
 ];
 
 const TAB_KEYS = Object.keys(POOL_TABS); // waiting, client
@@ -125,6 +139,7 @@ export default function TalentPool() {
   const [query, setQuery] = useState(urlQuery);
   const debouncedQuery = useDebounce(urlQuery.trim());
   const pool = useApplicantPool(tab, debouncedQuery);
+  const [early, setEarly] = useState(null); // decision 52: the row getting an early reapply
 
   /** Sets (or clears, for an empty value) URL params, keeping the others. */
   function update(changes) {
@@ -173,7 +188,7 @@ export default function TalentPool() {
         </div>
       </div>
       <DataTable
-        columns={COLUMNS}
+        columns={columnsFor(setEarly)}
         data={pool.data}
         isLoading={pool.isPending}
         isError={pool.isError}
@@ -190,6 +205,7 @@ export default function TalentPool() {
               }
         }
       />
+      {early && <EarlyReapplyDialog key={early.applicantId} applicant={early} onClose={() => setEarly(null)} />}
     </>
   );
 }

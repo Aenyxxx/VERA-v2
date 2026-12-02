@@ -1,6 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { EDUCATION_LEVEL_LABELS, EDUCATION_LEVELS, GENDER_REQUIREMENT } from "@vera/shared";
-import { BookmarkPlus, BriefcaseBusiness, FileText, GraduationCap, ListChecks, Loader2, Lock, Scale, SlidersHorizontal } from "lucide-react";
+import { BookmarkPlus, BriefcaseBusiness, FileText, GraduationCap, History, ListChecks, Loader2, Lock, Scale, SlidersHorizontal } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { VacancyReapplySection } from "@/features/reapply/VacancyReapplySection";
 import { useSaveTemplate } from "@/features/templates/api";
 import { ApiError } from "@/lib/apiClient";
 import { cn } from "@/lib/utils";
@@ -102,6 +103,7 @@ export function VacancyForm({ mode, vacancy, defaults, rubric, companies, jobRol
 
   const slots = useWatch({ control, name: "slotsNeeded" });
   const cities = useWatch({ control, name: "cities" });
+  const companyId = useWatch({ control, name: "companyId" });
   // Decision 47: Deployment location follows the chosen cities ("Baliuag, Bulacan") until HR types their own line.
   const autoLocation = useRef(locationLine(vacancy?.cities ?? start?.cities ?? []));
   useEffect(() => {
@@ -143,7 +145,7 @@ export function VacancyForm({ mode, vacancy, defaults, rubric, companies, jobRol
     } catch (err) {
       const details = err instanceof ApiError && Array.isArray(err.details) ? err.details : [];
       // decision 47: cityCodes (or cityCodes.0) belongs to the cities picker
-      const fieldOf = (path) => (path.startsWith("cityCodes") ? "cities" : path);
+      const fieldOf = (path) => (path.startsWith("cityCodes") ? "cities" : path.startsWith("reapply") ? "reapply" : path); // 47, 52
       const known = details.filter((d) => d.path && d.path !== "sectionWeights");
       known.forEach((d) => setError(fieldOf(d.path), { message: d.message }));
       const weightIssue = details.find((d) => d.path === "sectionWeights");
@@ -342,6 +344,16 @@ export function VacancyForm({ mode, vacancy, defaults, rubric, companies, jobRol
               <Input type="number" min="0" max="100" step="0.01" {...field("passingScore")} />
             </Field>
           </fieldset>
+        </Section>
+
+        <Section
+          title="Reapply rule"
+          icon={History}
+          description="How long an applicant who applied to this client before waits to apply again."
+          locked={published}
+          className="sm:grid-cols-1"
+        >
+          <VacancyReapplySection control={control} companyId={companyId} published={published} vacancy={vacancy} />
         </Section>
 
         <Section

@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/apiClient", async (importOriginal) => ({
   ...(await importOriginal()),
-  api: { list: vi.fn(), get: vi.fn(), post: vi.fn(), patch: vi.fn() },
+  api: { list: vi.fn(), get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), delete: vi.fn() },
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
@@ -56,11 +56,11 @@ beforeEach(() => {
   api.patch.mockImplementation(async (_path, body) => body);
 });
 
-function renderSettings() {
+function renderSettings(path = "/admin/settings?tab=job-roles") {
   const user = userEvent.setup({ delay: null });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const router = createMemoryRouter([{ path: "/admin/settings", element: <Settings /> }], {
-    initialEntries: ["/admin/settings?tab=job-roles"],
+    initialEntries: [path],
   });
   render(
     <QueryClientProvider client={queryClient}>
@@ -74,11 +74,11 @@ const rolesCard = () => screen.getByRole("region", { name: "Job roles" });
 const templatesCard = () => screen.getByRole("region", { name: "Vacancy templates" });
 
 describe("System Settings (decision 51, p8)", () => {
-  it("has only the Job roles and skills tab (no placeholder tabs) and links to the Skills Bank", async () => {
+  it("has only the tabs that work (Job roles and skills; Reapply rules, decision 52) and links to the Skills Bank", async () => {
     renderSettings();
     expect(screen.getByRole("heading", { name: "System Settings", level: 1 })).toBeInTheDocument();
-    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Job roles and skills"]);
-    for (const later of [/Google Calendar/, /Interview defaults/, /Reapply rules/, /Email templates/, /coming soon/i]) {
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Job roles and skills", "Reapply rules"]);
+    for (const later of [/Google Calendar/, /Interview defaults/, /Email templates/, /coming soon/i]) {
       expect(screen.queryByText(later)).not.toBeInTheDocument();
     }
     expect(screen.getByRole("link", { name: "Manage skills in the Skills Bank" })).toHaveAttribute("href", "/admin/skills");
@@ -183,6 +183,7 @@ describe("System Settings (decision 51, p8)", () => {
         { sectionCode: "C", weight: 40 },
       ],
       skillIds: ["s2", "s1"],
+      reapply: null, // decision 52: no rule ticked = vacancies use their client's rule
     });
   });
 
@@ -207,5 +208,89 @@ describe("System Settings (decision 51, p8)", () => {
     expect(confirm).toHaveTextContent("It is no longer offered on New vacancy.");
     await user.click(within(confirm).getByRole("button", { name: "Deactivate" }));
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith("/admin/vacancy-templates/t1/status", { isActive: false }));
+  });
+});
+
+describe("System Settings → Reapply rules (decision 52, p9)", () => {
+  const KABAYAN = "55555555-5555-4555-8555-555555555551";
+  const CLAYGO = "55555555-5555-4555-8555-555555555552";
+  const DEFAULT = { waitValue: 1, waitUnit: "year", appliesTo: "any_failed", countsFrom: "result_date", allowEarly: false };
+  const OWN = { waitValue: 6, waitUnit: "month", appliesTo: "not_hired", countsFrom: "application_date", allowEarly: true };
+
+  beforeEach(() => {
+    api.get.mockImplementation(async (path) => {
+      if (path === "/admin/reapply-rules") {
+        return {
+          default: DEFAULT,
+          companies: [
+            { companyId: CLAYGO, companyName: "ClayGo", rule: null },
+            { companyId: KABAYAN, companyName: "Kabayan Mart", rule: OWN },
+          ],
+        };
+      }
+      return [];
+    });
+    api.put.mockImplementation(async (_path, body) => body);
+    api.delete.mockResolvedValue({ source: "default", companyName: "Kabayan Mart", rule: DEFAULT });
+  });
+
+  it("the tab lists the default first, then each client with its own rule or 'Default rule'", async () => {
+    const { user } = renderSettings();
+    await user.click(screen.getByRole("tab", { name: "Reapply rules" }));
+    const rows = (await screen.findAllByRole("row")).slice(1).map((r) => within(r).getAllByRole("cell").slice(0, 4).map((c) => c.textContent));
+    expect(rows).toEqual([
+      ["Default (all other clients)", "1 year after the result", "Any failed result (did not pass, not hired, training failed, dropped)", "Off"],
+      ["ClayGoDefault rule", "1 year after the result", "Any failed result (did not pass, not hired, training failed, dropped)", "Off"],
+      ["Kabayan Mart", "6 months after applying", "Not hired only", "Allowed"],
+    ]);
+  });
+
+  it("Edit rule for the default: fields, a bad wait is refused before the confirm, Save asks first, PUT /default", async () => {
+    const { user } = renderSettings("/admin/settings?tab=reapply");
+    await user.click(await screen.findByRole("button", { name: "Edit rule: Default (all other clients)" }));
+    const dialog = await screen.findByRole("dialog", { name: "Default reapply rule" });
+    const wait = within(dialog).getByLabelText("Reapply after");
+    await user.clear(wait);
+    await user.type(wait, "0");
+    await user.click(within(dialog).getByRole("button", { name: "Save rule" }));
+    expect(await within(dialog).findByText("Use a whole number from 1 to 120")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: /Save the reapply rule/ })).not.toBeInTheDocument();
+
+    await user.clear(wait);
+    await user.type(wait, "18");
+    await user.selectOptions(within(dialog).getByLabelText("Wait unit"), "month");
+    await user.selectOptions(within(dialog).getByLabelText("Applies to"), "not_hired_or_training_failed");
+    await user.click(within(dialog).getByRole("checkbox", { name: /Allow one early reapply/ }));
+    await user.click(within(dialog).getByRole("button", { name: "Save rule" }));
+    const confirm = await screen.findByRole("dialog", { name: "Save the reapply rule for the default rule?" });
+    expect(confirm).toHaveTextContent("18 months after the result · Not hired or training failed · early reapply allowed");
+    await user.click(within(confirm).getByRole("button", { name: "Save rule" }));
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith("/admin/reapply-rules/default", {
+        waitValue: 18, waitUnit: "month", appliesTo: "not_hired_or_training_failed", countsFrom: "result_date", allowEarly: true,
+      }),
+    );
+  });
+
+  it("a client with its own rule: edit starts from it; Use the default rule asks first and DELETEs it", async () => {
+    const { user } = renderSettings("/admin/settings?tab=reapply");
+    await user.click(await screen.findByRole("button", { name: "Edit rule: Kabayan Mart" }));
+    const dialog = await screen.findByRole("dialog", { name: "Reapply rule: Kabayan Mart" });
+    expect(within(dialog).getByLabelText("Reapply after")).toHaveValue(6);
+    expect(within(dialog).getByLabelText("Counts from")).toHaveValue("application_date");
+    await user.click(within(dialog).getByRole("button", { name: "Use the default rule" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "Use the default rule for Kabayan Mart?" })).getByRole("button", { name: "Use the default rule" }));
+    await waitFor(() => expect(api.delete).toHaveBeenCalledWith(`/admin/reapply-rules/companies/${KABAYAN}`));
+  });
+
+  it("a client on the default rule has no 'Use the default rule'; saving gives it its own rule (PUT /companies/:id)", async () => {
+    const { user } = renderSettings("/admin/settings?tab=reapply");
+    await user.click(await screen.findByRole("button", { name: "Edit rule: ClayGo" }));
+    const dialog = await screen.findByRole("dialog", { name: "Reapply rule: ClayGo" });
+    expect(dialog).toHaveTextContent("This client uses the default rule. Saving gives it its own rule.");
+    expect(within(dialog).queryByRole("button", { name: "Use the default rule" })).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Save rule" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "Save the reapply rule for ClayGo?" })).getByRole("button", { name: "Save rule" }));
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith(`/admin/reapply-rules/companies/${CLAYGO}`, DEFAULT));
   });
 });

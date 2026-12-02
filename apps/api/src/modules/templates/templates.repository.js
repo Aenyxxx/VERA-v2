@@ -10,6 +10,10 @@ const TEMPLATE_COLUMNS = `
   t.key_responsibilities as "keyResponsibilities", t.experience_requirement as "experienceRequirement",
   t.min_education_level as "minEducationLevel", t.section_weights as "sectionWeights",
   t.usage_count as "usageCount", t.is_active as "isActive",
+  case when t.reapply_wait_value is null then null
+       else json_build_object('waitValue', t.reapply_wait_value, 'waitUnit', t.reapply_wait_unit,
+                              'appliesTo', t.reapply_applies_to, 'countsFrom', t.reapply_counts_from,
+                              'allowEarly', t.reapply_allow_early) end as "reapply",
   (select count(*)::int from public.vacancy_template_skill ts where ts.vacancy_template_id = t.vacancy_template_id)
     as "skillCount"`;
 
@@ -71,6 +75,9 @@ export async function findSkillsForTemplate(db, skillIds, templateId = null) {
 const TEMPLATE_PARAMS = (t) => [
   t.jobRoleId, t.name, t.jobDescription, t.keyResponsibilities, t.experienceRequirement, t.minEducationLevel,
   JSON.stringify(t.sectionWeights),
+  // decision 52: the template's reapply rule, all five or none (null = the client's rule)
+  t.reapply?.waitValue ?? null, t.reapply?.waitUnit ?? null, t.reapply?.appliesTo ?? null, t.reapply?.countsFrom ?? null,
+  t.reapply?.allowEarly ?? null,
 ];
 
 /** `t.sectionWeights` is the stored object { A, B, C }. Returns vacancy_template_id. */
@@ -78,8 +85,10 @@ export async function insertTemplate(client, t, createdBy) {
   const { rows } = await client.query(
     `insert into public.vacancy_template
        (job_role_id, name, job_description, key_responsibilities, experience_requirement, min_education_level,
-        section_weights, created_by)
-     values ($1::uuid, $2, $3, $4, $5, $6, $7::jsonb, $8::uuid)
+        section_weights, reapply_wait_value, reapply_wait_unit, reapply_applies_to, reapply_counts_from,
+        reapply_allow_early, created_by)
+     values ($1::uuid, $2, $3, $4, $5, $6, $7::jsonb, $8, $9::public.reapply_wait_unit, $10::public.reapply_scope,
+             $11::public.reapply_counts_from, $12, $13::uuid)
      returning vacancy_template_id as "templateId"`,
     [...TEMPLATE_PARAMS(t), createdBy],
   );
@@ -90,7 +99,10 @@ export async function updateTemplate(client, templateId, t) {
   await client.query(
     `update public.vacancy_template
         set job_role_id = $2::uuid, name = $3, job_description = $4, key_responsibilities = $5,
-            experience_requirement = $6, min_education_level = $7, section_weights = $8::jsonb
+            experience_requirement = $6, min_education_level = $7, section_weights = $8::jsonb,
+            reapply_wait_value = $9, reapply_wait_unit = $10::public.reapply_wait_unit,
+            reapply_applies_to = $11::public.reapply_scope, reapply_counts_from = $12::public.reapply_counts_from,
+            reapply_allow_early = $13
       where vacancy_template_id = $1::uuid`,
     [templateId, ...TEMPLATE_PARAMS(t)],
   );

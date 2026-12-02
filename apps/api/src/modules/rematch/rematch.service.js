@@ -36,8 +36,9 @@ import {
   findApplicantForApply,
   findVacancyForApply,
   hasApplied,
+  consumeReapplyException,
   insertMatchingResult,
-  isAtFailedCompany,
+  isReapplyBlocked,
   lockApplicant,
 } from "../applications/applications.repository.js";
 import { listRubric } from "../competencies/competencies.repository.js";
@@ -251,7 +252,7 @@ async function recheckOffer(client, { offer, vacancy, locked, userId, rubric, ra
   if (locked.status !== VACANCY_STATUS.OPEN) return null;
   if ((await countCommitted(client, offer.vacancyId)) >= offer.endorsementCount) return null; // endorsement full
   if (await findBlocking(offer.applicantId, client)) return null; // applied elsewhere in the meantime (BR-17)
-  if (await isAtFailedCompany(offer.vacancyId, userId, client)) return null; // BR-19
+  if (await isReapplyBlocked(offer.vacancyId, userId, client)) return null; // RANK-06 (decision 52)
   if (await hasApplied(offer.applicantId, offer.vacancyId, client)) return null; // BR-14
   const applicant = await findApplicantForApply(userId, client);
   if (!applicant?.resumeId || !prescreen(applicant, vacancy).passed) return null; // RANK-01 (profile may have changed)
@@ -317,6 +318,7 @@ export async function answerOffer(userId, offerId, answer) {
         resumeId: checked.resumeId,
         applicantType: offer.applicantType,
       });
+      await consumeReapplyException(client, { applicantId: offer.applicantId, vacancyId: offer.vacancyId, applicationId }); // decision 52
       await insertMatchingResult(client, applicationId, { ...offer.matching, matchingScore: offer.matchingScore });
       const { scores } = checked;
       const saved = await insertFinalEvaluation(client, {

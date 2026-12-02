@@ -12,6 +12,7 @@ import { competenciesRouter } from "./modules/competencies/competencies.routes.j
 import { consentsRouter } from "./modules/consents/consents.routes.js";
 import { dashboardRouter } from "./modules/dashboard/dashboard.routes.js";
 import { documentRequestsRouter, documentsRouter } from "./modules/documents/documents.routes.js";
+import { earlyReapplyRouter } from "./modules/early-reapply/early-reapply.routes.js";
 import { endorsementsRouter } from "./modules/endorsements/endorsements.routes.js";
 import { evaluationsRouter } from "./modules/evaluations/evaluations.routes.js";
 import { geoRouter } from "./modules/geo/geo.routes.js";
@@ -23,6 +24,7 @@ import { meRouter } from "./modules/me/me.routes.js";
 import { notificationsRouter } from "./modules/notifications/notifications.routes.js";
 import { adminPhotoRouter, applicantPhotoRouter } from "./modules/photos/photos.routes.js";
 import { publicVacanciesRouter } from "./modules/public-vacancies/public-vacancies.routes.js";
+import { reapplyRulesRouter } from "./modules/reapply-rules/reapply-rules.routes.js";
 import { adminRankingRouter } from "./modules/ranking/ranking.routes.js";
 import { adminRematchRouter, applicantOffersRouter } from "./modules/rematch/rematch.routes.js";
 import { resumesRouter } from "./modules/resumes/resumes.routes.js";
@@ -61,12 +63,14 @@ admin.use(authenticate, requireRole(...STAFF_ROLES));
 admin.use("/dashboard", dashboardRouter); // tile counts + upcoming interviews (S18, read-only)
 admin.use("/applicants", applicantsRouter); // Applicant Management list (S18) + account status (decision 39-4)
 admin.use("/applicants", adminPhotoRouter); // /:applicantId/photo/url (decision 48)
+admin.use("/applicants", earlyReapplyRouter); // /:applicantId/reapply, /:applicantId/reapply-exceptions (decision 52)
 admin.use("/users", requireRole(ROLES.ADMIN), usersRouter); // User Management, admin only (decision 19)
 admin.use("/companies", companiesRouter);
 admin.use("/skills", skillsRouter); // decision 50 Part A: Skills Bank (HR and admin, A14)
 admin.use("/skill-categories", skillCategoriesRouter);
 admin.use("/job-roles", jobRolesRouter); // decision 51: Settings → Job roles and skills (HR and admin)
 admin.use("/vacancy-templates", templatesRouter); // decision 51: templates for New vacancy (p14)
+admin.use("/reapply-rules", reapplyRulesRouter); // decision 52: Settings → Reapply rules (HR and admin)
 admin.use("/competencies", competenciesRouter);
 admin.use("/vacancies", vacanciesRouter);
 admin.use("/vacancies", adminRankingRouter); // /:id/ranking, /:id/notify (S15)

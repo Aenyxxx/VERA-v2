@@ -40,6 +40,10 @@ erDiagram
   skill ||--o{ skill_alias : "also read as"
   job_vacancy ||--o{ job_vacancy_skill : "requires (ordered)"
   job_vacancy ||--o{ job_vacancy_city : "deploys to (v2, decision 47)"
+  company ||--o| company_reapply_rule : "reapply rule (v2, decision 52)"
+  applicant ||--o{ reapply_exception : "early reapply"
+  company ||--o{ reapply_exception : "at client"
+  application |o--o{ reapply_exception : "used by"
   skill ||--o{ job_vacancy_skill : "required by"
   job_role ||--o{ vacancy_template : "has templates (v2, decision 51)"
   vacancy_template ||--o{ vacancy_template_skill : "lists (ordered)"
@@ -148,6 +152,25 @@ erDiagram
 - **Rules the database alone cannot hold** (checked by `skills.service.js` under `pg_advisory_xact_lock(hashtext('vera.skills_bank'))`): wording is never a skill name (its own included), and a skill is never named like existing wording.
 - No seed rows: HR adds skills or uses Import list; `seed:demo` adds "Retail" and the 8 demo skills (insert-only). RLS on, no policies.
 - Part B (planned in #20c, with decision 44): `applicant_skill`, `unmapped_skill_term`.
+
+**Reapply rules** *(v2, decision 52, migration `20261206009000_v2_reapply_rules.sql`; supersedes decision 5; RANK-06)*:
+- **The rule** has four parts:
+  - wait: `*_wait_value` 1–120, `*_wait_unit` `month` | `year`;
+  - applies to (`reapply_scope`): `any_failed` | `not_hired_or_training_failed` | `not_hired` | `all_previous` (every finished application, failed or neutral);
+  - counts from (`reapply_counts_from`): `result_date` = `status_changed_at` | `application_date` = `applied_at`;
+  - allow one early reapply.
+- **Default:** `system_setting` `default_reapply_rule` (jsonb `{waitValue, waitUnit, appliesTo, countsFrom, allowEarly}`; 1 year, any_failed, result_date, false).
+- **`company_reapply_rule`:** one row per client (cascade). No row means the default rule.
+- **`job_vacancy.reapply_*`:** the vacancy's own copy, written by the API when a draft is saved.
+  - It is the client's current rule, or HR's override (`reapply_rule_overridden` true).
+  - The column defaults (1 / `year` / `any_failed` / `result_date` / false / false) are the old 1-year rule, so every vacancy made before 52 behaves exactly as before.
+  - Locked after publishing.
+- **`vacancy_template.reapply_*`:** an optional rule. All five are set, or all null (check `vacancy_template_reapply_check`).
+- **`reapply_exception`:** HR's early reapply for an applicant at a client.
+  - Columns: reason 5–500, `granted_by` (restrict), `used_at`, `used_application_id`.
+  - At most one unused per applicant and client (`reapply_exception_open_key`, a partial unique index).
+  - The next application to that client sets `used_at`, in the application's transaction.
+- RLS on, no policies.
 
 **`job_vacancy_city`** *(v2, decision 47, migration `20261206007000_v2_vacancy_cities.sql`)*: a vacancy's deployment cities.
 - **Columns:** `job_vacancy_id` (cascade) + `city_code` (primary key), `city_name`, `province_code`, `province_name`.
@@ -443,7 +466,28 @@ select
 
 ---
 
-### 6.6 Apply eligibility (BR-17, BR-19)
+### 6.6 Apply eligibility (BR-17, BR-19; v2 decision 52: RANK-06 replaces the fixed 1 year below)
+
+*v2, decision 52:* the BR-19 query below is replaced by the RANK-06 fragment (`apps/api/src/domain/eligibility.js → reapplyBlock`). It is used in the same places, plus pool matching and both accepts, and reads the vacancy's own rule. $2 is the scope → statuses map as one jsonb parameter:
+```sql
+and not exists (
+  select 1
+    from public.application fa
+    join public.applicant fp on fp.applicant_id = fa.applicant_id
+    join public.job_vacancy fv on fv.job_vacancy_id = fa.job_vacancy_id
+   where fp.user_account_id = $1
+     and fv.company_id = v.company_id
+     and fa.status::text = any(array(select jsonb_array_elements_text($2::jsonb -> v.reapply_applies_to::text)))
+     and (case v.reapply_counts_from when 'application_date' then fa.applied_at else fa.status_changed_at end)
+         > now() - (case v.reapply_wait_unit when 'month' then make_interval(months => v.reapply_wait_value)
+                                             else make_interval(years => v.reapply_wait_value) end)
+     and not (v.reapply_allow_early and exists (
+           select 1 from public.reapply_exception re
+            where re.applicant_id = fp.applicant_id and re.company_id = v.company_id and re.used_at is null)))
+```
+With the column defaults (any_failed, result_date, 1 year, no early reapply) this is the v1 query below exactly.
+
+**v1 (decision 5, superseded):**
 
 ```sql
 -- BR-17: the applicant's ongoing or hired application (API: 409); the unique index
@@ -806,6 +850,25 @@ select (select count(*) from information_schema.tables where table_schema = 'pub
        (select count(*) from public.skill)                                                               as skills;        -- 0 until import / seed:demo
 ```
 Expected: `4`, `4`, `3`, `0`. After `pnpm --filter api seed:demo` on a reset database: 8 skills in "Retail", and each demo vacancy has 4 `job_vacancy_skill` rows whose names, in `sort_order`, equal its `required_skills` lines.
+
+**Verifying `20261206009000_v2_reapply_rules.sql`** (v2, decision 52; approved by the owner Dec 2, 2026).
+- Run it in the SQL Editor **before** starting the new API code. Every eligibility query now reads `job_vacancy.reapply_*` and `reapply_exception`.
+- Then run:
+```sql
+select (select count(*) from pg_type where typname in ('reapply_wait_unit', 'reapply_scope', 'reapply_counts_from')) as enums,         -- 3
+       (select count(*) from information_schema.tables where table_schema = 'public'
+          and table_name in ('company_reapply_rule', 'reapply_exception'))                                          as tables,        -- 2
+       (select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'job_vacancy'
+          and column_name like 'reapply\_%')                                                                         as vacancy_cols,  -- 6
+       (select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'vacancy_template'
+          and column_name like 'reapply\_%')                                                                         as template_cols, -- 5
+       (select count(*) from public.job_vacancy where reapply_wait_value <> 1 or reapply_wait_unit <> 'year'
+          or reapply_applies_to <> 'any_failed' or reapply_counts_from <> 'result_date' or reapply_allow_early)     as changed,       -- 0
+       (select setting_value->>'waitUnit' from public.system_setting where setting_key = 'default_reapply_rule')    as default_unit;  -- year
+```
+- **Expected:** `3`, `2`, `6`, `5`, `0`, `year`. Every existing vacancy holds the old 1-year rule, so nothing changes until HR changes a rule.
+- **After giving a client a 6-month rule and saving a new draft for it:** that vacancy's `reapply_wait_value` = 6, `reapply_wait_unit` = `month`, `reapply_rule_overridden` = false.
+- **After HR allows an early reapply and the applicant applies to that client:** the `reapply_exception` row has `used_at` and `used_application_id`.
 
 **Verifying `20261206007000_v2_vacancy_cities.sql`** (v2, decision 47; approved by the owner Dec 2, 2026).
 - Run it in the SQL Editor **before** starting the new API code: vacancy create / edit and the applicant job list now read and write `job_vacancy_city`.

@@ -2,7 +2,7 @@
 import { APPLICATION_SOURCE, REQUEST_STATUS } from "@vera/shared";
 
 import { pool } from "../../db/pool.js";
-import { atFailedCompany, BLOCKS_APPLYING_STATUSES, FAILED_STATUSES } from "../../domain/eligibility.js";
+import { BLOCKS_APPLYING_STATUSES, reapplyBlock, REAPPLY_SCOPES_PARAM } from "../../domain/eligibility.js";
 
 /**
  * Profile fields for prescreen + the current resume and its stored extraction, or null before setup. Decision 46 /
@@ -45,15 +45,29 @@ export async function findVacancyForApply(vacancyId, db = pool) {
   return rows[0] ?? null;
 }
 
-/** True when the vacancy belongs to a company where this user has a failed application (BR-19). */
-export async function isAtFailedCompany(vacancyId, userId, db = pool) {
+/** True when the vacancy's reapply rule blocks this user (RANK-06, decision 52; was the 1-year rule of BR-19). */
+export async function isReapplyBlocked(vacancyId, userId, db = pool) {
   const { rows } = await db.query(
-    `select ${atFailedCompany("$2", "$3")} as "blocked"
+    `select ${reapplyBlock("$2", "$3")} as "blocked"
        from public.job_vacancy v
       where v.job_vacancy_id = $1`,
-    [vacancyId, userId, FAILED_STATUSES],
+    [vacancyId, userId, REAPPLY_SCOPES_PARAM],
   );
   return rows[0]?.blocked ?? false;
+}
+
+/**
+ * Decision 52: the applicant's unused early reapply at this vacancy's client is used by this application (one use,
+ * the next application to that client). Same transaction as the application insert.
+ */
+export async function consumeReapplyException(client, { applicantId, vacancyId, applicationId }) {
+  await client.query(
+    `update public.reapply_exception
+        set used_at = now(), used_application_id = $3::uuid
+      where applicant_id = $1::uuid and used_at is null
+        and company_id = (select company_id from public.job_vacancy where job_vacancy_id = $2::uuid)`,
+    [applicantId, vacancyId, applicationId],
+  );
 }
 
 /** The applicant's ongoing or hired application (BR-17), or null. Job title only: never the company. */

@@ -16,6 +16,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`f119a32` in this repository's history, Oct 27, 2026). Everything from **[Unreleased]** below downward is v1; v2 changes go in this section.
 
 ### Database
+- Decision 52 (v2, Dec 2, 2026; owner yes): migration `20261206009000_v2_reapply_rules.sql` (#20d; the rest of the old #20 is now #20e).
+  - Enums `reapply_wait_unit`, `reapply_scope` and `reapply_counts_from`.
+  - `company_reapply_rule` (one per client).
+  - `job_vacancy.reapply_wait_value`, `_wait_unit`, `_applies_to`, `_counts_from`, `_allow_early` and `reapply_rule_overridden`. The defaults are the old 1-year rule, so every existing vacancy behaves as before.
+  - `vacancy_template.reapply_*` (5, nullable, all or none).
+  - `reapply_exception` (reason 5–500, one unused per applicant and client).
+  - The `system_setting` row `default_reapply_rule`.
+  - RLS on.
+  - **Not yet applied:** the owner runs it in the SQL Editor before starting the new API code.
+  - ERD: 2 new entities, plus 11 attributes.
 - Decision 47 (v2, Dec 2, 2026; owner yes): migration `20261206007000_v2_vacancy_cities.sql` (#20c; the rest of the old #20 is now #20d).
   - New table `job_vacancy_city` (PSGC city / province codes with their names, cascade with the vacancy, index on `city_code`, RLS on). No backfill: no rows = any location.
   - **Not yet applied:** the owner runs it in the SQL Editor before starting the new API code.
@@ -55,6 +65,16 @@ v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`
   - ERD: entity `email_template`, attribute `notification.email_attempts`.
 
 ### Added
+- Decision 52 (v2, Dec 2, 2026): **reapply rules** (p9; A3).
+  - **System Settings → Reapply rules:** the default and per-client rules: wait, applies to, counts from and early reapply. Edit and Use the default rule both ask first.
+  - **Vacancy form "Reapply rule":** "Using the {client} rule", or Override for this vacancy; locked after publishing.
+    - Templates may carry a rule; past postings copy only an overridden one. Vacancy detail shows the rule.
+  - **Early reapply:** a row action on Applicant Management and the Applicant Pool. Choose the client (when its rule allows it), give a reason, confirm; one use.
+  - **API:**
+    - `/api/admin/reapply-rules` (GET, `PUT /default`, `GET`, `PUT`, `DELETE /companies/:id`);
+    - `GET /api/admin/applicants/:id/reapply` and `POST /api/admin/applicants/:id/reapply-exceptions`;
+    - the vacancy body and the template body each take `reapply`;
+    - pool rows now include `applicantId`.
 - Decision 47 (v2, Dec 2, 2026): **deployment cities and job filters** (p5, A9).
   - Vacancy form **Deployment cities** (province → cities; none = any location; locked after publishing). The deployment location line follows them until HR types their own. Vacancy detail lists them; past postings copy them.
   - Applicant **Job Vacancies**:
@@ -129,6 +149,17 @@ v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`
   - Nothing new is sent or stored; Part B (API + `consent_record`) comes with decision 42.
 
 ### Changed
+- Decision 52: **RANK-06 replaces the fixed 1-year company block (decision 5, superseded)**.
+  - `domain/eligibility.js` → `reapplyBlock` (was `atFailedCompany`) is applied with each vacancy's own rule, the same way, in:
+    - apply and its re-check;
+    - the job list, counts and detail;
+    - pool matching (RANK-05);
+    - the rematch scan (RANK-04);
+    - both offer accepts.
+  - The parameter is now the scope map (jsonb) instead of the failed-status list.
+  - With the default rule the answers are exactly v1's; tests prove it on dates and on the SQL text.
+  - Every application insert uses up the applicant's unused early reapply at that client.
+  - Docs: ALGORITHM.md registry, §4, §5, §8 and the RANK-04 / RANK-05 text; INDEX and CODE regenerated (30 blocks, 23 steps).
 - Decision 47: **RANK-01 gains the location condition**. An applicant whose city / municipality is not among a vacancy's deployment cities is `prescreen_failed` with "Your city or municipality is outside this job's area." Pool invitations (RANK-05) and rematch offers (RANK-04) skip them the same way. A vacancy without cities accepts anyone, and scores are unchanged. Docs: ALGORITHM.md registry, §4, §5, §8; INDEX and CODE regenerated.
 - Decision 51: Recruitment Reports is no longer the last nav item. **System Settings** comes after it (owner). Decision 34's nav test is updated.
 - Decision 51: the Skills Bank refuses to delete a skill a vacancy template uses ("used by N vacancies and M templates"); it can only be deactivated.

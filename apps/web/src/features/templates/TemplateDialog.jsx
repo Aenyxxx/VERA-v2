@@ -2,7 +2,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { EDUCATION_LEVEL_LABELS, EDUCATION_LEVELS } from "@vera/shared";
 import { Loader2 } from "lucide-react";
 import { useState } from "react";
-import { useForm, useWatch } from "react-hook-form";
+import { useController, useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
@@ -10,12 +10,15 @@ import { SELECT_CLASS } from "@/components/shared/fieldClasses";
 import { FieldError } from "@/components/shared/FieldError";
 import { useConfirmedSubmit } from "@/components/shared/useConfirmedSubmit";
 import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
+import { ReapplyRuleFields } from "@/features/reapply/ReapplyRuleFields";
+import { ruleValues } from "@/features/reapply/summary";
 import { weightTotal } from "@/features/vacancies/schemas";
 import { SkillPicker } from "@/features/vacancies/SkillPicker";
 import { ApiError } from "@/lib/apiClient";
@@ -31,6 +34,30 @@ function Field({ id, label, error, children }) {
       {children}
       <FieldError id={`${id}-error`} message={error} />
     </div>
+  );
+}
+
+/** Decision 52: the template's optional reapply rule (unticked = vacancies from it use their client's rule). */
+function TemplateReapply({ control }) {
+  const { field, fieldState } = useController({ control, name: "reapply" });
+  return (
+    <fieldset className="flex flex-col gap-3">
+      <legend className="sr-only">Reapply rule</legend>
+      <label className="flex items-center gap-2 text-body font-semibold text-heading">
+        <Checkbox checked={field.value !== null} onCheckedChange={(checked) => field.onChange(checked === true ? ruleValues(null) : null)} />
+        Set a reapply rule for this template
+      </label>
+      {field.value === null ? (
+        <p className="text-body-sm text-muted-foreground">Vacancies from this template use their client's reapply rule.</p>
+      ) : (
+        <ReapplyRuleFields
+          idPrefix="template-reapply"
+          value={field.value}
+          onChange={field.onChange}
+          errors={{ waitValue: fieldState.error?.waitValue?.message }}
+        />
+      )}
+    </fieldset>
   );
 }
 
@@ -160,6 +187,8 @@ function TemplateForm({ template, jobRoles, rubric, onClose }) {
         </fieldset>
 
         <SkillPicker control={control} initialSkills={template?.skills ?? []} />
+
+        <TemplateReapply control={control} />
 
         <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
           <Button type="button" variant="secondary" onClick={onClose} disabled={save.isPending}>

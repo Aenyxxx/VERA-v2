@@ -31,7 +31,8 @@ import {
   insertApplication,
   insertApplicationDocuments,
   insertMatchingResult,
-  isAtFailedCompany,
+  consumeReapplyException,
+  isReapplyBlocked,
   listMyApplications,
   lockApplicant,
 } from "./applications.repository.js";
@@ -85,7 +86,7 @@ export async function applyToVacancy(userId, { vacancyId, applicantType, attachD
 
   const vacancy = await findVacancyForApply(vacancyId);
   if (!vacancy || vacancy.status !== VACANCY_STATUS.OPEN) throw notFound("This job is no longer open.");
-  if (await isAtFailedCompany(vacancyId, userId)) throw notAvailable();
+  if (await isReapplyBlocked(vacancyId, userId)) throw notAvailable(); // RANK-06
   if (await hasApplied(applicant.applicantId, vacancyId)) throw alreadyApplied();
   assertFreeToApply(await findBlockingApplication(applicant.applicantId));
 
@@ -124,7 +125,7 @@ export async function applyToVacancy(userId, { vacancyId, applicantType, attachD
       const locked = await lockVacancy(client, vacancyId);
       await lockApplicant(client, applicant.applicantId);
       assertFreeToApply(await findBlockingApplication(applicant.applicantId, client));
-      if (await isAtFailedCompany(vacancyId, userId, client)) throw notAvailable();
+      if (await isReapplyBlocked(vacancyId, userId, client)) throw notAvailable();
       //    Decision 16: only the applicant's current documents can be attached (checked under the applicant lock).
       if (attachDocumentIds.length > 0) {
         const current = await findCurrentDocumentIds(client, applicant.applicantId, attachDocumentIds);
@@ -146,6 +147,7 @@ export async function applyToVacancy(userId, { vacancyId, applicantType, attachD
         status,
         reason,
       });
+      await consumeReapplyException(client, { applicantId: applicant.applicantId, vacancyId, applicationId }); // decision 52
       // Decision 16: kept for every outcome, so HR sees what was sent even for a pool entry.
       if (attachDocumentIds.length > 0) await insertApplicationDocuments(client, applicationId, attachDocumentIds);
       // Decision 49 Part B: the declaration the applicant ticked, in the same transaction (every outcome).

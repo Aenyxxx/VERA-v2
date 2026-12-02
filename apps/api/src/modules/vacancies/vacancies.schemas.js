@@ -1,6 +1,8 @@
 import { EDUCATION_LEVELS, GENDER_REQUIREMENT, MAX_VACANCY_SKILLS, SECTION_CODES, VACANCY_STATUS } from "@vera/shared";
 import { z } from "zod";
 
+import { reapplyRuleSchema } from "../reapply-rules/reapply-rules.schemas.js";
+
 const text = (label, max) => z.string().trim().min(1, `Enter the ${label}`).max(max);
 export const optionalText = (max) =>
   z
@@ -42,6 +44,15 @@ export const fullSectionWeightsSchema = weightsSchema({ allowNone: false });
 
 // Decision 47: the deployment cities (PSGC city / municipality codes, decision 46); empty = anywhere. RANK-01 checks
 // the applicant's city against them. The service writes the names from the PSGC data.
+// Decision 52: the vacancy's reapply rule. { overridden: false } (the default) = copy the client's rule (or the default
+// rule) when saved; { overridden: true, ...rule } = HR's own rule for this vacancy. Locked after publishing.
+export const vacancyReapplySchema = z
+  .discriminatedUnion("overridden", [
+    z.object({ overridden: z.literal(false) }),
+    reapplyRuleSchema.extend({ overridden: z.literal(true) }),
+  ])
+  .default({ overridden: false });
+
 export const MAX_VACANCY_CITIES = 50;
 export const cityCodesSchema = z
   .array(z.string().regex(/^[0-9]{10}$/, "Choose cities from the list"))
@@ -80,6 +91,7 @@ export const vacancySchema = z
     // No minimum years (decision 11): an unknown minYearsExperience key from an old client is stripped by zod.
     experienceRequirement: optionalText(3000),
     cityCodes: cityCodesSchema, // decision 47
+    reapply: vacancyReapplySchema, // decision 52
     minAge: optionalNumber(z.number().int().min(15, "Minimum age is 15").max(100)),
     maxAge: optionalNumber(z.number().int().min(15, "Maximum age is at least 15").max(100)),
     genderRequirement: z.enum(Object.values(GENDER_REQUIREMENT)).default(GENDER_REQUIREMENT.ANY),

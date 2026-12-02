@@ -43,7 +43,11 @@ const view = (t) => ({
   usageCount: t.usageCount,
   isActive: t.isActive,
   skillCount: t.skillIds.length,
+  reapply: t.reapply, // decision 52
 });
+// decision 52: the five reapply columns (all null = the client's rule)
+const reapplyOf = ([waitValue, waitUnit, appliesTo, countsFrom, allowEarly]) =>
+  waitValue === null ? null : { waitValue, waitUnit, appliesTo, countsFrom, allowEarly };
 const nameTaken = (jobRoleId, name, except) =>
   templates.some((t) => t.jobRoleId === jobRoleId && t.name.toLowerCase() === name.toLowerCase() && t.templateId !== except);
 const duplicate = () => Object.assign(new Error("dup"), { code: "23505", constraint: "vacancy_template_name_key" });
@@ -89,6 +93,7 @@ async function answer(sql, params = []) {
       templateId: tid(templates.length + 1), jobRoleId: params[0], name: params[1], jobDescription: params[2],
       keyResponsibilities: params[3], experienceRequirement: params[4], minEducationLevel: params[5],
       sectionWeights: JSON.parse(params[6]), usageCount: 0, isActive: true, skillIds: [],
+      reapply: reapplyOf(params.slice(7, 12)),
     };
     templates.push(t);
     return { rows: [{ templateId: t.templateId }] };
@@ -99,6 +104,7 @@ async function answer(sql, params = []) {
     Object.assign(t, {
       jobRoleId: params[1], name: params[2], jobDescription: params[3], keyResponsibilities: params[4],
       experienceRequirement: params[5], minEducationLevel: params[6], sectionWeights: JSON.parse(params[7]),
+      reapply: reapplyOf(params.slice(8, 13)),
     });
     return { rowCount: 1, rows: [] };
   }
@@ -175,8 +181,9 @@ describe("POST /api/admin/vacancy-templates", () => {
     const insert = writes()[0];
     expect(insert.params).toEqual([
       CASHIER, "Cashier · standard", BODY.jobDescription, BODY.keyResponsibilities, BODY.experienceRequirement,
-      "senior_high", JSON.stringify({ A: 30, B: 30, C: 40 }), USER_ID,
+      "senior_high", JSON.stringify({ A: 30, B: 30, C: 40 }), null, null, null, null, null, USER_ID, // no reapply rule (decision 52)
     ]);
+    expect(res.body.data.reapply).toBeNull();
     expect(writes().filter((c) => c.sql.startsWith("insert into public.vacancy_template_skill")).map((c) => c.params)).toEqual([
       [tid(1), skill(3), 0],
       [tid(1), skill(1), 1],
@@ -328,5 +335,34 @@ describe("edit, status, list and detail", () => {
     const res = await as("post", "/api/admin/vacancy-templates").send({ ...BODY, name: "Another" });
     expect(res.status).toBe(422);
     expect(res.body.error.message).toBe("A chosen skill is not in the skills bank.");
+  });
+});
+
+describe("decision 52: a template's optional reapply rule", () => {
+  const RULE = { waitValue: 6, waitUnit: "month", appliesTo: "not_hired", countsFrom: "result_date", allowEarly: true };
+
+  it("is stored in its five columns and returned; editing to null clears it (the client's rule applies)", async () => {
+    let res = await as("post", "/api/admin/vacancy-templates").send({ ...BODY, reapply: RULE });
+    expect(res.status).toBe(201);
+    expect(res.body.data.reapply).toEqual(RULE);
+    expect(writes()[0].params.slice(7, 12)).toEqual([6, "month", "not_hired", "result_date", true]);
+    expect(writes()[0].sql).toContain("reapply_wait_value, reapply_wait_unit, reapply_applies_to, reapply_counts_from, reapply_allow_early, created_by");
+
+    res = await as("patch", `/api/admin/vacancy-templates/${tid(1)}`).send({ ...BODY, reapply: null });
+    expect(res.status).toBe(200);
+    expect(res.body.data.reapply).toBeNull();
+    const update = writes().find((c) => c.sql.startsWith("update public.vacancy_template set job_role_id"));
+    expect(update.params.slice(8, 13)).toEqual([null, null, null, null, null]);
+  });
+
+  it.each([
+    ["a partial rule", { waitValue: 6 }],
+    ["a wait of 0", { ...RULE, waitValue: 0 }],
+    ["an unknown scope", { ...RULE, appliesTo: "anyone" }],
+  ])("refuses %s (400)", async (_label, reapply) => {
+    const res = await as("post", "/api/admin/vacancy-templates").send({ ...BODY, reapply });
+    expect(res.status).toBe(400);
+    expect(res.body.error.details.some((d) => d.path.startsWith("reapply"))).toBe(true);
+    expect(writes()).toEqual([]);
   });
 });

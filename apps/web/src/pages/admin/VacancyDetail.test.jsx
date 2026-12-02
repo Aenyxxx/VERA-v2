@@ -543,3 +543,27 @@ describe("decision 47: deployment cities on the Details tab", () => {
     expect(await item("Deployment cities")).toHaveTextContent("Any location");
   });
 });
+
+describe("decision 52: the reapply rule on the Details tab", () => {
+  const item = async (label) => (await screen.findByText(label)).closest("div").querySelector("dd");
+
+  it("shows the vacancy's rule and whether it is the client rule or an override", async () => {
+    api.get.mockResolvedValue({
+      ...DETAIL,
+      reapply: { waitValue: 1, waitUnit: "year", appliesTo: "any_failed", countsFrom: "result_date", allowEarly: false, overridden: false },
+    });
+    renderAt("/admin/vacancies/v1");
+    expect(await item("Reapply rule")).toHaveTextContent(
+      "1 year after the result · Any failed result (did not pass, not hired, training failed, dropped) · early reapply off (client rule)",
+    );
+  });
+
+  it("an override says so", async () => {
+    api.get.mockResolvedValue({
+      ...DETAIL,
+      reapply: { waitValue: 3, waitUnit: "month", appliesTo: "not_hired", countsFrom: "application_date", allowEarly: true, overridden: true },
+    });
+    renderAt("/admin/vacancies/v1");
+    expect(await item("Reapply rule")).toHaveTextContent("3 months after applying · Not hired only · early reapply allowed (overridden for this vacancy)");
+  });
+});

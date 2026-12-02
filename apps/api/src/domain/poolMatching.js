@@ -1,5 +1,6 @@
 // Pool matching on publish (Phase 3, decision 17; PRD FR-VAC-02, FR-POOL-02). The background run
-// (modules/invitations/invitations.service.js → runPoolMatching) prescreens every free pool applicant against the newly
+// (modules/invitations/invitations.service.js → runPoolMatching) prescreens every free pool applicant the vacancy's
+// reapply rule does not block (RANK-06, decision 52) against the newly
 // published vacancy (RANK-01), matches the stored resume with svc /match using the pool entry's SOURCE applicant type
 // (MAT-04, answer 7), rounds the score (RANK-02), and asks this rule whether to invite. Everyone who qualifies is
 // invited: there is no ranking and no limit.

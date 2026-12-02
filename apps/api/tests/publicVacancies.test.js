@@ -78,14 +78,16 @@ beforeEach(() => {
 const get = (path) => request(app).get(path).set("Authorization", "Bearer t");
 const COMPANY_KEY = /company/i;
 const PROHIBITED = ["minAge", "maxAge", "genderRequirement"];
-const FAILED = ["did_not_pass", "not_hired", "training_failed", "dropped"];
+// decision 52: the RANK-06 fragment takes the scope → statuses map (one jsonb parameter) instead of the failed list
+const FAILED = JSON.stringify((await import("@vera/shared")).REAPPLY_SCOPE_STATUSES);
 
 // Rule 4: the select list has no company column and the company table is never read. job_vacancy.company_id
-// appears only inside the BR-19 filter (compared, never returned).
+// appears only inside the RANK-06 reapply filter (compared, never returned; decision 52 also compares the early
+// reapply's company_id there).
 function expectNoCompanyData(sql) {
   expect(sql.slice(0, sql.indexOf(" from "))).not.toMatch(/company/i);
   expect(sql).not.toMatch(/public\.company\b|company_name|contact_/i);
-  expect(sql.replace(/fv\.company_id = v\.company_id/g, "")).not.toMatch(/company/i);
+  expect(sql.replace(/(fv|re)\.company_id = v\.company_id/g, "")).not.toMatch(/company/i);
 }
 
 describe("GET /api/applicant/vacancies", () => {

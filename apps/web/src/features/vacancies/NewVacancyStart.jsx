@@ -9,6 +9,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ruleSummary } from "@/features/reapply/summary";
 import { usePastPostings, useTemplate, useTemplates, useVacancyCopy } from "@/features/templates/api";
 import { useDebounce } from "@/hooks/useDebounce";
 import { cn } from "@/lib/utils";
@@ -35,6 +36,7 @@ function startFrom(kind, detail) {
       minEducationLevel: detail.minEducationLevel,
       sectionWeights: detail.sectionWeights,
       skills: detail.skills.filter((s) => s.isActive), // an inactive skill cannot go on a new vacancy
+      reapply: detail.reapply ?? null, // decision 52: the template's own rule, if it has one
     };
   }
   return detail; // GET /admin/vacancies/:id/copy already holds only these fields
@@ -128,6 +130,8 @@ function previewFields(start, jobRoles) {
     ["Competency weights", weights.length > 0 ? weights.map((w) => `${w.sectionCode} ${w.weight}%`).join(" · ") : ""],
     // decision 47: a past posting carries its deployment cities (a template has none)
     ...(start.cities?.length ? [["Deployment cities", start.cities.map((c) => `${c.cityName}, ${c.provinceName}`).join(" · ")]] : []),
+    // decision 52: a template's rule or an overridden posting's rule (else the vacancy uses its client's rule)
+    ...(start.reapply ? [["Reapply rule", ruleSummary(start.reapply)]] : []),
   ];
 }
 

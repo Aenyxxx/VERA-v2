@@ -12,7 +12,7 @@ import {
 } from "@vera/shared";
 
 import { pool } from "../../db/pool.js";
-import { atFailedCompany, BLOCKS_APPLYING_STATUSES, FAILED_STATUSES } from "../../domain/eligibility.js";
+import { BLOCKS_APPLYING_STATUSES, reapplyBlock, REAPPLY_SCOPES_PARAM } from "../../domain/eligibility.js";
 import { freePoolEntry } from "../../domain/pool.js";
 import { ENDORSEMENT_COMMITTED } from "../ranking/ranking.repository.js";
 
@@ -59,8 +59,8 @@ export async function findPendingOffer(talentPoolId, db = pool) {
 }
 
 /**
- * Open vacancies the applicant may be rematched to (BR-23): open; not at a company where the applicant has a failed
- * application within 1 year (covers the not_hired company, BR-19, decision 5); endorsement not full (notified + confirmed + endorsed <
+ * Open vacancies the applicant may be rematched to (BR-23): open; not blocked by the vacancy's reapply rule (RANK-06,
+ * decision 52; with the default rule it covers the not_hired company for 1 year); endorsement not full (notified + confirmed + endorsed <
  * endorsement count); never applied there (BR-14); never offered from this pool entry (declined / expired skipped).
  * Prescreen and matching inputs included (internal only); decision 47: cityCodes for the RANK-01 location condition.
  */
@@ -77,14 +77,14 @@ export async function listRematchVacancies({ applicantId, userId, talentPoolId }
        from public.job_vacancy v
        join public.company c on c.company_id = v.company_id
       where v.status = $1::public.vacancy_status
-        and not ${atFailedCompany("$2", "$3")}
+        and not ${reapplyBlock("$2", "$3")}
         and (select count(*) from public.application e
               where e.job_vacancy_id = v.job_vacancy_id and e.status = any($4::public.application_status[])) < v.endorsement_count
         and not exists (select 1 from public.application o where o.job_vacancy_id = v.job_vacancy_id and o.applicant_id = $5::uuid)
         and not exists (select 1 from public.pool_invitation pi
                          where pi.job_vacancy_id = v.job_vacancy_id and pi.talent_pool_id = $6::uuid)
       order by v.job_vacancy_id`,
-    [V.OPEN, userId, FAILED_STATUSES, ENDORSEMENT_COMMITTED, applicantId, talentPoolId],
+    [V.OPEN, userId, REAPPLY_SCOPES_PARAM, ENDORSEMENT_COMMITTED, applicantId, talentPoolId],
   );
   return rows;
 }
@@ -239,7 +239,8 @@ export async function listPool({ tab, q } = {}, db = pool) {
   const reasons = tab ? POOL_TABS[tab].reasons : null;
   const search = q ? `%${escapeLike(q)}%` : null;
   const { rows } = await db.query(
-    `select tp.talent_pool_id as "talentPoolId", tp.pool_reason as "poolReason", tp.availability, tp.added_at as "addedAt",
+    `select tp.talent_pool_id as "talentPoolId", tp.applicant_id as "applicantId", tp.pool_reason as "poolReason",
+            tp.availability, tp.added_at as "addedAt",
             tp.source_application_id as "sourceApplicationId",
             trim(concat_ws(' ', p.first_name, p.last_name)) as "applicantName",
             p.user_account_id as "userId", p.photo_path as "photoPath", u.email, u.account_status as "accountStatus",

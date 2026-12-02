@@ -17,7 +17,7 @@ vi.mock("../src/domain/shortlist.js", async (importOriginal) => ({
   refreshShortlist: vi.fn(async () => ({ promoted: [], demoted: [] })),
 }));
 
-const { BLOCKS_APPLYING_STATUSES } = await import("@vera/shared");
+const { BLOCKS_APPLYING_STATUSES, REAPPLY_SCOPE_STATUSES } = await import("@vera/shared");
 const { pool } = await import("../src/db/pool.js");
 const { withTransaction } = await import("../src/db/tx.js");
 const { supabaseAdmin } = await import("../src/lib/supabaseAdmin.js");
@@ -153,7 +153,7 @@ describe("runPoolMatching (RANK-05, decision 17c/d)", () => {
     // the candidate query: free entries, nothing pending, never this vacancy, never applied, 1-year company block
     const query = poolCalls.find((c) => c.sql.includes('as "talentPoolId", tp.applicant_id'));
     expect(query.params).toEqual([
-      VACANCY, BLOCKS_APPLYING_STATUSES, "pending", ["did_not_pass", "not_hired", "training_failed", "dropped"], "active", "unavailable",
+      VACANCY, BLOCKS_APPLYING_STATUSES, "pending", JSON.stringify(REAPPLY_SCOPE_STATUSES), "active", "unavailable", // RANK-06 scopes
     ]);
     expect(query.sql).toContain("tp.removed_at is null");
     // decision 37D: an account HR deactivated from the Applicant Pool is never invited
@@ -171,7 +171,9 @@ describe("runPoolMatching (RANK-05, decision 17c/d)", () => {
     expect(query.sql).toContain("q.job_vacancy_id = v.job_vacancy_id");
     expect(query.sql).toContain("o.applicant_id = tp.applicant_id and o.job_vacancy_id = v.job_vacancy_id");
     expect(query.sql).toContain("fp.user_account_id = p.user_account_id");
-    expect(query.sql).toContain("fa.status_changed_at > now() - make_interval(years => 1)");
+    // decision 52: the reapply rule (RANK-06) of this vacancy, not a fixed 1 year
+    expect(query.sql).toContain("-> v.reapply_applies_to::text");
+    expect(query.sql).toContain("make_interval(years => v.reapply_wait_value)");
 
     // the invite: job_vacancy → applicant locks, then the row (kind job_invitation, stored matching), invited, notice
     const vacancyLock = txCalls.findIndex((c) => c.sql.includes("application_cap") && c.sql.endsWith("for update"));
@@ -404,5 +406,18 @@ describe("POST /api/applicant/offers/:id/accept | /decline for a job invitation 
     offerRow.status = "pending";
     offerRow.userId = "someone-else";
     expect((await answer("accept")).status).toBe(404);
+  });
+});
+
+describe("decision 52: accepting a job invitation uses the early reapply at that client", () => {
+  it("right after the application insert, in the same transaction", async () => {
+    role = "applicant";
+    const res = await call("post", `/api/applicant/offers/${OFFER}/accept`);
+    expect(res.status).toBe(200);
+    const insertAt = txCalls.findIndex((c) => c.sql.startsWith("insert into public.application "));
+    const consume = txSql("update public.reapply_exception");
+    expect(consume).toHaveLength(1);
+    expect(txCalls.indexOf(consume[0])).toBe(insertAt + 1);
+    expect(consume[0].params).toEqual(["p1", VACANCY, NEW_APP]);
   });
 });

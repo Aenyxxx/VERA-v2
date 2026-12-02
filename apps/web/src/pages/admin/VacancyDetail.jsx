@@ -11,6 +11,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CompanyAvatar } from "@/features/companies/CompanyAvatar";
 import { PoolInvitationsTab } from "@/features/invitations/PoolInvitationsTab";
 import { RankingTab } from "@/features/ranking/RankingTab";
+import { ruleSummary } from "@/features/reapply/summary";
 import { useVacancy } from "@/features/vacancies/api";
 import { SkillList } from "@/features/vacancies/SkillPicker";
 import { VacancyStatusActions } from "@/features/vacancies/VacancyStatusActions";
@@ -57,6 +58,10 @@ function Details({ v }) {
           <Item label="Company">{v.companyName}</Item>
           <Item label="Job role">{v.jobRoleName}</Item>
           <Item label="Deployment location">{v.deploymentLocation}</Item>
+          <Item label="Reapply rule">
+            {/* decision 52: copied from the client's rule when saved, or HR's override */}
+            {v.reapply && `${ruleSummary(v.reapply)} (${v.reapply.overridden ? "overridden for this vacancy" : "client rule"})`}
+          </Item>
           <Item label="Deployment cities">
             {/* decision 47: the prescreen location condition; none = any location */}
             {(v.cities ?? []).length > 0 ? v.cities.map((c) => `${c.cityName}, ${c.provinceName}`).join(" · ") : "Any location"}

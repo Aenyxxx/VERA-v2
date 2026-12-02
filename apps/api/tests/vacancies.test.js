@@ -81,12 +81,22 @@ let vacancyRole; // decision 51: the vacancy's current job role (draft edit keep
 let templates; // decision 51: vacancy_template_id → { isActive }
 let copyRow; // decision 51: findVacancyCopy row (null = unknown vacancy)
 let storedCities; // decision 47: job_vacancy_city rows of the vacancy
+let companyRule; // decision 52: the client's own reapply rule (null = uses the default)
+let defaultRule; // decision 52: system_setting default_reapply_rule
+let companyExists;
 
 /** findSkillsForVacancy, answered from BANK (same query through the pool on create and the client on edit). */
 const skillRows = (params) => ({
   rows: params[0]
     .filter((id) => BANK[id])
     .map((id) => ({ skillId: id, name: BANK[id], isActive: !inactive.includes(id), linked: linked.includes(id) })),
+});
+
+/** Decision 52: findCompanyRule, answered from companyRule / companyExists. */
+const companyRuleRows = () => ({
+  rows: companyExists
+    ? [{ companyId: COMPANY_ID, companyName: "Kabayan Mart", hasRule: Boolean(companyRule), ...(companyRule ?? {}) }]
+    : [],
 });
 
 /** findJobRoleForVacancy, answered from roles / vacancyRole. */
@@ -100,6 +110,9 @@ beforeEach(() => {
   roles = { [ROLE_ID]: { isActive: true }, [OTHER_ROLE]: { isActive: false } };
   vacancyRole = null;
   storedCities = [];
+  companyRule = null;
+  defaultRule = { waitValue: 1, waitUnit: "year", appliesTo: "any_failed", countsFrom: "result_date", allowEarly: false };
+  companyExists = true;
   templates = { [TEMPLATE_ID]: { isActive: true } };
   copyRow = {
     jobRoleId: ROLE_ID, jobTitle: "Cashier", jobDescription: CASHIER.jobDescription, keyResponsibilities: CASHIER.keyResponsibilities,
@@ -116,6 +129,8 @@ beforeEach(() => {
     poolQueries.push({ sql: sql.replace(/\s+/g, " ").trim(), params });
     if (sql.includes("where s.skill_id = any($1::uuid[])")) return skillRows(params);
     if (sql.includes("from public.job_role r") && sql.includes("as linked")) return roleRows(params); // decision 51
+    if (sql.includes("left join public.company_reapply_rule r")) return companyRuleRows(); // decision 52
+    if (sql.includes("setting_key = 'default_reapply_rule'")) return { rows: defaultRule ? [{ value: defaultRule }] : [] };
     if (sql.includes("from public.vacancy_template t") && sql.includes("where t.vacancy_template_id")) {
       const t = templates[params[0]];
       return { rows: t ? [{ templateId: params[0], isActive: t.isActive, sectionWeights: { A: 30, B: 30, C: 40 } }] : [] };
@@ -163,6 +178,8 @@ beforeEach(() => {
   txClient.query.mockImplementation(async (sql, params) => {
     if (sql.includes("where s.skill_id = any($1::uuid[])")) return skillRows(params); // decision 50: draft edit
     if (sql.includes("from public.job_role r") && sql.includes("as linked")) return roleRows(params); // decision 51: draft edit
+    if (sql.includes("left join public.company_reapply_rule r")) return companyRuleRows(); // decision 52: draft edit
+    if (sql.includes("setting_key = 'default_reapply_rule'")) return { rows: defaultRule ? [{ value: defaultRule }] : [] };
     if (sql.includes('as "endorsed"')) return { rows: [{ endorsed }] }; // S15 archive guard (domain/closeOut.js)
     if (sql.includes('as "hired" from public.application')) return { rows: [{ hired }] }; // countHired (decision 40-5)
     if (sql.includes("for update")) return { rows: locked ? [locked] : [] };
@@ -888,5 +905,88 @@ describe("decision 47: deployment cities", () => {
     expect((await as("get", `/api/admin/vacancies/${VACANCY_ID}/copy`)).body.data.cities).toEqual(storedCities);
     const read = poolQueries.find((q) => q.sql.includes("from public.job_vacancy_city"));
     expect(read.sql).toContain("order by province_name, city_name");
+  });
+});
+
+describe("decision 52: the vacancy's reapply rule", () => {
+  const ruleUpdate = () => txSql().find((q) => q.sql.startsWith("update public.job_vacancy set reapply_wait_value"));
+  const SIX_MONTHS = { waitValue: 6, waitUnit: "month", appliesTo: "not_hired", countsFrom: "application_date", allowEarly: true };
+
+  it("create without an override copies the client's own rule, in the vacancy's transaction", async () => {
+    companyRule = SIX_MONTHS;
+    expect((await as("post", "/api/admin/vacancies").send(CASHIER)).status).toBe(201);
+    expect(withTransaction).toHaveBeenCalledOnce();
+    expect(ruleUpdate().params).toEqual([VACANCY_ID, 6, "month", "not_hired", "application_date", true, false]);
+    const sql = txSql();
+    const insertAt = sql.findIndex((q) => /^insert into public\.job_vacancy /.test(q.sql));
+    expect(insertAt).toBeGreaterThan(-1);
+    expect(sql.findIndex((q) => q.sql.startsWith("update public.job_vacancy set reapply_wait_value"))).toBeGreaterThan(insertAt);
+  });
+
+  it("a client without its own rule copies the default rule (system_setting); a missing setting falls back to 1 year", async () => {
+    defaultRule = { waitValue: 2, waitUnit: "year", appliesTo: "all_previous", countsFrom: "result_date", allowEarly: false };
+    await as("post", "/api/admin/vacancies").send(CASHIER);
+    expect(ruleUpdate().params).toEqual([VACANCY_ID, 2, "year", "all_previous", "result_date", false, false]);
+    txClient.query.mockClear();
+    defaultRule = null;
+    await as("post", "/api/admin/vacancies").send(CASHIER);
+    expect(ruleUpdate().params).toEqual([VACANCY_ID, 1, "year", "any_failed", "result_date", false, false]);
+  });
+
+  it("values sent without overridden: true are ignored (the client rule is copied)", async () => {
+    await as("post", "/api/admin/vacancies").send({ ...CASHIER, reapply: { overridden: false, ...SIX_MONTHS } });
+    expect(ruleUpdate().params).toEqual([VACANCY_ID, 1, "year", "any_failed", "result_date", false, false]);
+  });
+
+  it("an override is stored as sent, overridden = true", async () => {
+    companyRule = SIX_MONTHS;
+    const override = { overridden: true, waitValue: 3, waitUnit: "month", appliesTo: "not_hired_or_training_failed", countsFrom: "result_date", allowEarly: false };
+    expect((await as("post", "/api/admin/vacancies").send({ ...CASHIER, reapply: override })).status).toBe(201);
+    expect(ruleUpdate().params).toEqual([VACANCY_ID, 3, "month", "not_hired_or_training_failed", "result_date", false, true]);
+  });
+
+  it.each([
+    ["a wait of 0", { waitValue: 0 }, "reapply.waitValue"],
+    ["a wait over 120", { waitValue: 121 }, "reapply.waitValue"],
+    ["an unknown unit", { waitUnit: "week" }, "reapply.waitUnit"],
+    ["an unknown scope", { appliesTo: "everyone" }, "reapply.appliesTo"],
+  ])("refuses an override with %s (400, nothing written)", async (_label, change, path) => {
+    const reapply = { overridden: true, ...SIX_MONTHS, ...change };
+    const res = await as("post", "/api/admin/vacancies").send({ ...CASHIER, reapply });
+    expect(res.status).toBe(400);
+    expect(res.body.error.details.map((d) => d.path)).toContain(path);
+    expect(withTransaction).not.toHaveBeenCalled();
+  });
+
+  it("an unknown company → 422 at companyId before anything is written", async () => {
+    companyExists = false;
+    const res = await as("post", "/api/admin/vacancies").send(CASHIER);
+    expect(res.status).toBe(422);
+    expect(res.body.error.details).toEqual([{ path: "companyId", message: "Select an existing company" }]);
+    expect(withTransaction).not.toHaveBeenCalled();
+  });
+
+  it("a draft save re-copies the client's current rule, inside the transaction", async () => {
+    companyRule = SIX_MONTHS;
+    expect((await as("patch", `/api/admin/vacancies/${VACANCY_ID}`).send(CASHIER)).status).toBe(200);
+    expect(ruleUpdate().params).toEqual([VACANCY_ID, 6, "month", "not_hired", "application_date", true, false]);
+    expect(txSql().some((q) => q.sql.includes("left join public.company_reapply_rule r"))).toBe(true); // read under the lock
+  });
+
+  it("after publishing the rule is locked like the other requirements (422)", async () => {
+    locked.status = "open";
+    const res = await as("patch", `/api/admin/vacancies/${VACANCY_ID}`).send({ jobTitle: "Cashier", reapply: { overridden: true, ...SIX_MONTHS } });
+    expect(res.status).toBe(422);
+    expect(res.body.error.details).toEqual([{ path: "reapply", message: "Locked after publishing" }]);
+    expect(ruleUpdate()).toBeUndefined();
+  });
+
+  it("GET returns the rule as one object; the past-posting copy carries it only when it was overridden", async () => {
+    await as("get", `/api/admin/vacancies/${VACANCY_ID}`);
+    const detail = poolQueries.find((q) => q.sql.includes('as "applicationCount"') && q.sql.includes("where v.job_vacancy_id = $1"));
+    expect(detail.sql).toContain("json_build_object('waitValue', v.reapply_wait_value, 'waitUnit', v.reapply_wait_unit, 'appliesTo', v.reapply_applies_to, 'countsFrom', v.reapply_counts_from, 'allowEarly', v.reapply_allow_early, 'overridden', v.reapply_rule_overridden) as \"reapply\"");
+    await as("get", `/api/admin/vacancies/${VACANCY_ID}/copy`);
+    const copy = poolQueries.find((q) => q.sql.includes('as "jobRoleId", v.job_title as "jobTitle"'));
+    expect(copy.sql).toContain("case when v.reapply_rule_overridden then json_build_object('waitValue', v.reapply_wait_value");
   });
 });

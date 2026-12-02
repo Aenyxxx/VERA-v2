@@ -243,6 +243,28 @@ describe("decision 51: New vacancy (p14)", () => {
     expect(api.post.mock.calls.find(([p]) => p === "/admin/vacancies")[1].cityCodes).toEqual(["0301402000"]);
   });
 
+  it("decision 52: a template's reapply rule shows in the preview and arrives as this vacancy's override", async () => {
+    const RULE = { waitValue: 6, waitUnit: "month", appliesTo: "not_hired", countsFrom: "result_date", allowEarly: false };
+    const base = api.get.getMockImplementation();
+    api.get.mockImplementation(async (path) => {
+      if (path === "/admin/vacancy-templates/t1") return { ...TEMPLATE_DETAIL, reapply: RULE };
+      if (path.startsWith("/admin/reapply-rules/companies/")) return { source: "default", companyName: "Kabayan Mart", rule: RULE };
+      return base(path);
+    });
+    const { user } = renderNew();
+    await user.click(await screen.findByRole("button", { name: /Cashier · standard/ }));
+    expect(await screen.findByText("6 months after the result · Not hired only · early reapply off")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Use this template" }));
+    expect(await screen.findByRole("checkbox", { name: "Override for this vacancy" })).toBeChecked();
+    expect(screen.getByLabelText("Reapply after")).toHaveValue(6);
+
+    await user.selectOptions(screen.getByLabelText("Company"), "co-1");
+    await set(user, "Passing score (%)", "75");
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/admin/vacancies", expect.anything()));
+    expect(api.post.mock.calls.find(([p]) => p === "/admin/vacancies")[1].reapply).toEqual({ overridden: true, ...RULE });
+  });
+
   it("Start blank opens an empty form; Back to templates returns to the choice", async () => {
     const { user } = renderNew();
     await user.click(await screen.findByRole("button", { name: "Start blank" }));

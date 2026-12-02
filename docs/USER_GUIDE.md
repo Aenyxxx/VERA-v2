@@ -122,7 +122,7 @@ Pop-ups on **My Profile**:
 | **Applicant Pool** | Tabs **Waiting** and **Returned by Client**: applicant (name and email), reason, added date, from (job + company), latest offer or invitation, **Account** (**Active** / **Inactive**, with the reason while inactive; read only) | **Search name or email** (both tabs). No account buttons here: Deactivate / Activate is on Applicant Management (decision 39-4). No rematch button: the rematch after Not hired is automatic only (decision 39-2) |
 | **Skills Bank** (v2, decision 50 Part A; HR and Admin) | Tiles **Skills in the bank**, **Categories**, **Vacancies using them**, **Vacancies not linked to the bank**; the list: skill (with its **Also read as** wording), category, vacancies using it (count and job titles), status; 20 per page | **Search skill or wording**; **Category** and **Status** filters; **Add skill** / **Edit** → side panel: skill name, category (or **New category…**), **Also read as** wording (type → **Add** or Enter; × removes), the vacancies using it → **Save** (asks first). A skill no vacancy uses can be **Deleted**; a used one can only be **Deactivated** (it stays on those vacancies but is not offered for new ones) or **Activated** again. **Import list**: choose or paste a CSV with the columns `skill,category,aliases` (several wordings separated by `;`) → **Preview** shows every line (New skill / New wording / Already in the bank / Skipped with the reason) → **Import** (asks first; skipped lines are not saved). Names and wording are unique ignoring case, and wording can never be a skill name. *Not yet (Part B, with resume review): applicants per skill, talent pool counts, unmapped resume terms* |
 | **Recruitment Reports** (HR and Admin; just before System Settings) | A preview with **sample data**: example tiles, an **Applicant progress** chart, a **Hiring outcomes** chart, and a vacancy performance table ("Sample …" companies). The numbers are samples, **not VERA's records**; the page itself does not say so | **Week** / **Month** / **Year** (decision 40-4; Month first) switches the whole page to that period's sample numbers; view only; **Export PDF** / **Export Excel** can be clicked but do nothing yet |
-| **System Settings** (v2, decision 51; HR and Admin; the last menu item) | One tab for now, **Job roles and skills**: the **Job roles** card (job role, templates and vacancies using it, status), the **Vacancy templates** card (template, job role, skills, **Used**, status; search) and **Manage skills in the Skills Bank**. Other tabs (reapply rules, Google Calendar, email templates) come with later decisions | **Job roles:** type a name → **Add job role** (asks first; names are unique ignoring case); **Rename**; **Deactivate** / **Activate** (a deactivated role is not offered for new vacancies or templates; the ones that use it keep it; there is no delete). **Templates:** **Add template** / **Edit** → job role, template name, description, key responsibilities, experience requirement, minimum education, competency weights A / B / C (must total 100%), skills from the bank → **Add template** / **Save template** (asks first); **Deactivate** / **Activate**. A template never holds a company, slots or a status |
+| **System Settings** (v2, decision 51; HR and Admin; the last menu item) | Tabs **Job roles and skills** and *(v2, decision 52)* **Reapply rules** (the default rule, then each client: Reapply after, Applies to, Early reapply; **Edit rule**, see §4.5). **Job roles and skills**: the **Job roles** card (job role, templates and vacancies using it, status), the **Vacancy templates** card (template, job role, skills, **Used**, status; search) and **Manage skills in the Skills Bank**. Other tabs (Google Calendar, email templates) come with later decisions | **Job roles:** type a name → **Add job role** (asks first; names are unique ignoring case); **Rename**; **Deactivate** / **Activate** (a deactivated role is not offered for new vacancies or templates; the ones that use it keep it; there is no delete). **Templates:** **Add template** / **Edit** → job role, template name, description, key responsibilities, experience requirement, minimum education, competency weights A / B / C (must total 100%), skills from the bank → **Add template** / **Save template** (asks first); **Deactivate** / **Activate**. A template never holds a company, slots or a status |
 | **Notifications** (bell) | Staff notices (see §6) | **Mark all as read** |
 
 ### 2.3 Admin only
@@ -313,7 +313,24 @@ Vacancy statuses: **Draft**, **Active** (open), **Closed**, **Endorsing**, **Fil
 2. **VERA does not act automatically when a deadline passes.** HR decides: **Drop application** for an unanswered request, **Mark no-show** after the interview time.
 3. Exceptions that do happen automatically: job invitations **expire** when their vacancy stops being open; a rematch offer **expires** if its re-check fails when the applicant accepts.
 
-### 4.5 Company block (1 year)
+### 4.5 Reapply rules (was: company block, 1 year)
+*v2, decision 52 (supersedes the fixed 1 year):*
+- **Where the rule is set:** **System Settings → Reapply rules** holds a **default rule** and, per client, its **own rule**.
+- **What a rule says:**
+  - how long to wait (months or years);
+  - which earlier results count (any failed result, not hired or training failed, not hired only, or any finished application);
+  - whether the wait counts from the result date or the application date;
+  - whether HR may allow **one early reapply**.
+- **On a vacancy:** each new vacancy copies its client's rule ("Using the {client} rule"). HR may tick **Override for this vacancy**; the rule is locked after publishing.
+- **The default rule** is the old one (1 year from the result, any failed result), so nothing changes until HR changes a rule.
+- **Early reapply:** on **Applicant Management** or the **Applicant Pool**, use the row's **Early reapply**.
+  - The dialog lists the clients the applicant applied to, with "Can apply again on {date}".
+  - Choose a client whose rule allows it, write the reason (5–500 characters) and confirm.
+  - The applicant's next application to that client uses it.
+
+The applicant never sees the rule, the date or the reason: the jobs simply reappear.
+
+**v1 rule (the default):**
 1. **Failed** outcomes block every vacancy of that company for **1 year** from the day of the outcome: Did not pass, Not hired, Training failed, Dropped.
 2. Blocked vacancies are hidden from the applicant's job list; opening one says "This job is not available for your application." The applicant is never told why.
 3. **Neutral** outcomes never block: Prescreen failed, Below threshold, Not selected, Standby, Archived (removed from the endorsement by HR, decision 37B).

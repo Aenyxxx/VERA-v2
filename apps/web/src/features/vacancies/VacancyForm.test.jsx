@@ -494,6 +494,7 @@ describe("decision 51: job role and Save as a new template", () => {
         { sectionCode: "C", weight: 40 },
       ],
       skillIds: ["s1", "s2"],
+      reapply: null, // decision 52: the form uses the client's rule, so the template carries none
     });
     for (const key of ["companyId", "slotsNeeded", "applicationCap", "passingScore", "status"]) expect(body).not.toHaveProperty(key);
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
@@ -604,5 +605,106 @@ describe("decision 47: deployment cities", () => {
     await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
     expect(onSubmit.mock.calls[0][0]).not.toHaveProperty("cityCodes");
+  });
+});
+
+describe("decision 52: the vacancy's reapply rule", () => {
+  const OWN = { waitValue: 6, waitUnit: "month", appliesTo: "not_hired", countsFrom: "application_date", allowEarly: true };
+  let effective;
+
+  beforeEach(() => {
+    effective = { source: "company", companyName: "Kabayan Mart", rule: OWN };
+    api.get.mockImplementation(async (path) => {
+      if (path === "/admin/reapply-rules/companies/co-1") return effective;
+      if (path === "/admin/skill-categories") return CATEGORIES;
+      return undefined;
+    });
+  });
+
+  it("no company yet: a hint; with a company: 'Using the {client} rule' and its summary; the payload asks for the copy", async () => {
+    const { user, onSubmit } = renderForm();
+    expect(screen.getByText("Choose a company to see its reapply rule.")).toBeInTheDocument();
+    await fillCashier(user);
+    expect(await screen.findByText("Using the Kabayan Mart rule")).toBeInTheDocument();
+    expect(screen.getByText("6 months after applying · Not hired only · early reapply allowed")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+    expect(onSubmit.mock.calls[0][0].reapply).toEqual({ overridden: false });
+  });
+
+  it("a client on the default rule shows 'Using the default rule'", async () => {
+    effective = { source: "default", companyName: "Kabayan Mart", rule: { ...OWN, waitValue: 1, waitUnit: "year" } };
+    const { user } = renderForm();
+    await user.selectOptions(screen.getByLabelText("Company"), "co-1");
+    expect(await screen.findByText("Using the default rule")).toBeInTheDocument();
+  });
+
+  it("Override for this vacancy opens the fields from the client rule; the payload carries the override; a bad wait is refused", async () => {
+    const { user, onSubmit } = renderForm();
+    await fillCashier(user);
+    await user.click(await screen.findByRole("checkbox", { name: "Override for this vacancy" }));
+    const wait = screen.getByLabelText("Reapply after");
+    expect(wait).toHaveValue(6);
+    expect(screen.getByLabelText("Applies to")).toHaveValue("not_hired");
+    expect(screen.queryByText("Using the Kabayan Mart rule")).not.toBeInTheDocument();
+
+    await user.clear(wait);
+    await user.type(wait, "0");
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    expect(await screen.findByText("Use a whole number from 1 to 120")).toBeInTheDocument();
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    await user.clear(wait);
+    await user.type(wait, "2");
+    await user.selectOptions(screen.getByLabelText("Wait unit"), "year");
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+    expect(onSubmit.mock.calls[0][0].reapply).toEqual({
+      overridden: true, waitValue: 2, waitUnit: "year", appliesTo: "not_hired", countsFrom: "application_date", allowEarly: true,
+    });
+  });
+
+  it("unticking the override goes back to the client rule", async () => {
+    const { user, onSubmit } = renderForm();
+    await fillCashier(user);
+    const box = await screen.findByRole("checkbox", { name: "Override for this vacancy" });
+    await user.click(box);
+    await user.click(box);
+    expect(screen.getByText("Using the Kabayan Mart rule")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+    expect(onSubmit.mock.calls[0][0].reapply).toEqual({ overridden: false });
+  });
+
+  it("published: the stored rule as text (overridden or copied), never sent", async () => {
+    const vacancy = {
+      companyId: "co-1", jobTitle: "Cashier", jobDescription: "x", keyResponsibilities: "x", deploymentLocation: "",
+      employmentType: "", requiredSkills: "Cash handling", skills: [], skillsLinked: false, experienceRequirement: null,
+      reapply: { ...OWN, overridden: true },
+      minAge: null, maxAge: null, genderRequirement: "any", minEducationLevel: null, minHeightCm: null, slotsNeeded: 2,
+      applicationCap: 16, endorsementCount: 3, matchingThreshold: 40, passingScore: 75,
+      sectionWeights: RUBRIC.map((s) => ({ sectionCode: s.sectionCode, weight: 0 })),
+    };
+    const { user, onSubmit } = renderForm({ mode: "published", vacancy });
+    expect(screen.getByText("6 months after applying · Not hired only · early reapply allowed")).toBeInTheDocument();
+    expect(screen.getByText("Overridden for this vacancy.")).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: "Override for this vacancy" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+    expect(onSubmit.mock.calls[0][0]).not.toHaveProperty("reapply");
+  });
+
+  it("Save as a new template carries the rule when the form overrides it", async () => {
+    api.post.mockResolvedValue({ templateId: "t9", name: "Cashier · strict" });
+    const { user } = renderForm();
+    await fillCashier(user);
+    await user.click(await screen.findByRole("checkbox", { name: "Override for this vacancy" }));
+    await user.click(screen.getByRole("button", { name: "Save as a new template" }));
+    const dialog = await screen.findByRole("dialog", { name: "Save as a new template?" });
+    await user.type(within(dialog).getByLabelText("Template name"), "Cashier · strict");
+    await user.click(within(dialog).getByRole("button", { name: "Save template" }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledOnce());
+    expect(api.post.mock.calls[0][1].reapply).toEqual(OWN);
   });
 });

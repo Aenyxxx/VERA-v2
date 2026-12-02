@@ -5,7 +5,7 @@
 import { ACCOUNT_STATUS, BLOCKS_APPLYING_STATUSES, INVITATION_KIND, INVITATION_STATUS as IS, POOL_AVAILABILITY } from "@vera/shared";
 
 import { pool } from "../../db/pool.js";
-import { atFailedCompany, FAILED_STATUSES } from "../../domain/eligibility.js";
+import { reapplyBlock, REAPPLY_SCOPES_PARAM } from "../../domain/eligibility.js";
 import { freePoolEntry } from "../../domain/pool.js";
 
 const num = (value) => (value == null ? null : Number(value));
@@ -13,7 +13,7 @@ const num = (value) => (value == null ? null : Number(value));
 /**
  * Pool applicants this vacancy may invite (before prescreen and matching): free pool entries (S17 pool view), no
  * pending offer or invitation on the entry (one-pending index), never invited or offered this vacancy from the entry,
- * never applied to it, not at a company where they failed within 1 year (decision 5), with a confirmed profile and a
+ * never applied to it, not blocked by the vacancy's reapply rule (RANK-06, decision 52), with a confirmed profile and a
  * current resume extraction. The source application's type is carried over (answer 7).
  * Decision 37D: an applicant whose account HR deactivated from the Applicant Pool is never invited (account inactive,
  * entry availability 'unavailable'); both are checked so a run that started before the deactivation still skips them.
@@ -43,9 +43,9 @@ export async function listPoolCandidates(vacancyId, db = pool) {
                          where q.talent_pool_id = tp.talent_pool_id and q.job_vacancy_id = v.job_vacancy_id)
         and not exists (select 1 from public.application o
                          where o.applicant_id = tp.applicant_id and o.job_vacancy_id = v.job_vacancy_id)
-        and not ${atFailedCompany("p.user_account_id", "$4")}
+        and not ${reapplyBlock("p.user_account_id", "$4")}
       order by tp.added_at, tp.talent_pool_id`,
-    [vacancyId, BLOCKS_APPLYING_STATUSES, IS.PENDING, FAILED_STATUSES, ACCOUNT_STATUS.ACTIVE, POOL_AVAILABILITY.UNAVAILABLE],
+    [vacancyId, BLOCKS_APPLYING_STATUSES, IS.PENDING, REAPPLY_SCOPES_PARAM, ACCOUNT_STATUS.ACTIVE, POOL_AVAILABILITY.UNAVAILABLE],
   );
   return rows;
 }

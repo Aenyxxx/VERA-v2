@@ -10,7 +10,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/apiClient", async (importOriginal) => ({
   ...(await importOriginal()),
-  api: { list: vi.fn(), patch: vi.fn() },
+  api: { list: vi.fn(), patch: vi.fn(), get: vi.fn(), post: vi.fn() },
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
 
@@ -215,12 +215,12 @@ describe("decision 39-4: account status on Applicant Management (every applicant
     const ana = (await screen.findByText("Ana Cruz")).closest("tr");
     const table = ana.closest("table");
     expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
-      "Applicant", "Current application", "Status", "Last update", "Account",
+      "Applicant", "Current application", "Status", "Last update", "Account", "Reapply", // decision 52
     ]);
-    expect(within(ana).getAllByRole("cell").at(-1).textContent).toBe("ActiveDeactivate");
+    expect(within(ana).getAllByRole("cell").at(-2).textContent).toBe("ActiveDeactivate");
     expect(within(ana).getByRole("button", { name: "Deactivate Ana Cruz's account" })).toBeInTheDocument();
     const cora = screen.getByText("Cora Lim").closest("tr");
-    expect(within(cora).getAllByRole("cell").at(-1).textContent).toBe("InactiveReason: Asked to be removed.Activate");
+    expect(within(cora).getAllByRole("cell").at(-2).textContent).toBe("InactiveReason: Asked to be removed.Activate");
     expect(within(cora).queryByRole("button", { name: /Deactivate/ })).not.toBeInTheDocument();
   });
 
@@ -290,5 +290,31 @@ describe("decision 39-4: account status on Applicant Management (every applicant
     await user.click(within(dialog).getByRole("button", { name: "Activate account" }));
     expect(api.patch).toHaveBeenCalledWith("/admin/applicants/p3/account", { accountStatus: "active" });
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Cora Lim's account is active again."));
+  });
+});
+
+describe("decision 52: Early reapply on Applicant Management", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    rows = [ANA, BEN];
+    api.list.mockResolvedValue({ data: rows, meta: { page: 1, pageSize: 20, total: 2 } });
+    api.get.mockResolvedValue({
+      companies: [{ companyId: "c1", companyName: "Kabayan Mart", allowEarly: true, opensOn: "2031-01-10T00:00:00.000Z", pending: null }],
+    });
+    api.post.mockResolvedValue({ exceptionId: "e1" });
+  });
+
+  it("each row's Early reapply opens the dialog for that applicant; confirming posts for the chosen client", async () => {
+    const user = userEvent.setup();
+    renderAt();
+    await user.click(await screen.findByRole("button", { name: "Early reapply for Ana Cruz" }));
+    const dialog = await screen.findByRole("dialog", { name: "Allow early reapply for Ana Cruz?" });
+    expect(api.get).toHaveBeenCalledWith("/admin/applicants/p1/reapply");
+    await user.click(await within(dialog).findByRole("radio", { name: /Kabayan Mart/ }));
+    await user.type(within(dialog).getByLabelText("Reason"), "The client asked to see her again");
+    await user.click(within(dialog).getByRole("button", { name: "Allow early reapply" }));
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith("/admin/applicants/p1/reapply-exceptions", { companyId: "c1", reason: "The client asked to see her again" }),
+    );
   });
 });

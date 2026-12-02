@@ -38,7 +38,8 @@ import {
   hasApplied,
   insertApplication,
   insertMatchingResult,
-  isAtFailedCompany,
+  consumeReapplyException,
+  isReapplyBlocked,
   lockApplicant,
 } from "../applications/applications.repository.js";
 import {
@@ -201,7 +202,7 @@ async function recheckInvitation(client, { offer, vacancy, locked, userId }) {
   if (locked.status !== VACANCY_STATUS.OPEN) return null;
   if (locked.applicationCount >= locked.applicationCap) return null; // FR-APP-07: the cap is full
   if (await findBlocking(offer.applicantId, client)) return null; // BR-17
-  if (await isAtFailedCompany(offer.vacancyId, userId, client)) return null; // BR-19, 1 year
+  if (await isReapplyBlocked(offer.vacancyId, userId, client)) return null; // RANK-06 (decision 52)
   if (await hasApplied(offer.applicantId, offer.vacancyId, client)) return null; // BR-14
   const applicant = await findApplicantForApply(userId, client);
   if (!applicant?.resumeId || !prescreen(applicant, vacancy).passed) return null; // RANK-01 (the profile may have changed)
@@ -259,6 +260,7 @@ export async function answerInvitation(userId, found, answer) {
         reason: "Accepted job invitation",
         source: APPLICATION_SOURCE.TALENT_POOL,
       });
+      await consumeReapplyException(client, { applicantId: offer.applicantId, vacancyId: offer.vacancyId, applicationId }); // decision 52
       await insertMatchingResult(client, applicationId, { ...offer.matching, matchingScore: offer.matchingScore });
       if (!(await setOfferStatus(client, offer.offerId, IS.PENDING, IS.ACCEPTED, applicationId))) {
         throw conflict("You already answered this invitation.");

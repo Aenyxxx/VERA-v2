@@ -15,7 +15,7 @@ vi.mock("../src/lib/supabaseAdmin.js", () => ({ supabaseAdmin: { auth: { getUser
 vi.mock("../src/lib/storage.js", async (importOriginal) => ({ ...(await importOriginal()), signedUrls: vi.fn() }));
 vi.mock("../src/lib/svcClient.js", () => ({ matchResume: vi.fn(), extractResume: vi.fn() }));
 
-const { BLOCKS_APPLYING_STATUSES, finalScore, isPassed, overallRating, resolveMatchingWeights } = await import("@vera/shared");
+const { BLOCKS_APPLYING_STATUSES, finalScore, isPassed, overallRating, REAPPLY_SCOPE_STATUSES, resolveMatchingWeights } = await import("@vera/shared");
 const { pool } = await import("../src/db/pool.js");
 const { withTransaction } = await import("../src/db/tx.js");
 const { supabaseAdmin } = await import("../src/lib/supabaseAdmin.js");
@@ -229,7 +229,7 @@ describe("runRematch — scan and automatic offer after not_hired (BR-23, RANK-0
 
     // candidate vacancies: open, failed companies, endorsement commitments, this applicant, this pool entry
     const [, listParams] = pool.query.mock.calls.find(([s]) => s.includes("not exists (select 1 from public.pool_invitation pi"));
-    expect(listParams).toEqual(["open", USER_ID, ["did_not_pass", "not_hired", "training_failed", "dropped"], ["passed_awaiting_confirmation", "for_endorsement", "endorsed", "final_interview_scheduled", "for_hiring", "for_training", "for_requirements", "for_orientation"], APPLICANT_ID, POOL_ID]);
+    expect(listParams).toEqual(["open", USER_ID, JSON.stringify(REAPPLY_SCOPE_STATUSES), ["passed_awaiting_confirmation", "for_endorsement", "endorsed", "final_interview_scheduled", "for_hiring", "for_training", "for_requirements", "for_orientation"], APPLICANT_ID, POOL_ID]);
 
     // prescreen first (V_OLD never reaches svc); every other vacancy matched with the CARRIED-OVER type's weights
     expect(matchResume).toHaveBeenCalledTimes(3);
@@ -595,5 +595,18 @@ describe("decision 48: the Applicant Pool list carries photoUrl, never photoPath
     expect(pool.query.mock.calls.find(([s]) => s.includes("left join lateral"))[0]).toContain('p.photo_path as "photoPath"');
     expect(signedUrls).toHaveBeenCalledWith("photos", ["p1/x.jpg"]);
     expect(res.body.data).toEqual([{ talentPoolId: POOL_ID, applicantName: "Juan Dela Cruz", photoUrl: "https://storage.test/photos/p1/x.jpg" }]);
+  });
+});
+
+describe("decision 52: accepting a rematch offer uses the early reapply at that client", () => {
+  it("right after the application insert, in the same transaction", async () => {
+    role = "applicant";
+    const res = await answer("accept");
+    expect(res.status).toBe(200);
+    const insertAt = txCalls.findIndex((c) => c.sql.startsWith("insert into public.application "));
+    const consume = txSql("update public.reapply_exception");
+    expect(consume).toHaveLength(1);
+    expect(txCalls.indexOf(consume[0])).toBe(insertAt + 1);
+    expect(consume[0].params).toEqual([APPLICANT_ID, V_BEST, NEW_APP]);
   });
 });

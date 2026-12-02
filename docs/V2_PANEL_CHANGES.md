@@ -464,7 +464,52 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 
 ### 52 — Reapply rule per client, default, per-vacancy override, optional early reapply with reason (p9); replaces the fixed 1 year (A3)
 
-**Current state**: `apps/api/src/domain/eligibility.js:15` `COMPANY_BLOCK_YEARS = 1` (constant), `atFailedCompany()` :24 (`status_changed_at > now() - 1 year`, failed = `APPLICATION_OUTCOME.FAILED` did_not_pass, not_hired, training_failed, dropped, `packages/shared/src/statuses.js:111`), `notAtFailedCompany()` :37; used by apply (`applications.repository.js:39`), the job list/detail (`public-vacancies.repository.js:25,32,49`), pool matching (`invitations.repository.js:42`) and rematch (`rematch.repository.js:78`). Decision 5 (FINAL_DESIGN_DECISIONS) = fixed 1 year.
+**Status: built (Dec 2, 2026)**, superseding decision 5.
+
+**Migration:** `20261206009000_v2_reapply_rules.sql` (#20d, owner yes):
+- enums `reapply_wait_unit`, `reapply_scope`, `reapply_counts_from`;
+- `company_reapply_rule`;
+- six `job_vacancy.reapply_*` columns, whose defaults are today's rule (every existing vacancy behaves exactly as before);
+- five nullable `vacancy_template.reapply_*` columns, all set or all null;
+- `reapply_exception`, with one unused exception per applicant and client;
+- the `system_setting` row `default_reapply_rule`.
+
+**Rule:**
+- **wait:** 1–120 months or years;
+- **applies to:** any failed result (default), not hired or training failed, not hired only, or every finished application (owner: failed or neutral);
+- **counts from:** the result date (default) or the application date;
+- **allow one early reapply:** off by default.
+
+**System Settings → "Reapply rules" (p9):**
+- A Default row, then each client, showing the client's own rule or a "Default rule" badge.
+- **Edit rule** opens a dialog; saving asks first.
+- For a client with its own rule, **Use the default rule** asks first, then removes it.
+
+**Vacancy form → "Reapply rule":**
+- The badge **"Using the {client} rule"** or "Using the default rule", with a summary.
+- **Override for this vacancy** opens the fields, starting from the client's rule.
+- A non-overridden rule is copied on the server from the client's current rule when the vacancy is saved.
+- Locked after publishing (owner). Vacancy detail shows the rule (client rule or override).
+- Templates may carry a rule (optional; it becomes the vacancy's override).
+- **Past postings copy the rule only when it was overridden** (owner). Otherwise the new client's rule applies.
+
+**RANK-06:**
+- One SQL fragment (`domain/eligibility.js` → `reapplyBlock`, the scope map passed as one jsonb parameter) is used by:
+  - apply and its re-check;
+  - the job list, counts and detail;
+  - pool matching (RANK-05);
+  - the rematch scan (RANK-04);
+  - both offer accepts.
+- The JS mirror (`blocksReapply`, `reapplyOpensOn`, months clamped like Postgres) gives HR the date, and the tests prove the defaults equal v1.
+- **Applicants still only see blocked jobs hidden / 404** (no "apply again on" date: it would tie the job to the client).
+
+**Early reapply:**
+- An **Early reapply** row action on Applicant Management and the Applicant Pool opens a dialog.
+- The dialog lists the applicant's clients with "Can apply again on {date}" and whether the client rule allows early reapply.
+- HR picks an allowed client, writes a reason (5–500 characters) and confirms.
+- The applicant's next application to that client uses it up: apply, invitation accept or rematch accept, in the same transaction.
+
+**Current state (before 52)**: **Current state**: `apps/api/src/domain/eligibility.js:15` `COMPANY_BLOCK_YEARS = 1` (constant), `atFailedCompany()` :24 (`status_changed_at > now() - 1 year`, failed = `APPLICATION_OUTCOME.FAILED` did_not_pass, not_hired, training_failed, dropped, `packages/shared/src/statuses.js:111`), `notAtFailedCompany()` :37; used by apply (`applications.repository.js:39`), the job list/detail (`public-vacancies.repository.js:25,32,49`), pool matching (`invitations.repository.js:42`) and rematch (`rematch.repository.js:78`). Decision 5 (FINAL_DESIGN_DECISIONS) = fixed 1 year.
 
 **Changes**
 - Rule = **wait** (value + unit months/years) · **applies to** (`any_failed` default · `not_hired_or_training_failed` · `not_hired` · `all_previous`) · **counts from** (`result_date` = the status change date of that application, or `application_date` = `applied_at`) · **allow one early reapply with a reason** (bool).
@@ -728,9 +773,9 @@ New dependencies to approve: `pytesseract`, `Pillow`, `python-docx` (svc) · `@d
 | 47 Vacancy cities + location prescreen + job filters — **built (Dec 2, 2026)** | M | yes (`20261206007000_v2_vacancy_cities.sql`) | 46, 51 |
 | 48 Profile photo — **built (Dec 2, 2026)** | S | yes (`20261205005000_v2_applicant_photo.sql`) | 49 |
 | 49 Confirm on every submit + declaration — **Part A and Part B built (Dec 2, 2026)** | M | uses 42's table (Part B) | 42 |
-| 50 Skills bank + alias mapping — **Part A built (Dec 2, 2026); Part B with 44** | L | yes (`20261206000000_v2_skills_bank.sql`; Part B in #20d) | — |
+| 50 Skills bank + alias mapping — **Part A built (Dec 2, 2026); Part B with 44** | L | yes (`20261206000000_v2_skills_bank.sql`; Part B in #20e) | — |
 | 51 Job roles, templates, past postings + System Settings shell — **built (Dec 2, 2026)**; reapply fields with 52 | M | yes (`20261206005000_v2_job_roles_templates.sql`) | 50, 52 |
-| 52 Reapply rules | M | yes | 51 |
+| 52 Reapply rules (RANK-06) — **built (Dec 2, 2026)**; supersedes decision 5 | M | yes (`20261206009000_v2_reapply_rules.sql`) | 51 |
 | 53 Google Calendar + Meet + settings | L | yes | 55, 49 |
 | 54 Editable competency profile | M | yes | 49 |
 | 55 Applicant emails, templates, log — **core built (Dec 2, 2026)**; templates tab / log open | L | yes (#18 written) | — |
@@ -758,7 +803,8 @@ Each file needs the owner's yes before it is written; the owner applies it in th
 | 20a | `20261206000000_v2_skills_bank.sql` (**written Dec 2, 2026; owner yes**) | `skill_category`, `skill`, `skill_alias`, `job_vacancy_skill` (decision 50 Part A; no seed rows, no `audit_log`) | Day 3 (50 Part A) |
 | 20b | `20261206005000_v2_job_roles_templates.sql` (**written Dec 2, 2026; owner yes**) | `job_role`, `vacancy_template`, `vacancy_template_skill`; `job_vacancy.job_role_id, created_from_template_id` (decision 51; no reapply columns, no seed rows) | Day 3 (51) |
 | 20c | `20261206007000_v2_vacancy_cities.sql` (**written Dec 2, 2026; owner yes**) | `job_vacancy_city` (decision 47; no backfill: no rows = any location) | Day 4 (47) |
-| 20d | `20261206010000_v2_vacancy_catalog.sql` (planned; the rest of the old #20, sorts after 20c) | `applicant_skill`, `unmapped_skill_term` (50 Part B); `vacancy_template.reapply_*` (52); enums `reapply_wait_unit`, `reapply_scope`, `reapply_counts_from`; `company_reapply_rule`; `job_vacancy.reapply_*` (6 columns, defaults = today's rule); `reapply_exception`; `competency_section.default_weight` (+ backfill A 30 / B 30 / C 40, A32); `competency_rating.competency_label` (+ backfill, then not null); `audit_log` (moved from #18); `system_setting` row `default_reapply_rule` (moved from #18) | Days 3–6 |
+| 20d | `20261206009000_v2_reapply_rules.sql` (**written Dec 2, 2026; owner yes**) | enums `reapply_wait_unit`, `reapply_scope`, `reapply_counts_from`; `company_reapply_rule`; `job_vacancy.reapply_*` (6 columns, defaults = today's rule); `vacancy_template.reapply_*` (5, nullable); `reapply_exception`; `system_setting` row `default_reapply_rule` (decision 52) | Day 4 (52) |
+| 20e | `20261206010000_v2_vacancy_catalog.sql` (planned; the rest of the old #20, sorts after 20d) | `applicant_skill`, `unmapped_skill_term` (50 Part B); `competency_section.default_weight` (+ backfill A 30 / B 30 / C 40, A32); `competency_rating.competency_label` (+ backfill, then not null); `audit_log` (moved from #18) | Days 5–6 |
 | 21 | `20261208000000_v2_interviews.sql` | `google_calendar_connection`; `interview_schedule.calendar_event_id, meeting_link_source, calendar_synced_at, reminders_minutes`; `system_setting` rows `calendar_settings`, `interview_default_reminders` (moved from #18) (`saved_report` removed by the cut line, A24) | Day 7 |
 | 22 | `20261208010000_v2_client_accounts.sql` | `company_user`; `company.requires_client_approval`; enum `client_approval_status`; `job_vacancy.client_approval_status, client_approval_requested_at, client_approved_at, client_approved_by, client_rejection_reason` (needs #17 committed) | Day 8 |
 
@@ -773,7 +819,7 @@ Each day = one or more tasks (plan → approval → build → tests → lint →
 | 1 | **Foundations**: 60 full width; 61 shell part (bottom tab bar, sheet variant of ConfirmDialog, `100dvh`); 49 shared `useConfirmedSubmit` + `DeclarationDialog` and the confirm on every existing form; 55 core (outbox in `notify()`, Gmail SMTP mailer via nodemailer (A7), worker, footer, templates seeded) | #18 |
 | 2 | 41 + 42 sign-up wizard, OTP, consent evidence (**built Dec 2, 2026**, with 49 Part B); 48 profile photo (**built Dec 2, 2026**); 46 PSGC address (data files + geo API + form; **built Dec 2, 2026**) | #19a, #19b, #19c (written), #19d |
 | 3 | 50 skills bank (+ MAT-06 mapping, import; **Part A built Dec 2, 2026**, MAT-06 with 44); 51 job roles + templates + past postings; settings page shell (tabs) (**built Dec 2, 2026**) | #20a, #20b (written), #20c |
-| 4 | 47 vacancy cities + RANK-01 location + applicant job filters (**built Dec 2, 2026**); 52 reapply rules (RANK-06, settings tab, vacancy fields, early reapply) | #20c (written), #20d |
+| 4 | 47 vacancy cities + RANK-01 location + applicant job filters (**built Dec 2, 2026**); 52 reapply rules (RANK-06, settings tab, vacancy fields, early reapply) (**built Dec 2, 2026**) | #20c, #20d (written), #20e |
 | 5 | 43 svc multi-format extraction (EXT-05 OCR, EXT-06 DOCX) + capture check screen (OCR moves to Day 9 morning if the Tesseract setup slips, A24); 45 svc work-history extraction (EXT-07) | — |
 | 6 | 44 review extracted data, versions, diff, HR resume history, recompute before interview; 45 employment history page | — |
 | 7 | 53 Google Calendar (OAuth, settings tab, schedule page, Meet, .ics, reschedule sync, dashboard Join); 55 templates tab + email log; 54 competency profile page | #21 |

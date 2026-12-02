@@ -8,6 +8,8 @@ import { assertTransition, PUBLISHED_EDITABLE_STATUSES, unarchiveStatus } from "
 import { AppError, businessRule, notFound, validationError } from "../../lib/errors.js";
 import { countHired } from "../endorsements/endorsements.repository.js";
 import { findCity, findProvince } from "../geo/geo.data.js";
+import { findCompanyRule } from "../reapply-rules/reapply-rules.repository.js";
+import { getEffectiveRule } from "../reapply-rules/reapply-rules.service.js";
 import { findTemplate, incrementTemplateUsage } from "../templates/templates.repository.js";
 import { inactiveRole, toWeightList } from "../templates/templates.service.js";
 
@@ -27,6 +29,7 @@ import {
   replaceSectionWeights,
   replaceVacancyCities,
   replaceVacancySkills,
+  setVacancyReapplyRule,
   sectionWeightTotal,
   setApplicationCap,
   setVacancyStatus,
@@ -80,6 +83,19 @@ export function resolveCities(cityCodes) {
     }
     return { cityCode: city.code, cityName: city.name, provinceCode: province.code, provinceName: province.name };
   });
+}
+
+/**
+ * Decision 52: the rule the vacancy stores. HR's override as sent, or (not overridden) the client's effective rule
+ * now (its own rule, else the default): client-sent values are never trusted for a copied rule.
+ */
+async function resolveVacancyReapply(db, companyId, reapply) {
+  if (reapply.overridden) return reapply;
+  if (!(await findCompanyRule(companyId, db))) {
+    throw businessRule("The selected company no longer exists.", [{ path: "companyId", message: "Select an existing company" }]);
+  }
+  const { rule } = await getEffectiveRule(companyId, db);
+  return { ...rule, overridden: false };
 }
 
 const templateUnavailable = () =>
@@ -170,6 +186,7 @@ function allSections(sectionWeights) {
 export async function createVacancy(fields, userId) {
   const requiredSkills = await resolveVacancySkills(pool, fields.skillIds);
   const cities = resolveCities(fields.cityCodes);
+  const reapply = await resolveVacancyReapply(pool, fields.companyId, fields.reapply);
   await assertVacancyRole(pool, fields.jobRoleId);
   if (fields.createdFromTemplateId) {
     const template = await findTemplate(fields.createdFromTemplateId);
@@ -182,6 +199,7 @@ export async function createVacancy(fields, userId) {
       await replaceSectionWeights(client, id, allSections(fields.sectionWeights));
       await replaceVacancySkills(client, id, fields.skillIds);
       await replaceVacancyCities(client, id, cities);
+      await setVacancyReapplyRule(client, id, reapply); // decision 52
       return id;
     }),
   );
@@ -229,11 +247,13 @@ export async function editVacancy(vacancyId, body, userId) {
         const fields = vacancySchema.parse(body);
         const requiredSkills = await resolveVacancySkills(client, fields.skillIds, vacancyId);
         const cities = resolveCities(fields.cityCodes);
+        const reapply = await resolveVacancyReapply(client, fields.companyId, fields.reapply);
         await assertVacancyRole(client, fields.jobRoleId, vacancyId);
         await updateVacancyFull(client, vacancyId, { ...fields, requiredSkills });
         await replaceSectionWeights(client, vacancyId, allSections(fields.sectionWeights));
         await replaceVacancySkills(client, vacancyId, fields.skillIds);
         await replaceVacancyCities(client, vacancyId, cities);
+        await setVacancyReapplyRule(client, vacancyId, reapply); // decision 52: a draft re-copies the client rule
         return;
       }
 

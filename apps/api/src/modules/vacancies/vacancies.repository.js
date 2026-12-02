@@ -14,6 +14,11 @@ const escapeLike = (text) => text.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 
 // job_vacancy.min_years_experience is no longer read or written (decision 11, Oct 13, 2026: experience score =
 // relevance only). The column keeps its default 0 until the final cleanup migration drops it.
+// Decision 52: the vacancy's reapply rule as one object (overridden = HR's own rule, else copied from the client).
+const REAPPLY_RULE_FIELDS = `'waitValue', v.reapply_wait_value, 'waitUnit', v.reapply_wait_unit,
+  'appliesTo', v.reapply_applies_to, 'countsFrom', v.reapply_counts_from, 'allowEarly', v.reapply_allow_early`;
+const REAPPLY_JSON = `json_build_object(${REAPPLY_RULE_FIELDS}, 'overridden', v.reapply_rule_overridden)`;
+
 const VACANCY_COLUMNS = `
   v.job_vacancy_id as "vacancyId", v.company_id as "companyId", c.company_name as "companyName",
   v.job_title as "jobTitle", v.job_description as "jobDescription",
@@ -27,7 +32,8 @@ const VACANCY_COLUMNS = `
   v.matching_threshold::float as "matchingThreshold", v.passing_score::float as "passingScore",
   v.status, v.posted_at as "postedAt", v.closed_at as "closedAt", v.created_at as "createdAt",
   v.updated_at as "updatedAt", v.job_role_id as "jobRoleId", jr.name as "jobRoleName",
-  v.created_from_template_id as "createdFromTemplateId"`;
+  v.created_from_template_id as "createdFromTemplateId",
+  ${REAPPLY_JSON} as "reapply"`;
 
 /** system_setting values used as form defaults (rule 10: settings live in the DB, not in code). */
 export async function findVacancyDefaults(db = pool) {
@@ -225,6 +231,18 @@ export async function replaceVacancySkills(client, vacancyId, skillIds) {
   }
 }
 
+/** Decision 52: the vacancy's reapply rule (copied from the client or HR's override), written with the vacancy. */
+export async function setVacancyReapplyRule(client, vacancyId, r) {
+  await client.query(
+    `update public.job_vacancy
+        set reapply_wait_value = $2, reapply_wait_unit = $3::public.reapply_wait_unit,
+            reapply_applies_to = $4::public.reapply_scope, reapply_counts_from = $5::public.reapply_counts_from,
+            reapply_allow_early = $6, reapply_rule_overridden = $7
+      where job_vacancy_id = $1`,
+    [vacancyId, r.waitValue, r.waitUnit, r.appliesTo, r.countsFrom, r.allowEarly, r.overridden],
+  );
+}
+
 /** Decision 47: the vacancy's deployment cities by province, then city ([] = anywhere). */
 export async function listVacancyCities(vacancyId, db = pool) {
   const { rows } = await db.query(
@@ -324,13 +342,15 @@ export async function listPastPostings({ search, draftStatus }, db = pool) {
 
 /**
  * Decision 51: what a past posting copies into a new vacancy: the job role (only while active), title, posting text,
- * experience and minimum education. Never the company, slots, status or any screening setting.
+ * experience and minimum education. Never the company, slots, status or any screening setting. Decision 52: its
+ * reapply rule only when HR overrode it there (a copied client rule is not copied: the new client's rule applies).
  */
 export async function findVacancyCopy(vacancyId, db = pool) {
   const { rows } = await db.query(
     `select case when r.is_active then v.job_role_id end as "jobRoleId", v.job_title as "jobTitle",
             v.job_description as "jobDescription", v.key_responsibilities as "keyResponsibilities",
-            v.experience_requirement as "experienceRequirement", v.min_education_level as "minEducationLevel"
+            v.experience_requirement as "experienceRequirement", v.min_education_level as "minEducationLevel",
+            case when v.reapply_rule_overridden then json_build_object(${REAPPLY_RULE_FIELDS}) end as "reapply"
        from public.job_vacancy v
        left join public.job_role r on r.job_role_id = v.job_role_id
       where v.job_vacancy_id = $1::uuid`,
