@@ -43,7 +43,7 @@ export async function listInterviewsForHr({ vacancyId }, db = pool) {
             case when s.status = '${I.RESCHEDULE_REQUESTED}' then s.reschedule_reason end as "rescheduleReason",
             a.reschedule_requests as "rescheduleRequests",
             a.status as "applicationStatus", a.applicant_type as "applicantType",
-            trim(concat_ws(' ', p.first_name, p.last_name)) as "applicantName",
+            trim(concat_ws(' ', p.first_name, p.last_name)) as "applicantName", p.photo_path as "photoPath",
             m.matching_score::float as "matchingScore",
             v.job_vacancy_id as "vacancyId", v.job_title as "jobTitle", c.company_name as "companyName"
        from public.interview_schedule s

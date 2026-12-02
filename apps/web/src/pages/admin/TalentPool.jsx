@@ -5,6 +5,7 @@ import { useSearchParams } from "react-router-dom";
 
 import { DataTable } from "@/components/shared/DataTable";
 import { PageHeader } from "@/components/shared/PageHeader";
+import { PhotoDisc } from "@/components/shared/PhotoDisc";
 import { TONE_CLASSES } from "@/components/shared/tones";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -12,7 +13,6 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useApplicantPool } from "@/features/rematch/api";
 import { OFFER_KIND_LABELS, OFFER_STATUS_LOOK, POOL_AVAILABILITY_LABELS, POOL_REASON_LABELS } from "@/features/rematch/labels";
 import { useDebounce } from "@/hooks/useDebounce";
-import { initialsOf } from "@/lib/auth";
 import { formatDateTime } from "@/lib/format";
 
 const COLUMNS = [
@@ -21,13 +21,13 @@ const COLUMNS = [
       header: "Applicant",
       cell: ({ row }) => (
         <div className="flex items-center gap-3">
-          {/* decorative initials disc (design 23); the name stays the accessible text */}
-          <span
-            aria-hidden="true"
+          {/* decorative photo / initials disc (design 23, decision 48); the name stays the accessible text */}
+          <PhotoDisc
+            as="span"
+            name={row.original.applicantName}
+            photoUrl={row.original.photoUrl}
             className="flex size-9 shrink-0 items-center justify-center rounded-full bg-nav text-label-sm font-semibold text-white"
-          >
-            {initialsOf(row.original.applicantName)}
-          </span>
+          />
           <div className="flex min-w-40 flex-col">
             <span className="font-semibold text-heading">{row.original.applicantName}</span>
             <span className="text-body-sm break-all text-muted-foreground">{row.original.email}</span>

@@ -1,7 +1,7 @@
 // Resume Screening web (FR-SCR-01..06; TC-37, TC-38, TC-39, TC-42, TC-99): vacancy list, groups, markers,
 // review sheet actions, disabled next steps, and the Drop consequence.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -171,6 +171,20 @@ describe("Review sheet (FR-SCR-02..06)", () => {
     expect(within(dialog).getByText("71.11%")).toBeInTheDocument();
     expect(within(dialog).getByText("New upload to verify")).toBeInTheDocument();
     expect(within(dialog).queryByRole("list", { name: "Matching notes" })).not.toBeInTheDocument(); // no warnings → no notes
+  });
+
+  it("decision 48: the sheet header loads the applicant's photo from the staff route by applicant id", async () => {
+    review = sheet({ applicant: { ...sheet().applicant, applicantId: "p1" } });
+    const routes = api.get.getMockImplementation();
+    api.get.mockImplementation(async (path) =>
+      path === "/admin/applicants/p1/photo/url" ? { url: "https://storage.test/photos/p1/juan.jpg" } : routes(path),
+    );
+    renderAt(`/admin/screening/${V}/a1`);
+    const dialog = await openSheet();
+    await waitFor(() =>
+      expect(dialog.querySelector('[data-slot="photo-disc"] img')).toHaveAttribute("src", "https://storage.test/photos/p1/juan.jpg"),
+    );
+    expect(api.get).toHaveBeenCalledWith("/admin/applicants/p1/photo/url");
   });
 
   it("decision 16 (TC-113): a document attached when applying carries the badge; the others do not", async () => {

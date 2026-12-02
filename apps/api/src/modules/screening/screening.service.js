@@ -26,6 +26,7 @@ import { businessRule, conflict, notFound } from "../../lib/errors.js";
 import { signedUrl } from "../../lib/storage.js";
 import { lockApplicant } from "../applications/applications.repository.js";
 import { findEvaluationSummary } from "../evaluations/evaluations.repository.js";
+import { withPhotoUrls } from "../photos/photos.service.js";
 import { lockVacancy } from "../vacancies/vacancies.repository.js";
 
 import {
@@ -90,11 +91,13 @@ export async function getScreeningOverview() {
 export async function getScreeningVacancy(vacancyId) {
   const vacancy = await findScreeningVacancy(vacancyId);
   if (!vacancy) throw notFound("Vacancy not found.");
-  const rows = await listScreeningApplications(vacancyId, [A.SHORTLISTED, A.WAITING_POOL, ...NOT_SHORTLISTED]);
+  // decision 48: photoPath → photoUrl (avatar discs)
+  const rows = await withPhotoUrls(await listScreeningApplications(vacancyId, [A.SHORTLISTED, A.WAITING_POOL, ...NOT_SHORTLISTED]));
 
   const entry = (row) => ({
     applicationId: row.applicationId,
     applicantName: row.applicantName,
+    photoUrl: row.photoUrl,
     matchingScore: row.matchingScore,
     appliedAt: row.appliedAt,
     locked: isLocked(row),
@@ -112,6 +115,7 @@ export async function getScreeningVacancy(vacancyId) {
       .map((r) => ({
         applicationId: r.applicationId,
         applicantName: r.applicantName,
+        photoUrl: r.photoUrl,
         applicantType: r.applicantType,
         appliedAt: r.appliedAt,
         matchingScore: r.matchingScore, // null for prescreen failures (never matched)
@@ -161,6 +165,7 @@ export async function getApplicationForHr(applicationId) {
     },
     vacancy: { vacancyId: app.vacancyId, jobTitle: app.jobTitle, companyName: app.companyName },
     applicant: {
+      applicantId: app.applicantId, // decision 48: the review sheet loads the photo from the staff route
       firstName: app.firstName,
       middleName: app.middleName,
       lastName: app.lastName,

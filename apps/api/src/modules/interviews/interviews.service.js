@@ -22,6 +22,7 @@ import { reusedRatingsSource } from "../../domain/reuse.js";
 import { transition } from "../../domain/statusMachine.js";
 import { isFullyVerified } from "../../domain/verification.js";
 import { businessRule, conflict, notFound } from "../../lib/errors.js";
+import { withPhotoUrls } from "../photos/photos.service.js";
 import { dropApplication } from "../screening/screening.service.js";
 import {
   findApplicationForHr,
@@ -58,7 +59,7 @@ export async function getInterviewers() {
 
 /** GET /api/admin/interviews?vacancyId= */
 export async function getInterviewsForHr(query) {
-  return listInterviewsForHr(query);
+  return withPhotoUrls(await listInterviewsForHr(query)); // decision 48: avatar photos
 }
 
 /**

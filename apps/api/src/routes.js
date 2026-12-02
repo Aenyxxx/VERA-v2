@@ -19,6 +19,7 @@ import { adminInterviewsRouter, applicantInterviewsRouter } from "./modules/inte
 import { adminInvitationsRouter } from "./modules/invitations/invitations.routes.js";
 import { meRouter } from "./modules/me/me.routes.js";
 import { notificationsRouter } from "./modules/notifications/notifications.routes.js";
+import { adminPhotoRouter, applicantPhotoRouter } from "./modules/photos/photos.routes.js";
 import { publicVacanciesRouter } from "./modules/public-vacancies/public-vacancies.routes.js";
 import { adminRankingRouter } from "./modules/ranking/ranking.routes.js";
 import { adminRematchRouter, applicantOffersRouter } from "./modules/rematch/rematch.routes.js";
@@ -37,6 +38,7 @@ routes.use("/notifications", authenticate, requireRole(...Object.values(ROLES)),
 const applicant = Router();
 applicant.use(authenticate, requireRole(ROLES.APPLICANT));
 applicant.use("/resume", resumesRouter);
+applicant.use("/profile/photo", applicantPhotoRouter); // decision 48: PUT/DELETE photo, GET own signed URL
 applicant.use("/profile", applicantProfileRouter);
 applicant.use("/documents", documentsRouter);
 applicant.use("/document-requests", documentRequestsRouter); // FR-DOC-03 action items
@@ -53,6 +55,7 @@ const admin = Router();
 admin.use(authenticate, requireRole(...STAFF_ROLES));
 admin.use("/dashboard", dashboardRouter); // tile counts + upcoming interviews (S18, read-only)
 admin.use("/applicants", applicantsRouter); // Applicant Management list (S18) + account status (decision 39-4)
+admin.use("/applicants", adminPhotoRouter); // /:applicantId/photo/url (decision 48)
 admin.use("/users", requireRole(ROLES.ADMIN), usersRouter); // User Management, admin only (decision 19)
 admin.use("/companies", companiesRouter);
 admin.use("/competencies", competenciesRouter);

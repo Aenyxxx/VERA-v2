@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/apiClient";
 
 export const profileKey = ["applicant", "profile"];
+export const profilePhotoKey = ["applicant", "profile", "photo"];
 
 /** POST /api/applicant/resume/parse → { profile, warnings, fileName, yearsExperience } (draft saved server-side). */
 export function useParseResume() {
@@ -43,5 +44,32 @@ export function useUpdateProfile() {
       queryClient.setQueryData(profileKey, profile);
       queryClient.invalidateQueries({ queryKey: ["me"] });
     },
+  });
+}
+
+/** GET /api/applicant/profile/photo/url → { url } (decision 48: a 10-minute signed link, or null without a photo). */
+export function useProfilePhoto() {
+  return useQuery({ queryKey: profilePhotoKey, queryFn: () => api.get("/applicant/profile/photo/url"), staleTime: 5 * 60_000 });
+}
+
+/** PUT /api/applicant/profile/photo (multipart `photo`, the prepared JPG) → { url, updatedAt }. */
+export function useUploadProfilePhoto() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (blob) => {
+      const form = new FormData();
+      form.append("photo", blob, "photo.jpg");
+      return api.put("/applicant/profile/photo", form);
+    },
+    onSuccess: (photo) => queryClient.setQueryData(profilePhotoKey, { url: photo.url }),
+  });
+}
+
+/** DELETE /api/applicant/profile/photo → { url: null } (initials are shown again). */
+export function useRemoveProfilePhoto() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.delete("/applicant/profile/photo"),
+    onSuccess: () => queryClient.setQueryData(profilePhotoKey, { url: null }),
   });
 }

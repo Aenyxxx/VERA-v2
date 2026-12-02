@@ -3,14 +3,28 @@
 import { PACKET_STATUSES } from "@vera/shared";
 
 import { conflict, notFound } from "../../lib/errors.js";
+import { logger } from "../../lib/logger.js";
 import { downloadFile } from "../../lib/storage.js";
 import { listRubric } from "../competencies/competencies.repository.js";
 import { listRatings } from "../evaluations/evaluations.repository.js";
+import { PHOTO_BUCKET } from "../photos/photos.service.js";
 
 import { findPacketData } from "./endorsements.repository.js";
 import { buildPacket, packetContent, packetFileName } from "./packet.js";
 
 const RESUME_BUCKET = "resumes";
+
+/** Decision 48 (A16): the applicant's photo for the cover, or null. A failed download never blocks the packet. */
+async function packetPhoto(row) {
+  if (!row.photoPath) return null;
+  try {
+    const bytes = await downloadFile(PHOTO_BUCKET, row.photoPath);
+    return { bytes, type: row.photoPath.endsWith(".png") ? "png" : "jpg" };
+  } catch {
+    logger.error({ applicationId: row.applicationId }, "packet photo not downloaded; cover built without it");
+    return null;
+  }
+}
 
 /**
  * Only an evaluated application that passed (final ≥ passing, stored `final_evaluation.passed`) and is passed or later
@@ -32,5 +46,6 @@ export async function getEndorsementPacket(applicationId) {
   ]);
   const content = packetContent(row, rubric, ratings);
   const resume = await downloadFile(RESUME_BUCKET, row.resumePath); // application.resume_id: the verified file
-  return { fileName: packetFileName(row), bytes: await buildPacket(content, resume) };
+  const photo = await packetPhoto(row);
+  return { fileName: packetFileName(row), bytes: await buildPacket(content, resume, photo) };
 }

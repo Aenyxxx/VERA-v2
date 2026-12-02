@@ -3,12 +3,12 @@ import { BarChart3, Send } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { DataTable } from "@/components/shared/DataTable";
+import { PhotoDisc } from "@/components/shared/PhotoDisc";
 import { ScoreBar } from "@/components/shared/ScoreBar";
 import { ScoreChip } from "@/components/shared/ScoreChip";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { initialsOf } from "@/lib/auth";
 
 import { useRanking } from "./api";
 import { NotifyDialog } from "./NotifyDialog";
@@ -82,10 +82,12 @@ export function RankingTab({ vacancyId }) {
       header: "Applicant",
       cell: ({ row }) => (
         <div className="flex items-center gap-3">
-          {/* decorative initials disc (design 09); a div so the name stays the cell's first span */}
-          <div aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary text-label-sm font-semibold text-primary-foreground">
-            {initialsOf(row.original.applicantName)}
-          </div>
+          {/* decorative photo / initials disc (design 09, decision 48); a div so the name stays the cell's first span */}
+          <PhotoDisc
+            name={row.original.applicantName}
+            photoUrl={row.original.photoUrl}
+            className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary text-label-sm font-semibold text-primary-foreground"
+          />
           <div className="flex min-w-36 flex-col">
             <span className="font-semibold text-heading">{row.original.applicantName}</span>
             <span className="text-body-sm text-muted-foreground">

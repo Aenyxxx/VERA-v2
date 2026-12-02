@@ -11,6 +11,7 @@ const txClient = { query: vi.fn() };
 vi.mock("../src/db/pool.js", () => ({ pool: { query: vi.fn() } }));
 vi.mock("../src/db/tx.js", () => ({ withTransaction: vi.fn(async (_actor, fn) => fn(txClient)) }));
 vi.mock("../src/lib/supabaseAdmin.js", () => ({ supabaseAdmin: { auth: { getUser: vi.fn() } } }));
+vi.mock("../src/lib/storage.js", async (importOriginal) => ({ ...(await importOriginal()), signedUrls: vi.fn() }));
 // S17: the automatic rematch after not_hired has its own tests (rematchApi.test.js); here only the call is checked.
 const REMATCH_RESULT = { status: "offered", offerId: "c1c1c1c1-0000-4000-8000-000000000001", jobTitle: "Store Crew", companyName: "ClayGo" };
 vi.mock("../src/modules/rematch/rematch.service.js", async (importOriginal) => ({
@@ -22,6 +23,7 @@ const { pool } = await import("../src/db/pool.js");
 const { runRematchAfterNotHired } = await import("../src/modules/rematch/rematch.service.js");
 const { withTransaction } = await import("../src/db/tx.js");
 const { supabaseAdmin } = await import("../src/lib/supabaseAdmin.js");
+const { signedUrls } = await import("../src/lib/storage.js");
 const { app } = await import("../src/app.js");
 
 const VACANCY_ID = "66666666-6666-4666-8666-666666666666";
@@ -529,7 +531,7 @@ describe("decision 37C / 39-3: not hired, training failed and removed leave the 
     const res = await call("get", `/api/admin/endorsements/${VACANCY_ID}`);
     expect(res.status).toBe(200);
     expect(res.body.data.endorsements).toEqual([
-      { endorsementId: ENDORSEMENT_ID, sentAt: "2026-10-10T06:00:00Z", items: [{ itemId: ITEM(1), applicationId: id(1), status: "for_training", finalScore: 80 }] },
+      { endorsementId: ENDORSEMENT_ID, sentAt: "2026-10-10T06:00:00Z", items: [{ itemId: ITEM(1), applicationId: id(1), status: "for_training", finalScore: 80, photoUrl: null }] },
       { endorsementId: "e2e2e2e2-0000-4000-8000-000000000002", sentAt: "2026-10-09T06:00:00Z", items: [] },
     ]);
   });
@@ -636,5 +638,62 @@ describe("GET endorsement views", () => {
 
   it("an unknown printable endorsement → 404", async () => {
     expect((await call("get", `/api/admin/endorsements/print/${ENDORSEMENT_ID}`)).status).toBe(404);
+  });
+});
+
+describe("decision 48: photos on the Outcomes view and the printable endorsement", () => {
+  const signAll = () =>
+    signedUrls.mockImplementation(async (bucket, paths) => new Map(paths.map((p) => [p, `https://storage.test/${bucket}/${p}`])));
+
+  it("Outcomes: every item of every batch gets its photoUrl from ONE storage call, in place; never photoPath", async () => {
+    signAll();
+    addApp(1, "for_training");
+    addApp(2, "endorsed");
+    addApp(3, "for_hiring");
+    const rows = [
+      { endorsementId: ENDORSEMENT_ID, sentAt: "2026-10-10T06:00:00Z", itemId: ITEM(1), applicationId: id(1), status: "for_training", finalScore: "80.00", photoPath: "p1/a.jpg" },
+      { endorsementId: ENDORSEMENT_ID, sentAt: "2026-10-10T06:00:00Z", itemId: ITEM(2), applicationId: id(2), status: "endorsed", finalScore: "79.00", photoPath: null },
+      { endorsementId: "e2e2e2e2-0000-4000-8000-000000000002", sentAt: "2026-10-09T06:00:00Z", itemId: ITEM(3), applicationId: id(3), status: "for_hiring", finalScore: "70.00", photoPath: "p3/c.png" },
+    ];
+    const base = pool.query.getMockImplementation();
+    pool.query.mockImplementation(async (sql, params) =>
+      sql.includes('i.endorsement_item_id as "itemId"') && sql.includes("e.sent_at desc") ? { rows } : base(sql, params),
+    );
+    const res = await call("get", `/api/admin/endorsements/${VACANCY_ID}`);
+
+    expect(res.status).toBe(200);
+    expect(pool.query.mock.calls.find(([s]) => s.includes("e.sent_at desc"))[0]).toContain('p.photo_path as "photoPath"');
+    expect(signedUrls).toHaveBeenCalledTimes(1);
+    expect(res.body.data.endorsements.map((e) => e.items.map((i) => [i.itemId, i.photoUrl]))).toEqual([
+      [[ITEM(1), "https://storage.test/photos/p1/a.jpg"], [ITEM(2), null]],
+      [[ITEM(3), "https://storage.test/photos/p3/c.png"]],
+    ]);
+    expect(JSON.stringify(res.body)).not.toContain("photoPath");
+  });
+
+  it("printable endorsement: reads applicant.photo_path (the view has no photo columns) and returns photoUrl per candidate", async () => {
+    signAll();
+    const candidate = (n, photoPath) => ({
+      endorsementId: ENDORSEMENT_ID, sentAt: "2026-10-10T06:00:00Z", sentBy: "HR One", vacancyId: VACANCY_ID, jobTitle: "Cashier",
+      companyName: "Kabayan Mart", itemId: ITEM(n), applicationId: id(n), rank: n, firstName: "Ana", lastName: `Cruz ${n}`,
+      finalScore: "80.00", matchingScore: "79.00", interviewScore: "80.00", overallRating: 4, matchedSkills: [], photoPath,
+    });
+    const base = pool.query.getMockImplementation();
+    pool.query.mockImplementation(async (sql, params) =>
+      sql.includes('as "contactEmail"') && sql.includes("where e.endorsement_id = $1::uuid")
+        ? { rows: [candidate(1, "p1/a.jpg"), candidate(2, null)] }
+        : base(sql, params),
+    );
+    const res = await call("get", `/api/admin/endorsements/print/${ENDORSEMENT_ID}`);
+
+    expect(res.status).toBe(200);
+    const sql = pool.query.mock.calls.find(([s]) => s.includes("where e.endorsement_id = $1::uuid"))[0];
+    expect(sql).toContain("join public.applicant pa on pa.applicant_id = a.applicant_id");
+    expect(sql).toContain('pa.photo_path as "photoPath"');
+    expect(res.body.data.candidates.map((c) => [c.fullName, c.photoUrl])).toEqual([
+      ["Ana Cruz 1", "https://storage.test/photos/p1/a.jpg"],
+      ["Ana Cruz 2", null],
+    ]);
+    expect(JSON.stringify(res.body)).not.toContain("photoPath");
   });
 });

@@ -12,12 +12,14 @@ const txClient = { query: vi.fn() };
 vi.mock("../src/db/pool.js", () => ({ pool: { query: vi.fn() } }));
 vi.mock("../src/db/tx.js", () => ({ withTransaction: vi.fn(async (_actor, fn) => fn(txClient)) }));
 vi.mock("../src/lib/supabaseAdmin.js", () => ({ supabaseAdmin: { auth: { getUser: vi.fn() } } }));
+vi.mock("../src/lib/storage.js", async (importOriginal) => ({ ...(await importOriginal()), signedUrls: vi.fn() }));
 vi.mock("../src/lib/svcClient.js", () => ({ matchResume: vi.fn(), extractResume: vi.fn() }));
 
 const { BLOCKS_APPLYING_STATUSES, finalScore, isPassed, overallRating, resolveMatchingWeights } = await import("@vera/shared");
 const { pool } = await import("../src/db/pool.js");
 const { withTransaction } = await import("../src/db/tx.js");
 const { supabaseAdmin } = await import("../src/lib/supabaseAdmin.js");
+const { signedUrls } = await import("../src/lib/storage.js");
 const { matchResume } = await import("../src/lib/svcClient.js");
 const { svcUnavailable } = await import("../src/lib/errors.js");
 const { runRematch, runRematchAfterNotHired } = await import("../src/modules/rematch/rematch.service.js");
@@ -493,7 +495,7 @@ describe("GET /api/applicant/offers and GET /api/admin/pool", () => {
   it("pool view (HR): free applicants only (no ongoing or hired application)", async () => {
     const res = await call("get", "/api/admin/pool");
     expect(res.status).toBe(200);
-    expect(res.body.data).toEqual([{ talentPoolId: POOL_ID, applicantName: "Juan Dela Cruz", offerStatus: "pending", offerCompanyName: "ZZ Co" }]);
+    expect(res.body.data).toEqual([{ talentPoolId: POOL_ID, applicantName: "Juan Dela Cruz", offerStatus: "pending", offerCompanyName: "ZZ Co", photoUrl: null }]);
     const [sql, params] = pool.query.mock.calls.find(([s]) => s.includes("left join lateral"));
     expect(sql).toContain("where tp.removed_at is null");
     expect(sql).toContain("select pi.status, pi.kind, ov.job_title"); // the latest offer OR job invitation (Phase 3)
@@ -558,5 +560,26 @@ describe("decision 39-4: the Applicant Pool account route is gone (moved to Appl
     }
     expect(withTransaction).not.toHaveBeenCalled();
     expect(supabaseAdmin.auth.admin.updateUserById).not.toHaveBeenCalled();
+  });
+});
+
+describe("decision 48: the Applicant Pool list carries photoUrl, never photoPath", () => {
+  const signAll = () =>
+  signedUrls.mockImplementation(async (bucket, paths) => new Map(paths.map((p) => [p, `https://storage.test/${bucket}/${p}`])));
+
+  it("selects p.photo_path and signs it in one storage call", async () => {
+    signAll();
+    const base = pool.query.getMockImplementation();
+    pool.query.mockImplementation(async (sql, params) =>
+      sql.includes("left join lateral") && sql.includes("from public.talent_pool tp")
+        ? { rows: [{ talentPoolId: POOL_ID, applicantName: "Juan Dela Cruz", photoPath: "p1/x.jpg" }] }
+        : base(sql, params),
+    );
+    const res = await call("get", "/api/admin/pool");
+
+    expect(res.status).toBe(200);
+    expect(pool.query.mock.calls.find(([s]) => s.includes("left join lateral"))[0]).toContain('p.photo_path as "photoPath"');
+    expect(signedUrls).toHaveBeenCalledWith("photos", ["p1/x.jpg"]);
+    expect(res.body.data).toEqual([{ talentPoolId: POOL_ID, applicantName: "Juan Dela Cruz", photoUrl: "https://storage.test/photos/p1/x.jpg" }]);
   });
 });

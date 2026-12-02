@@ -1,7 +1,7 @@
 // Endorsement packet (decision 21): cover content from the stored rows (own evaluation + own vacancy weights, the
 // ratings source's 15 ratings and interview date), never matching / final / rank / company; one merged PDF; file name;
 // and the staff-only GET endpoint.
-import { PDFDocument } from "pdf-lib";
+import { PDFDocument, PDFName } from "pdf-lib";
 import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -40,6 +40,15 @@ const ROW = {
   vacancyId: "v-sc", jobTitle: "Store Crew", interviewScore: "83.33", sectionScores: { A: 83.33, B: 83.33, C: 75 },
   sourceApplicationId: SOURCE, interviewDate: "2026-10-08T02:00:00.000Z", resumePath: "resumes/p1/r1.pdf",
 };
+
+// Decision 48: a real 1 × 1 PNG, and a JPEG header (pdf-lib embeds JPEG bytes as they are, reading only the frame header).
+const PNG_PHOTO = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
+const JPG_PHOTO = Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x01, 0x90, 0x01, 0x90, 0x03, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1, 0xff, 0xd9]);
+/** Images drawn on the cover page (the XObjects in page 1's resources; a PNG's alpha mask is not counted). */
+async function imageCount(bytes) {
+  const xObjects = (await PDFDocument.load(bytes)).getPage(0).node.Resources().get(PDFName.of("XObject"));
+  return xObjects ? xObjects.keys().length : 0;
+}
 
 async function resumePdf(pages) {
   const doc = await PDFDocument.create();
@@ -118,6 +127,24 @@ describe("packet content (decision 21; Oct 19 change 4)", () => {
     expect(Buffer.from(bytes).toString("latin1").match(/\/Type\s*\/Page[^s]/g)).toHaveLength(3);
   });
 
+  it("decision 48: the photo is embedded on the cover when there is one (PNG or JPG), and not otherwise", async () => {
+    const resume = await resumePdf(1);
+    expect(await imageCount(await buildPacket(content(), resume))).toBe(0);
+    expect(await imageCount(await buildPacket(content(), resume, null))).toBe(0);
+
+    for (const photo of [{ bytes: PNG_PHOTO, type: "png" }, { bytes: JPG_PHOTO, type: "jpg" }]) {
+      const bytes = await buildPacket(content(), resume, photo);
+      expect(await imageCount(bytes)).toBe(1); // one image, on the cover
+      expect((await PDFDocument.load(bytes)).getPageCount()).toBe(2); // still the cover + the resume
+    }
+  });
+
+  it("decision 48: unreadable photo bytes never block the packet (built without a photo)", async () => {
+    const bytes = await buildPacket(content(), await resumePdf(1), { bytes: Buffer.from("not an image"), type: "png" });
+    expect(await imageCount(bytes)).toBe(0);
+    expect((await PDFDocument.load(bytes)).getPageCount()).toBe(2);
+  });
+
   it("an unreadable resume → 409 with the readable message", async () => {
     await expect(buildPacket(content(), Buffer.from("not a pdf"))).rejects.toMatchObject({
       status: 409,
@@ -174,6 +201,44 @@ describe("GET /api/admin/applications/:id/packet (decision 33: by application, f
     expect(packetSql).toContain("left join public.resume r on r.resume_id = a.resume_id");
     expect(packetSql).toContain("fe.ratings_source_application_id");
     expect(packetSql).not.toContain("endorsement_item");
+  });
+
+  const getBytes = () =>
+    get().buffer(true).parse((r, cb) => {
+      const chunks = [];
+      r.on("data", (c) => chunks.push(c));
+      r.on("end", () => cb(null, Buffer.concat(chunks)));
+    });
+
+  it("decision 48: the packet query reads applicant.photo_path; with a photo it is downloaded from photos and put on the cover", async () => {
+    row = { ...ROW, photoPath: "p1/photo.png" };
+    downloadFile.mockImplementation(async (bucket) => (bucket === "photos" ? PNG_PHOTO : resumePdf(1)));
+    const res = await getBytes();
+
+    expect(res.status).toBe(200);
+    expect(pool.query.mock.calls.map(([q]) => q).find((q) => q.includes('as "resumePath"'))).toContain('p.photo_path as "photoPath"');
+    expect(downloadFile).toHaveBeenCalledWith("photos", "p1/photo.png");
+    expect(await imageCount(res.body)).toBe(1);
+  });
+
+  it("decision 48: no photo → no photos download, no image on the cover", async () => {
+    const res = await getBytes();
+    expect(res.status).toBe(200);
+    expect(downloadFile).toHaveBeenCalledTimes(1);
+    expect(downloadFile).not.toHaveBeenCalledWith("photos", expect.anything());
+    expect(await imageCount(res.body)).toBe(0);
+  });
+
+  it("decision 48: a failed photo download still gives the packet (without the photo)", async () => {
+    row = { ...ROW, photoPath: "p1/photo.jpg" };
+    downloadFile.mockImplementation(async (bucket) => {
+      if (bucket === "photos") throw new Error("storage down");
+      return resumePdf(1);
+    });
+    const res = await getBytes();
+    expect(res.status).toBe(200);
+    expect(await imageCount(res.body)).toBe(0);
+    expect((await PDFDocument.load(res.body)).getPageCount()).toBe(2);
   });
 
   it.each([["passed"], ["passed_awaiting_confirmation"], ["for_endorsement"], ["endorsed"], ["final_interview_scheduled"], ["for_hiring"], ["hired"], ["not_hired"]])(

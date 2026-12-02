@@ -5,43 +5,68 @@ import { FieldError } from "@/components/shared/FieldError";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 
+import { PHOTO_ACCEPT, PHOTO_RULES, photoProblem, preparePhoto } from "./photo";
+
 /**
- * Decision 35 (amends 31): Setup profile shows the initials avatar and an "Upload photo" button that previews the
- * chosen image in the avatar. Local only: nothing is uploaded, saved, or sent to the API, so the preview is gone
- * after a refresh.
+ * Setup's profile photo (decision 35, made real by decision 48): the initials avatar and an "Upload photo" button.
+ * The chosen photo is checked (JPG or PNG, ≤ 2 MB, ≥ 400 × 400 px), prepared by the browser, previewed in the avatar,
+ * and handed to Setup through onChange(blob | null). Nothing is sent here: Setup uploads it after Confirm profile
+ * (the profile must exist first).
  */
-export function ProfilePhotoPicker({ initials }) {
+export function ProfilePhotoPicker({ initials, onChange, disabled = false }) {
   const inputRef = useRef(null);
-  const [preview, setPreview] = useState(null);
+  const [chosen, setChosen] = useState(null); // { blob, previewUrl }
   const [error, setError] = useState("");
+  const [preparing, setPreparing] = useState(false);
 
-  // Free the object URL when it is replaced or the page closes.
-  useEffect(() => () => preview && URL.revokeObjectURL(preview), [preview]);
+  // Free the preview URL when it is replaced or the page closes.
+  useEffect(() => () => chosen && URL.revokeObjectURL(chosen.previewUrl), [chosen]);
 
-  function choose(file) {
+  function keep(next) {
+    setChosen(next);
+    onChange?.(next?.blob ?? null);
+  }
+
+  async function choose(file) {
     if (!file) return;
-    if (!file.type.startsWith("image/")) {
-      setError("Choose an image file.");
+    const problem = photoProblem(file);
+    if (problem) {
+      setError(problem);
       return;
     }
-    setError("");
-    setPreview(URL.createObjectURL(file));
+    setPreparing(true);
+    try {
+      keep(await preparePhoto(file));
+      setError("");
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setPreparing(false);
+    }
   }
 
   return (
     <div className="flex flex-wrap items-center gap-4">
       <Avatar className="size-20">
-        {preview ? (
-          <img src={preview} alt="Profile photo preview" className="size-full rounded-full object-cover" />
+        {chosen ? (
+          <img src={chosen.previewUrl} alt="Profile photo preview" className="size-full rounded-full object-cover" />
         ) : (
           <AvatarFallback className="bg-nav font-heading text-section-title font-bold text-white">{initials}</AvatarFallback>
         )}
       </Avatar>
       <div className="flex flex-col items-start gap-1">
-        <Button type="button" variant="secondary" onClick={() => inputRef.current?.click()}>
-          <Camera aria-hidden="true" />
-          Upload photo
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="secondary" disabled={disabled || preparing} onClick={() => inputRef.current?.click()}>
+            <Camera aria-hidden="true" />
+            Upload photo
+          </Button>
+          {chosen && (
+            <Button type="button" variant="ghost" disabled={disabled} onClick={() => keep(null)}>
+              Remove
+            </Button>
+          )}
+        </div>
+        <p className="text-body-sm text-muted-foreground">{PHOTO_RULES}. Saved with your profile.</p>
         <label htmlFor="profile-photo" className="sr-only">
           Choose a profile photo
         </label>
@@ -49,8 +74,9 @@ export function ProfilePhotoPicker({ initials }) {
           ref={inputRef}
           id="profile-photo"
           type="file"
-          accept="image/*"
+          accept={PHOTO_ACCEPT}
           className="sr-only"
+          disabled={disabled || preparing}
           aria-invalid={Boolean(error)}
           aria-describedby={error ? "profile-photo-error" : undefined}
           onChange={(event) => {

@@ -90,6 +90,18 @@ describe("Applicant Management", () => {
     expect(screen.queryByText(/Every applicant with a confirmed profile/)).not.toBeInTheDocument();
   });
 
+  it("decision 48: a row with photoUrl shows the photo in the disc (still decorative); others keep the initials", async () => {
+    rows = [{ ...ANA, photoUrl: "https://storage.test/photos/p1/ana.jpg" }, BEN];
+    renderAt();
+    const ana = (await screen.findByText("Ana Cruz")).closest("tr");
+    const img = ana.querySelector('[data-slot="photo-disc"] img');
+    expect(img).toHaveAttribute("src", "https://storage.test/photos/p1/ana.jpg");
+    expect(img).toHaveAttribute("alt", "");
+    expect(img.parentElement).toHaveAttribute("aria-hidden", "true");
+    expect(within(ana).queryByText("AC")).not.toBeInTheDocument();
+    expect(within(screen.getByText("Ben Reyes").closest("tr")).getByText("BR")).toBeInTheDocument();
+  });
+
   it("opens with the tile's filter from the URL and sends it to the API", async () => {
     renderAt("/admin/applicants?status=forEndorsement");
     expect(await screen.findByText("Ana Cruz")).toBeInTheDocument();

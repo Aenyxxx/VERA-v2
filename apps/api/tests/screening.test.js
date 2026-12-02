@@ -14,11 +14,13 @@ vi.mock("../src/lib/storage.js", () => ({
   moveFile: vi.fn(),
   removeFiles: vi.fn(),
   signedUrl: vi.fn(async (bucket, path) => `https://storage.test/${bucket}/${path}?token=t`),
+  signedUrls: vi.fn(),
 }));
 
 const { pool } = await import("../src/db/pool.js");
 const { withTransaction } = await import("../src/db/tx.js");
 const { supabaseAdmin } = await import("../src/lib/supabaseAdmin.js");
+const { signedUrls } = await import("../src/lib/storage.js");
 const { app } = await import("../src/app.js");
 
 const VACANCY_ID = "66666666-6666-4666-8666-666666666666";
@@ -471,5 +473,37 @@ describe("POST /api/admin/applications/:id/drop (FR-SCR-05 simplified; TC-75)", 
 
   it("requires a known reason", async () => {
     expect((await hr("post", `/api/admin/applications/${APP_ID}/drop`).send({ reason: "because" })).status).toBe(400);
+  });
+});
+
+describe("decision 48: photos on the screening views", () => {
+  const signAll = () =>
+    signedUrls.mockImplementation(async (bucket, paths) => new Map(paths.map((p) => [p, `https://storage.test/${bucket}/${p}`])));
+
+  it("vacancy view: shortlist, waiting pool and not-shortlisted rows carry photoUrl (one storage call), never photoPath", async () => {
+    signAll();
+    screeningRows = [
+      row({ applicationId: "a1", matchingScore: 90, photoPath: "p1/a.jpg" }),
+      row({ applicationId: "a2", status: "waiting_pool", matchingScore: 60, photoPath: null }),
+      row({ applicationId: "a3", status: "below_threshold", matchingScore: 21.4, photoPath: "p3/c.png" }),
+    ];
+    const res = await hr("get", `/api/admin/screening/${VACANCY_ID}`);
+
+    expect(res.status).toBe(200);
+    expect(pool.query.mock.calls.find(([s]) => s.includes('as "documentStatuses"'))[0]).toContain('p.photo_path as "photoPath"');
+    expect(signedUrls).toHaveBeenCalledTimes(1);
+    expect(signedUrls).toHaveBeenCalledWith("photos", ["p1/a.jpg", "p3/c.png"]);
+    const { groups, notShortlisted } = res.body.data;
+    expect(groups.experienced.shortlisted[0].photoUrl).toBe("https://storage.test/photos/p1/a.jpg");
+    expect(groups.experienced.waitingPool[0].photoUrl).toBeNull();
+    expect(notShortlisted.belowThreshold[0].photoUrl).toBe("https://storage.test/photos/p3/c.png");
+    expect(JSON.stringify(res.body)).not.toContain("photoPath");
+  });
+
+  it("review sheet: the applicant object carries applicantId (the web loads the photo from the staff route)", async () => {
+    const res = await hr("get", `/api/admin/applications/${APP_ID}`);
+    expect(res.status).toBe(200);
+    expect(res.body.data.applicant.applicantId).toBe(APPLICANT_ID);
+    expect(signedUrls).not.toHaveBeenCalled();
   });
 });

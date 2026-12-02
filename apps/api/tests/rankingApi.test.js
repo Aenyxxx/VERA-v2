@@ -12,11 +12,13 @@ const txClient = { query: vi.fn() };
 vi.mock("../src/db/pool.js", () => ({ pool: { query: vi.fn() } }));
 vi.mock("../src/db/tx.js", () => ({ withTransaction: vi.fn(async (_actor, fn) => fn(txClient)) }));
 vi.mock("../src/lib/supabaseAdmin.js", () => ({ supabaseAdmin: { auth: { getUser: vi.fn() } } }));
+vi.mock("../src/lib/storage.js", async (importOriginal) => ({ ...(await importOriginal()), signedUrls: vi.fn() }));
 
 const { notifyMessageDefault } = await import("@vera/shared");
 const { pool } = await import("../src/db/pool.js");
 const { withTransaction } = await import("../src/db/tx.js");
 const { supabaseAdmin } = await import("../src/lib/supabaseAdmin.js");
+const { signedUrls } = await import("../src/lib/storage.js");
 const { app } = await import("../src/app.js");
 
 const VACANCY_ID = "66666666-6666-4666-8666-666666666666";
@@ -418,5 +420,26 @@ describe("decision 37B: the applicant never confirms or declines the endorsement
     }
     expect(withTransaction).not.toHaveBeenCalled();
     expect(apps[A1].status).toBe("passed_awaiting_confirmation");
+  });
+});
+
+describe("decision 48: the Ranking tab carries photoUrl, never photoPath (the RANK-03 order is unchanged)", () => {
+  const signAll = () =>
+  signedUrls.mockImplementation(async (bucket, paths) => new Map(paths.map((p) => [p, `https://storage.test/${bucket}/${p}`])));
+
+  it("signs the photos after ranking, in one storage call", async () => {
+    signAll();
+    evaluated[1] = { ...evaluated[1], photoPath: "p2/ben.jpg" };
+    const res = await call("get", `/api/admin/vacancies/${VACANCY_ID}/ranking`);
+
+    expect(res.status).toBe(200);
+    expect(pool.query.mock.calls.find(([s]) => s.includes("join public.final_evaluation fe"))[0]).toContain('p.photo_path as "photoPath"');
+    expect(signedUrls).toHaveBeenCalledTimes(1);
+    expect(res.body.data.ranking.map((r) => [r.rank, r.applicantName, r.photoUrl])).toEqual([
+      [1, "Ben Reyes", "https://storage.test/photos/p2/ben.jpg"],
+      [2, "Ana Cruz", null],
+      [3, "Cora Lim", null],
+    ]);
+    expect(res.body.data.ranking.every((r) => !("photoPath" in r))).toBe(true);
   });
 });

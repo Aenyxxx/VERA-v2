@@ -19,7 +19,7 @@
 | Status columns use Postgres **enums** | `application_status` |
 | Age is **never stored**; it is computed from `birthdate` | `v_applicant_profile.age` |
 | Ranks are **never stored**; they are computed with window functions | see §6 |
-| Files live in Supabase Storage; tables store the **path** only | `resumes/<applicant_id>/<uuid>.pdf` |
+| Files live in Supabase Storage; tables store the **path** only | `resumes/<applicant_id>/<uuid>.pdf`; v2 decision 48: `photos/<applicant_id>/<uuid>.jpg` (private bucket `photos`, 2 MB, JPEG / PNG) |
 | Schema changes = **new migration file**. Never edit an applied migration | — |
 
 ---
@@ -64,6 +64,7 @@ erDiagram
   user_account |o--o{ email_template : "last edited"
 ```
 *`email_template` (v2, decision 55, migration #18) is keyed by `template_key` = `notification.notification_type`; it has no foreign key to `notification`.*
+*`applicant` gains two attributes in v2 (decision 48, `20261205005000`): `photo_path`, `photo_updated_at`; no new entity or relationship (the file is in the `photos` bucket).*
 
 ---
 
@@ -96,6 +97,7 @@ erDiagram
 **`applicant`** — the confirmed profile. Created only when the applicant confirms the auto-filled card.
 - Fields: names, `suffix`, `contact_number`, `birthdate`, `gender`, `height_cm` (optional), `address_line`, `city` (municipality), `province`, `education_level`.
 - Age: `v_applicant_profile.age`.
+- *v2, decision 48 (migration `20261205005000_v2_applicant_photo.sql`):* **`photo_path text null`** (the profile photo in the private Storage bucket `photos`, `<applicant_id>/<uuid>.jpg|png`, checked by `applicant_photo_path_format`) and **`photo_updated_at timestamptz null`** (when it was uploaded). Both are null (no photo, initials shown) or both are set (`applicant_photo_set_together`). The API replaces the file first, then the row under a row lock, and removes the old file after COMMIT; the browser only ever gets 10-minute signed URLs. **`v_applicant_profile` does not include these columns** (it expanded `a.*` when it was created and was not recreated): queries that need the photo join `public.applicant` (e.g. the printable endorsement).
 
 **`resume_draft`** — holds an uploaded PDF + svc extraction between *upload & parse* and *confirm*. One row per user, replaced on every parse, deleted on confirm. Used for first setup **and** resume replacement.
 
@@ -730,6 +732,19 @@ select (select count(*) from pg_type where typname = 'consent_kind')            
 select kind, granted, document_version, source from public.consent_record where user_account_id = '<new user id>' order by kind;
 ```
 Expected: `1`, `true`, `boolean/NO/false`, `0`, `0`, `true`; after a sign-up, 3 rows. After Setup's Confirm profile: one more row `profile_declaration` / `profile`; after applying: `profile_declaration` / `apply`.
+
+**Verifying `20261205005000_v2_applicant_photo.sql`** (v2, decision 48; approved by the owner Dec 2, 2026). Run it in the SQL Editor **before** starting the new API code: the API reads and writes `applicant.photo_path` and uses the `photos` bucket. Then run:
+```sql
+select (select count(*) from information_schema.columns
+         where table_schema = 'public' and table_name = 'applicant'
+           and column_name in ('photo_path', 'photo_updated_at'))                                   as photo_cols,    -- 2
+       (select count(*) from pg_constraint
+         where conname in ('applicant_photo_path_format', 'applicant_photo_set_together'))          as photo_checks,  -- 2
+       (select public::text || '/' || file_size_limit || '/' || array_to_string(allowed_mime_types, ',')
+          from storage.buckets where id = 'photos')                                                 as photos_bucket, -- false/2097152/image/jpeg,image/png
+       (select count(*) from public.applicant where photo_path is not null)                         as with_photo;    -- 0
+```
+Expected: `2`, `2`, `false/2097152/image/jpeg,image/png`, `0`. After one upload on My Profile, `with_photo` is `1` and Storage shows one file under `photos/<applicant_id>/`; after a replace still one file; after Remove, `0` and no file. **Erasing an applicant by hand** (owner's procedure) must also delete `photos/<applicant_id>/` from Storage.
 
 **Checking the document types (decision 29; no migration, read-only)** — run once before the final test:
 ```sql

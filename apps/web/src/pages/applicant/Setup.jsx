@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { FileDropzone } from "@/components/shared/FileDropzone";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Button } from "@/components/ui/button";
-import { useConfirmProfile, useParseResume } from "@/features/profile/api";
+import { useConfirmProfile, useParseResume, useUploadProfilePhoto } from "@/features/profile/api";
 import { initials } from "@/features/profile/initials";
 import { ProfileForm } from "@/features/profile/ProfileForm";
 import { ProfilePhotoPicker } from "@/features/profile/ProfilePhotoPicker";
@@ -34,8 +34,9 @@ function Step({ number, label, active }) {
 
 /**
  * First-time setup (APP_FLOW §3.1): upload resume → review the auto-filled profile → Confirm profile.
- * Nothing is saved as the applicant's profile until Confirm (FR-PROF-04). The profile photo is a local preview only
- * (decision 35): it is never sent with Confirm.
+ * Nothing is saved as the applicant's profile until Confirm (FR-PROF-04). Decision 48: the chosen profile photo is
+ * previewed here and uploaded right after Confirm succeeds (the profile must exist first); if that upload fails, the
+ * profile is still saved and the applicant is told to add the photo on My Profile.
  */
 export default function Setup() {
   const navigate = useNavigate();
@@ -44,20 +45,30 @@ export default function Setup() {
   const { data: me } = useMe();
   const parse = useParseResume();
   const confirm = useConfirmProfile();
+  const uploadPhoto = useUploadProfilePhoto();
   const [parsed, setParsed] = useState(null);
+  const [photo, setPhoto] = useState(null); // the prepared photo (Blob) or null
   const profile = parsed ? withSignUpDetails(parsed.profile, session?.user?.user_metadata) : null;
 
   function startOver() {
     setParsed(null);
+    setPhoto(null);
     parse.reset();
     confirm.reset();
   }
 
   function handleConfirm(values) {
     confirm.mutate(values, {
-      onSuccess: () => {
+      onSuccess: async () => {
         queryClient.setQueryData(["me", session.user.id], (current) => ({ ...current, hasProfile: true }));
         toast.success("Profile confirmed");
+        if (photo) {
+          try {
+            await uploadPhoto.mutateAsync(photo);
+          } catch {
+            toast.warning("Your profile is saved, but the photo was not uploaded. Add it on My Profile.");
+          }
+        }
         navigate("/applicant", { replace: true });
       },
     });
@@ -87,7 +98,11 @@ export default function Setup() {
         ) : (
           <>
             <div className="mb-6">
-              <ProfilePhotoPicker initials={initials(profile.firstName, profile.lastName)} />
+              <ProfilePhotoPicker
+                initials={initials(profile.firstName, profile.lastName)}
+                onChange={setPhoto}
+                disabled={confirm.isPending || uploadPhoto.isPending}
+              />
             </div>
             <p className="mb-4 text-body text-muted-foreground">Check your profile and fill in any missing fields.</p>
             {parsed.warnings.length > 0 && (
@@ -104,7 +119,7 @@ export default function Setup() {
               profile={profile}
               email={me?.email}
               onSubmit={handleConfirm}
-              submitting={confirm.isPending}
+              submitting={confirm.isPending || uploadPhoto.isPending}
               serverError={confirm.error?.message}
               secondaryAction={
                 <Button type="button" variant="secondary" onClick={startOver} disabled={confirm.isPending}>

@@ -1,4 +1,4 @@
-// Supabase Storage (private buckets: resumes, documents, endorsements). Tables store the path only.
+// Supabase Storage (private buckets: resumes, documents, endorsements, photos). Tables store the path only.
 import { AppError } from "./errors.js";
 import { logger } from "./logger.js";
 import { supabaseAdmin } from "./supabaseAdmin.js";
@@ -37,4 +37,12 @@ export async function signedUrl(bucket, path, seconds = 600) {
   const { data, error } = await supabaseAdmin.storage.from(bucket).createSignedUrl(path, seconds);
   if (error) throw fail("signed-url", error);
   return data.signedUrl;
+}
+
+/** Decision 48: many short-lived links in ONE storage call (avatar discs on HR lists). Returns Map path → URL. */
+export async function signedUrls(bucket, paths, seconds = 600) {
+  if (paths.length === 0) return new Map();
+  const { data, error } = await supabaseAdmin.storage.from(bucket).createSignedUrls(paths, seconds);
+  if (error) throw fail("signed-urls", error);
+  return new Map(data.filter((item) => !item.error && item.signedUrl).map((item) => [item.path, item.signedUrl]));
 }

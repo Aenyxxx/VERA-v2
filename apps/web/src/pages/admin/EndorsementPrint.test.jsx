@@ -73,6 +73,24 @@ describe("Printable endorsement", () => {
     expect(screen.getByRole("region", { name: "Profile of Ben Reyes" })).toBeInTheDocument();
   });
 
+  it("decision 48 (A16): a candidate's profile shows the photo when there is one, and nothing otherwise", async () => {
+    api.get.mockResolvedValue({
+      endorsementId: "e1",
+      sentAt: "2030-10-10T06:00:00.000Z",
+      sentBy: null,
+      vacancy: { vacancyId: "v1", jobTitle: "Cashier", deploymentLocation: "Baliuag, Bulacan", employmentType: "Full-time", slotsNeeded: 2 },
+      company: { companyName: "Kabayan Mart", contactPersonName: "HR", contactEmail: "hr@kabayanmart.example" },
+      candidates: [
+        candidate({ photoUrl: "https://storage.test/photos/p1/ana.jpg" }),
+        candidate({ itemId: "i2", applicationId: "a2", rank: 2, fullName: "Ben Reyes", photoUrl: null }),
+      ],
+    });
+    renderPage();
+    const ana = await screen.findByRole("region", { name: "Profile of Ana M. Cruz" });
+    expect(within(ana).getByRole("img", { name: "Photo of Ana M. Cruz" })).toHaveAttribute("src", "https://storage.test/photos/p1/ana.jpg");
+    expect(within(screen.getByRole("region", { name: "Profile of Ben Reyes" })).queryByRole("img")).not.toBeInTheDocument();
+  });
+
   it("the Print button opens the browser's print dialog", async () => {
     const user = userEvent.setup();
     const print = vi.spyOn(window, "print").mockImplementation(() => {});

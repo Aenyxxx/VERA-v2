@@ -1,5 +1,7 @@
+import { PHOTO_ERRORS, PROFILE_PHOTO } from "@vera/shared";
 import multer from "multer";
 
+import { imageInfo } from "../lib/imageInfo.js";
 import { validationError } from "../lib/errors.js";
 
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB (FR-PROF-01, FR-DOC-*)
@@ -23,6 +25,40 @@ export function uploadPdf(field) {
       if (req.file.mimetype !== "application/pdf" || !looksLikePdf) {
         throw validationError("Only PDF files are accepted. Save your resume as a PDF and try again.");
       }
+      next();
+    },
+  ];
+}
+
+/**
+ * Decision 48: one JPG or PNG photo in field `field`, in memory, ≤ 2 MB, with matching magic bytes, at least
+ * 400 × 400 px. Multer errors get photo messages here (errorHandler's multer messages are for PDFs).
+ * Sets req.image = { mime, ext, width, height }.
+ */
+export function uploadImage(field) {
+  const single = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: PROFILE_PHOTO.MAX_BYTES, files: 1 },
+  }).single(field);
+
+  return [
+    (req, res, next) =>
+      single(req, res, (err) => {
+        if (err instanceof multer.MulterError) {
+          return next(validationError(err.code === "LIMIT_FILE_SIZE" ? PHOTO_ERRORS.SIZE : PHOTO_ERRORS.MISSING));
+        }
+        return next(err);
+      }),
+    (req, res, next) => {
+      if (!req.file) throw validationError(PHOTO_ERRORS.MISSING);
+      const info = imageInfo(req.file.buffer);
+      if (!PROFILE_PHOTO.TYPES[req.file.mimetype] || !info || info.mime !== req.file.mimetype) {
+        throw validationError(PHOTO_ERRORS.TYPE);
+      }
+      if (info.width < PROFILE_PHOTO.MIN_PIXELS || info.height < PROFILE_PHOTO.MIN_PIXELS) {
+        throw validationError(PHOTO_ERRORS.SMALL);
+      }
+      req.image = info;
       next();
     },
   ];

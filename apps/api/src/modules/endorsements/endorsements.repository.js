@@ -102,7 +102,7 @@ export async function listEndorsements(vacancyId, db = pool) {
             i.outcome_remarks as "outcomeRemarks",
             i.outcome_recorded_at as "outcomeRecordedAt",
             a.status, a.applicant_type as "applicantType",
-            trim(concat_ws(' ', p.first_name, p.last_name)) as "applicantName",
+            trim(concat_ws(' ', p.first_name, p.last_name)) as "applicantName", p.photo_path as "photoPath",
             ro.status as "rematchStatus", ro.job_title as "rematchJobTitle", ro.company_name as "rematchCompanyName"
        from public.endorsement e
        join public.endorsement_item i on i.endorsement_id = e.endorsement_id
@@ -148,7 +148,8 @@ export async function findEndorsementForPrint(endorsementId, db = pool) {
             p.email, p.contact_number as "contactNumber", p.age, p.gender, p.education_level as "educationLevel",
             p.address_line as "addressLine", p.city, p.province,
             fe.matching_score as "matchingScore", fe.interview_score as "interviewScore",
-            fe.overall_rating as "overallRating", m.matched_skills as "matchedSkills"
+            fe.overall_rating as "overallRating", m.matched_skills as "matchedSkills",
+            pa.photo_path as "photoPath" -- decision 48 (v_applicant_profile has no photo columns)
        from public.endorsement e
        join public.job_vacancy v on v.job_vacancy_id = e.job_vacancy_id
        join public.company c on c.company_id = e.company_id
@@ -156,6 +157,7 @@ export async function findEndorsementForPrint(endorsementId, db = pool) {
        join public.endorsement_item i on i.endorsement_id = e.endorsement_id
        join public.application a on a.application_id = i.application_id
        join public.v_applicant_profile p on p.applicant_id = a.applicant_id
+       join public.applicant pa on pa.applicant_id = a.applicant_id
        left join public.final_evaluation fe on fe.application_id = a.application_id
        left join public.matching_result m on m.application_id = a.application_id
       where e.endorsement_id = $1::uuid
@@ -194,6 +196,7 @@ export async function findEndorsementForPrint(endorsementId, db = pool) {
       interviewScore: num(r.interviewScore),
       finalScore: num(r.finalScore),
       overallRating: num(r.overallRating),
+      photoPath: r.photoPath, // signed into photoUrl by the service
     })),
   };
 }
@@ -273,7 +276,7 @@ export async function findPacketData(applicationId, db = pool) {
                 order by s.attempt_number desc limit 1),
               sfe.computed_at
             ) as "interviewDate",
-            r.file_path as "resumePath"
+            r.file_path as "resumePath", p.photo_path as "photoPath" -- decision 48: cover photo (null = none)
        from public.application a
        join public.applicant p on p.applicant_id = a.applicant_id
        join public.job_vacancy v on v.job_vacancy_id = a.job_vacancy_id

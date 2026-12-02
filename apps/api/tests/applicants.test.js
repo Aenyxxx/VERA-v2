@@ -8,9 +8,11 @@ import { account, USER_ID } from "./helpers.js";
 
 vi.mock("../src/db/pool.js", () => ({ pool: { query: vi.fn() } }));
 vi.mock("../src/lib/supabaseAdmin.js", () => ({ supabaseAdmin: { auth: { getUser: vi.fn() } } }));
+vi.mock("../src/lib/storage.js", async (importOriginal) => ({ ...(await importOriginal()), signedUrls: vi.fn() }));
 
 const { pool } = await import("../src/db/pool.js");
 const { supabaseAdmin } = await import("../src/lib/supabaseAdmin.js");
+const { signedUrls } = await import("../src/lib/storage.js");
 const { app } = await import("../src/app.js");
 
 const ONGOING_AND_HIRED = [
@@ -44,11 +46,26 @@ beforeEach(() => {
 });
 
 describe("GET /api/admin/applicants (FR-ADM-02)", () => {
+  it("decision 48: selects p.photo_path and returns it only as a signed photoUrl (one storage call)", async () => {
+    const base = pool.query.getMockImplementation();
+    pool.query.mockImplementation(async (sql, params) =>
+      sql.includes("limit $5 offset $6") ? { rows: [{ ...ROW, photoPath: "p1/x.jpg" }, { ...ROW, applicantId: "p2", photoPath: null }] } : base(sql, params),
+    );
+    signedUrls.mockResolvedValue(new Map([["p1/x.jpg", "https://storage.test/photos/p1/x.jpg"]]));
+    const res = await list();
+
+    expect(res.status).toBe(200);
+    expect(pageCall()[0]).toContain('p.photo_path as "photoPath"');
+    expect(signedUrls).toHaveBeenCalledWith("photos", ["p1/x.jpg"]);
+    expect(res.body.data.map((row) => row.photoUrl)).toEqual(["https://storage.test/photos/p1/x.jpg", null]);
+    expect(res.body.data.every((row) => !("photoPath" in row))).toBe(true);
+  });
+
   it("returns the rows with exact keys and meta from the count query (defaults: page 1, 20 per page, no filter)", async () => {
     total = 37;
     const res = await list();
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ data: [ROW], meta: { page: 1, pageSize: 20, total: 37 } });
+    expect(res.body).toEqual({ data: [{ ...ROW, photoUrl: null }], meta: { page: 1, pageSize: 20, total: 37 } }); // decision 48: no photo → null
     expect(pageCall()[1]).toEqual(["%%", ONGOING_AND_HIRED, null, false, 20, 0]);
     expect(countCall()[1]).toEqual(["%%", ONGOING_AND_HIRED, null, false]);
   });

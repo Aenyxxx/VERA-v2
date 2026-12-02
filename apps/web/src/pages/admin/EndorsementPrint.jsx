@@ -23,7 +23,7 @@ function Fact({ label, children }) {
 /**
  * Printable endorsement (FR-END-05 simplified, S16): the document the agency sends to the client, saved with the
  * browser's Print → Save as PDF. HR document: the company and the scores are shown. Rendered without the admin
- * layout; the buttons are hidden when printing.
+ * layout; the buttons are hidden when printing. Decision 48: each candidate's photo, when there is one.
  */
 export default function EndorsementPrint() {
   const { vacancyId, endorsementId } = useParams();
@@ -142,9 +142,15 @@ export default function EndorsementPrint() {
           aria-label={`Profile of ${c.fullName}`}
           className="flex flex-col gap-3 rounded-xl border p-4 break-inside-avoid print:rounded-none"
         >
-          <h2 className="font-heading text-card-title font-bold text-heading">
-            <span className="tabular">#{c.rank}</span> {c.fullName}
-          </h2>
+          <div className="flex items-start justify-between gap-4">
+            <h2 className="font-heading text-card-title font-bold text-heading">
+              <span className="tabular">#{c.rank}</span> {c.fullName}
+            </h2>
+            {/* decision 48 (A16): the applicant's photo is on the document the client receives */}
+            {c.photoUrl && (
+              <img src={c.photoUrl} alt={`Photo of ${c.fullName}`} className="size-24 shrink-0 rounded-lg object-cover ring-1 ring-border" />
+            )}
+          </div>
           <dl className="grid grid-cols-1 gap-3 sm:grid-cols-3 print:grid-cols-3">
             <Fact label="Email">{c.email}</Fact>
             <Fact label="Contact number">{c.contactNumber}</Fact>

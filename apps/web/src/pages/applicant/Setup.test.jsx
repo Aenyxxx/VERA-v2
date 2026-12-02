@@ -1,6 +1,6 @@
 // First-time setup: upload → pre-filled card (TC-12) → confirm (TC-13).
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,12 +9,24 @@ const auth = { session: { user: { id: "u1" } }, loading: false, signOut: vi.fn()
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => auth }));
 vi.mock("@/lib/apiClient", async (importOriginal) => ({
   ...(await importOriginal()),
-  api: { get: vi.fn(), post: vi.fn() },
+  api: { get: vi.fn(), post: vi.fn(), put: vi.fn() },
+}));
+// decision 48: jsdom cannot decode images or draw on a canvas, so the browser-side preparation is mocked
+vi.mock("@/features/profile/photo", async (importOriginal) => ({ ...(await importOriginal()), preparePhoto: vi.fn() }));
+vi.mock("sonner", async (importOriginal) => ({
+  ...(await importOriginal()),
+  toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn() },
 }));
 
 const { api, ApiError } = await import("@/lib/apiClient");
 const { default: Setup } = await import("./Setup");
 const { DECLARATION_AGREE } = await import("@/components/shared/DeclarationDialog");
+const { preparePhoto } = await import("@/features/profile/photo");
+const { toast } = await import("sonner");
+const { PHOTO_ERRORS } = await import("@vera/shared");
+
+const PREPARED = { blob: new Blob(["jpg"], { type: "image/jpeg" }), previewUrl: "blob:photo-preview" };
+const photoFile = (bytes = 200, type = "image/png") => new File([new Uint8Array(bytes)], "me.png", { type });
 
 const PARSED = {
   profile: {
@@ -127,8 +139,9 @@ describe("Setup page", () => {
     }
   });
 
-  it("decision 35: Upload photo previews the image in the avatar and sends nothing to the API", async () => {
-    await withObjectUrls(async ({ createObjectURL, revokeObjectURL }) => {
+  it("decision 48 (was 35): the chosen photo is prepared and previewed in the avatar; nothing is sent before Confirm", async () => {
+    await withObjectUrls(async ({ revokeObjectURL }) => {
+      preparePhoto.mockResolvedValue(PREPARED);
       api.post.mockResolvedValueOnce(PARSED);
       const user = userEvent.setup();
       renderSetup();
@@ -137,41 +150,109 @@ describe("Setup page", () => {
 
       const picker = screen.getByLabelText("Choose a profile photo");
       expect(picker).toHaveAttribute("type", "file");
-      expect(picker).toHaveAttribute("accept", "image/*");
+      expect(picker).toHaveAttribute("accept", "image/jpeg,image/png");
+      expect(screen.getByText("JPG or PNG · up to 2 MB · at least 400 × 400 px. Saved with your profile.")).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Upload photo" })).toBeEnabled();
-      expect(screen.queryByText("Coming soon")).not.toBeInTheDocument();
 
-      await user.upload(picker, new File([new Uint8Array(200)], "me.png", { type: "image/png" }));
-      expect(screen.getByRole("img", { name: "Profile photo preview" })).toHaveAttribute("src", "blob:photo-preview");
+      const file = photoFile();
+      await user.upload(picker, file);
+      expect(await screen.findByRole("img", { name: "Profile photo preview" })).toHaveAttribute("src", "blob:photo-preview");
+      expect(preparePhoto).toHaveBeenCalledWith(file);
       expect(screen.queryByText("JD")).not.toBeInTheDocument();
-      expect(createObjectURL).toHaveBeenCalledOnce();
 
-      // nothing uploaded or saved: the only calls are the resume parse and the /me read
+      // nothing uploaded or saved yet: the only calls are the resume parse and the /me read
       expect(api.post).toHaveBeenCalledTimes(1);
       expect(api.post.mock.calls[0][0]).toBe("/applicant/resume/parse");
-      expect(api.get.mock.calls.length).toBeGreaterThan(0);
+      expect(api.put).not.toHaveBeenCalled();
       expect(api.get.mock.calls.every(([path]) => path === "/me")).toBe(true);
 
-      cleanup(); // unmount while stubbed: the preview URL is freed
+      // Remove (local) brings the initials back and frees the preview
+      await user.click(screen.getByRole("button", { name: "Remove" }));
+      expect(screen.getByText("JD")).toBeInTheDocument();
       expect(revokeObjectURL).toHaveBeenCalledWith("blob:photo-preview");
     });
   });
 
-  it("decision 35: the photo picker refuses a file that is not an image", async () => {
-    await withObjectUrls(async ({ createObjectURL }) => {
-      api.post.mockResolvedValueOnce(PARSED);
-      const user = userEvent.setup({ applyAccept: false }); // let the PDF reach the handler
-      renderSetup();
-      await user.upload(screen.getByLabelText("Choose a PDF file"), resumePdf());
-      const picker = await screen.findByLabelText("Choose a profile photo");
+  it("decision 48: the picker refuses a wrong type, a file over 2 MB, and a photo under 400 × 400 px", async () => {
+    api.post.mockResolvedValueOnce(PARSED);
+    const user = userEvent.setup({ applyAccept: false }); // let the wrong files reach the handler
+    renderSetup();
+    await user.upload(screen.getByLabelText("Choose a PDF file"), resumePdf());
+    const picker = await screen.findByLabelText("Choose a profile photo");
 
-      await user.upload(picker, resumePdf());
-      expect(screen.getByText("Choose an image file.")).toBeInTheDocument();
-      expect(picker).toHaveAttribute("aria-invalid", "true");
-      expect(screen.queryByRole("img", { name: "Profile photo preview" })).not.toBeInTheDocument();
-      expect(createObjectURL).not.toHaveBeenCalled();
-      expect(api.post).toHaveBeenCalledTimes(1);
+    await user.upload(picker, resumePdf());
+    expect(screen.getByText(PHOTO_ERRORS.TYPE)).toBeInTheDocument();
+    expect(picker).toHaveAttribute("aria-invalid", "true");
+
+    await user.upload(picker, photoFile(2 * 1024 * 1024 + 1));
+    expect(screen.getByText(PHOTO_ERRORS.SIZE)).toBeInTheDocument();
+    expect(preparePhoto).not.toHaveBeenCalled(); // type and size are checked on the chosen file first
+
+    preparePhoto.mockRejectedValueOnce(new Error(PHOTO_ERRORS.SMALL));
+    await user.upload(picker, photoFile());
+    expect(await screen.findByText(PHOTO_ERRORS.SMALL)).toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: "Profile photo preview" })).not.toBeInTheDocument();
+    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(api.put).not.toHaveBeenCalled();
+  });
+
+  async function confirmWithPhoto(user) {
+    await user.upload(screen.getByLabelText("Choose a PDF file"), resumePdf());
+    await user.upload(await screen.findByLabelText("Choose a profile photo"), photoFile());
+    await screen.findByRole("img", { name: "Profile photo preview" });
+    await user.click(screen.getByRole("button", { name: "Confirm profile" }));
+    const declaration = await screen.findByRole("dialog", { name: "Declaration" });
+    await user.click(within(declaration).getByRole("checkbox", { name: DECLARATION_AGREE }));
+    await user.click(within(declaration).getByRole("button", { name: "Confirm and save" }));
+  }
+
+  it("decision 48: after Confirm profile succeeds, the prepared photo is uploaded (PUT), then the dashboard", async () => {
+    await withObjectUrls(async () => {
+      preparePhoto.mockResolvedValue(PREPARED);
+      api.post.mockResolvedValueOnce(PARSED).mockResolvedValueOnce({ applicantId: "a1" });
+      api.put.mockResolvedValueOnce({ url: "https://storage.test/photos/a1/x.jpg", updatedAt: "2026-12-02T06:00:00Z" });
+      const user = userEvent.setup();
+      const { router } = renderSetup();
+      await confirmWithPhoto(user);
+
+      await waitFor(() => expect(router.state.location.pathname).toBe("/applicant"));
+      expect(api.post).toHaveBeenLastCalledWith("/applicant/profile/confirm", expect.objectContaining({ declarationAccepted: true }));
+      expect(api.put).toHaveBeenCalledTimes(1);
+      const [path, form] = api.put.mock.calls[0];
+      expect(path).toBe("/applicant/profile/photo");
+      expect(form.get("photo")).toBeInstanceOf(Blob);
+      expect(form.get("photo").name).toBe("photo.jpg");
+      expect(api.put.mock.invocationCallOrder[0]).toBeGreaterThan(api.post.mock.invocationCallOrder[1]); // after the confirm
+      expect(toast.warning).not.toHaveBeenCalled();
     });
+  });
+
+  it("decision 48: a failed photo upload keeps the saved profile: a warning, and still the dashboard", async () => {
+    await withObjectUrls(async () => {
+      preparePhoto.mockResolvedValue(PREPARED);
+      api.post.mockResolvedValueOnce(PARSED).mockResolvedValueOnce({ applicantId: "a1" });
+      api.put.mockRejectedValueOnce(new Error("The file could not be saved. Please try again."));
+      const user = userEvent.setup();
+      const { router } = renderSetup();
+      await confirmWithPhoto(user);
+
+      await waitFor(() => expect(router.state.location.pathname).toBe("/applicant"));
+      expect(toast.warning).toHaveBeenCalledWith("Your profile is saved, but the photo was not uploaded. Add it on My Profile.");
+    });
+  });
+
+  it("decision 48: no photo chosen → Confirm profile sends no photo", async () => {
+    api.post.mockResolvedValueOnce(PARSED).mockResolvedValueOnce({ applicantId: "a1" });
+    const user = userEvent.setup();
+    const { router } = renderSetup();
+    await user.upload(screen.getByLabelText("Choose a PDF file"), resumePdf());
+    await user.click(await screen.findByRole("button", { name: "Confirm profile" }));
+    const declaration = await screen.findByRole("dialog", { name: "Declaration" });
+    await user.click(within(declaration).getByRole("checkbox", { name: DECLARATION_AGREE }));
+    await user.click(within(declaration).getByRole("button", { name: "Confirm and save" }));
+
+    await waitFor(() => expect(router.state.location.pathname).toBe("/applicant"));
+    expect(api.put).not.toHaveBeenCalled();
   });
 
   it("shows the API's message when the resume cannot be read (TC-11)", async () => {

@@ -240,7 +240,7 @@ export async function listPool({ tab, q } = {}, db = pool) {
     `select tp.talent_pool_id as "talentPoolId", tp.pool_reason as "poolReason", tp.availability, tp.added_at as "addedAt",
             tp.source_application_id as "sourceApplicationId",
             trim(concat_ws(' ', p.first_name, p.last_name)) as "applicantName",
-            p.user_account_id as "userId", u.email, u.account_status as "accountStatus",
+            p.user_account_id as "userId", p.photo_path as "photoPath", u.email, u.account_status as "accountStatus",
             case when u.account_status = $4::public.account_status then u.deactivation_reason end as "deactivationReason",
             sv.job_title as "sourceJobTitle", sc.company_name as "sourceCompanyName",
             lo.status as "offerStatus", lo.kind as "offerKind", lo.job_title as "offerJobTitle",

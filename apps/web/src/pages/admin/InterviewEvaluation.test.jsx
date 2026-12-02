@@ -302,6 +302,21 @@ describe("Interview Assessment evaluation page", () => {
     expect(within(summary()).getByText("No interview (reused ratings)")).toBeInTheDocument();
   });
 
+  it("decision 48: the header disc shows the applicant's photo from the staff route", async () => {
+    data = page({ application: { ...page().application, applicantId: "p1" } });
+    api.get.mockImplementation(async (path) => {
+      if (path === "/admin/applications/a1/evaluation") return data;
+      if (path === "/admin/applicants/p1/photo/url") return { url: "https://storage.test/photos/p1/ana.jpg" };
+      throw new Error(`unexpected ${path}`);
+    });
+    renderPage();
+    expect(await screen.findByRole("heading", { name: "Interview Assessment" })).toBeInTheDocument();
+    await vi.waitFor(() =>
+      expect(document.querySelector('[data-slot="photo-disc"] img')).toHaveAttribute("src", "https://storage.test/photos/p1/ana.jpg"),
+    );
+    expect(document.querySelector('[data-slot="photo-disc"]')).toHaveAttribute("aria-hidden", "true");
+  });
+
   it("an unknown application shows the not-found state with a way back", async () => {
     api.get.mockRejectedValue(new ApiError(404, "NOT_FOUND", "Application not found."));
     renderPage();

@@ -16,6 +16,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`f119a32` in this repository's history, Oct 27, 2026). Everything from **[Unreleased]** below downward is v1; v2 changes go in this section.
 
 ### Database
+- Decision 48 (v2, Dec 2, 2026; owner yes): migration `20261205005000_v2_applicant_photo.sql` (#19b).
+  - `applicant.photo_path`, `applicant.photo_updated_at` (null = no photo; checks: path format `<applicant_id>/<uuid>.jpg|png`, both set or both null). No backfill.
+  - New private Storage bucket `photos` (2 MB, `image/jpeg` / `image/png`).
+  - **Not yet applied:** the owner runs it in the SQL Editor before starting the new API code.
+  - ERD: attributes `applicant.photo_path`, `applicant.photo_updated_at`.
 - Decisions 42 / 49 Part B (v2, Dec 2, 2026; owner yes): migration `20261205000000_v2_applicant_consent.sql`.
   - Enum `consent_kind`; table `consent_record` (append-only consent evidence, RLS, on delete cascade).
   - `user_account.talent_pool_opt_in boolean not null default false` (no backfill; existing accounts get no consent rows).
@@ -30,6 +35,11 @@ v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`
   - ERD: entity `email_template`, attribute `notification.email_attempts`.
 
 ### Added
+- Decision 48 (v2, Dec 2, 2026): **profile photo** (p3).
+  - My Profile **Profile photo** card: JPG or PNG, up to 2 MB, at least 400 × 400 px; Upload photo and Remove ask first. The browser re-draws the photo before upload (upright, EXIF/GPS removed, JPG).
+  - Setup uploads the chosen photo right after Confirm profile.
+  - API: `PUT` / `DELETE /api/applicant/profile/photo`, `GET /api/applicant/profile/photo/url`, `GET /api/admin/applicants/:applicantId/photo/url`; magic bytes, 2 MB and the minimum size checked on the server; the old file is removed after COMMIT.
+  - The photo replaces the initials in HR's applicant discs (lists get `photoUrl`, signed in one call), and it is on the endorsement packet cover and the printable endorsement (A16).
 - Decisions 41 + 42 (v2, Dec 2, 2026): **3-step sign-up**.
   - 1 Your details (mobile required) · 2 Data Privacy Notice + Terms (v1.0, hashed; Terms drafted for the owner's review), privacy and terms required, talent-pool opt-in optional · 3 the **6-digit email code** (`verifyOtp`, Resend after 60 s; no confirmation link, old links still work).
   - Create account asks first. The metadata carries `full_name`, names, mobile and the consent evidence. Setup pre-fills the names and mobile.

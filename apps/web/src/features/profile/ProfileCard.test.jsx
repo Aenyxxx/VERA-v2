@@ -49,7 +49,8 @@ function renderCard() {
 describe("ProfileCard", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    api.get.mockResolvedValue(PROFILE);
+    // decision 48: the header avatar also reads the photo link
+    api.get.mockImplementation(async (path) => (path === "/applicant/profile/photo/url" ? { url: null } : PROFILE));
   });
 
   it("shows the stored profile read-only", async () => {
@@ -61,7 +62,9 @@ describe("ProfileCard", () => {
   });
 
   it("decision 31/35: initials avatar (first + last name) and no Upload photo in view mode", async () => {
-    api.get.mockResolvedValue({ ...PROFILE, firstName: "Ana Marie", lastName: "Santos" });
+    api.get.mockImplementation(async (path) =>
+      path === "/applicant/profile/photo/url" ? { url: null } : { ...PROFILE, firstName: "Ana Marie", lastName: "Santos" },
+    );
     const { container } = render(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <ProfileCard />
@@ -74,8 +77,24 @@ describe("ProfileCard", () => {
     expect(screen.queryByRole("button", { name: "Upload photo" })).not.toBeInTheDocument();
     expect(screen.queryByText("Coming soon")).not.toBeInTheDocument();
     expect(container.querySelectorAll('input[type="file"]')).toHaveLength(0);
-    expect(api.get).toHaveBeenCalledTimes(1); // only the profile read
+    // only the profile and its photo link are read (decision 48); nothing is uploaded from this card
+    expect(api.get.mock.calls.map(([path]) => path).sort()).toEqual(["/applicant/profile", "/applicant/profile/photo/url"]);
     expect(api.patch).not.toHaveBeenCalled();
+  });
+
+  it("decision 48: the header avatar shows the saved photo instead of the initials", async () => {
+    api.get.mockImplementation(async (path) =>
+      path === "/applicant/profile/photo/url" ? { url: "https://storage.test/photos/p1/x.jpg" } : PROFILE,
+    );
+    const { container } = render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <ProfileCard />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByRole("heading", { name: "Juan Dela Cruz" })).toBeInTheDocument();
+    await waitFor(() => expect(container.querySelector("img")).toHaveAttribute("src", "https://storage.test/photos/p1/x.jpg"));
+    expect(screen.queryByText("JD")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Upload photo" })).not.toBeInTheDocument();
   });
 
   it("decision 35: no Upload photo in edit mode either; the initials avatar stays", async () => {

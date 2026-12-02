@@ -6,6 +6,7 @@ import { useSearchParams } from "react-router-dom";
 import { DataTable } from "@/components/shared/DataTable";
 import { SELECT_CLASS } from "@/components/shared/fieldClasses";
 import { PageHeader } from "@/components/shared/PageHeader";
+import { PhotoDisc } from "@/components/shared/PhotoDisc";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { TONE_CLASSES } from "@/components/shared/tones";
 import { Badge } from "@/components/ui/badge";
@@ -15,7 +16,6 @@ import { AccountDialog } from "@/features/applicants/AccountDialog";
 import { useApplicants } from "@/features/applicants/api";
 import { tileLabel } from "@/features/dashboard/tileLabels";
 import { useDebounce } from "@/hooks/useDebounce";
-import { initialsOf } from "@/lib/auth";
 import { formatDateTime } from "@/lib/format";
 
 const PAGE_SIZE = 20;
@@ -28,13 +28,13 @@ function columnsFor(onAccount) {
     enableSorting: false,
     cell: ({ row }) => (
       <div className="flex items-center gap-3">
-        {/* decorative initials disc (design 12); the name stays the accessible text */}
-        <span
-          aria-hidden="true"
+        {/* decorative photo / initials disc (design 12, decision 48); the name stays the accessible text */}
+        <PhotoDisc
+          as="span"
+          name={row.original.applicantName}
+          photoUrl={row.original.photoUrl}
           className="flex size-9 shrink-0 items-center justify-center rounded-full bg-nav text-label-sm font-semibold text-white"
-        >
-          {initialsOf(row.original.applicantName)}
-        </span>
+        />
         <div className="flex min-w-40 flex-col">
           <span className="font-semibold text-heading">{row.original.applicantName}</span>
           <span className="text-body-sm break-all text-muted-foreground">{row.original.email}</span>

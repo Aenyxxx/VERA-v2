@@ -24,6 +24,7 @@ import { transition } from "../../domain/statusMachine.js";
 import { assertSystemMove } from "../../domain/vacancyStatus.js";
 import { businessRule, conflict, notFound } from "../../lib/errors.js";
 import { insertEndorsement, insertEndorsementItem } from "../endorsements/endorsements.repository.js";
+import { withPhotoUrls } from "../photos/photos.service.js";
 import { lockVacancy, setVacancyStatus } from "../vacancies/vacancies.repository.js";
 
 import { findRankingVacancy, listEvaluatedApplications, lockApplicationsForNotify } from "./ranking.repository.js";
@@ -51,7 +52,7 @@ export async function getRanking(vacancyId) {
       notifyRemaining: remainingPlaces(vacancy),
       canNotify: NOTIFIABLE_VACANCY_STATUSES.includes(vacancy.status),
     },
-    ranking: rankApplications(rows),
+    ranking: await withPhotoUrls(rankApplications(rows)), // decision 48: avatar photos (after RANK-03 ordering)
   };
 }
 

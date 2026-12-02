@@ -7,17 +7,19 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 
-import { useProfile, useUpdateProfile } from "./api";
+import { useProfile, useProfilePhoto, useUpdateProfile } from "./api";
 import { initials as initialsOf } from "./initials";
 import { ProfileForm } from "./ProfileForm";
 
 /**
  * Dashboard profile card (FR-PROF-05): read-only view → Edit profile → Save changes / Cancel.
  * Email is shown but never editable (it is the login). Decision 31: the avatar shows the initials of the first and
- * last name. Decision 35: no "Upload photo" here, in view or edit mode (the local preview is on Setup only).
+ * last name. Decision 48: it shows the saved photo when there is one; the photo is changed in ProfilePhotoCard, so
+ * there is still no "Upload photo" here (decision 35).
  */
 export function ProfileCard() {
   const profile = useProfile();
+  const photo = useProfilePhoto();
   const update = useUpdateProfile();
   const [editing, setEditing] = useState(false);
 
@@ -65,7 +67,11 @@ export function ProfileCard() {
     <section className="rounded-xl bg-card p-4 shadow-card ring-1 ring-border/80 sm:p-6" aria-label="Profile">
       <div className="mb-6 flex flex-wrap items-center gap-4 border-b border-border pb-5">
         <Avatar className="size-14 sm:size-16">
-          <AvatarFallback className="bg-nav font-heading text-card-title font-bold text-white sm:text-section-title">{initials}</AvatarFallback>
+          {photo.data?.url ? (
+            <img src={photo.data.url} alt="" className="size-full rounded-full object-cover" />
+          ) : (
+            <AvatarFallback className="bg-nav font-heading text-card-title font-bold text-white sm:text-section-title">{initials}</AvatarFallback>
+          )}
         </Avatar>
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-section-title font-bold">{name}</h2>

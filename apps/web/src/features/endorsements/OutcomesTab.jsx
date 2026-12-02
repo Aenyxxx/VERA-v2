@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { FieldError } from "@/components/shared/FieldError";
+import { PhotoDisc } from "@/components/shared/PhotoDisc";
 import { ScoreChip } from "@/components/shared/ScoreChip";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { TONE_CLASSES } from "@/components/shared/tones";
@@ -17,7 +18,6 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { rematchMessage } from "@/features/rematch/labels";
 import { useCloseOutPreview } from "@/features/vacancies/api";
-import { initialsOf } from "@/lib/auth";
 import { formatDateTime } from "@/lib/format";
 import { manilaIso, manilaParts } from "@/lib/manilaTime";
 
@@ -403,10 +403,12 @@ export function OutcomesTab({ data }) {
                 return (
                   <li key={item.itemId} className="flex flex-col gap-4 px-4 py-4 sm:px-6 lg:flex-row lg:items-start lg:justify-between">
                     <div className="flex min-w-0 gap-3">
-                      {/* decorative initials disc (designs 28/29) */}
-                      <div aria-hidden="true" className="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary text-label-sm font-semibold text-primary-foreground">
-                        {initialsOf(item.applicantName)}
-                      </div>
+                      {/* decorative photo / initials disc (designs 28/29, decision 48) */}
+                      <PhotoDisc
+                        name={item.applicantName}
+                        photoUrl={item.photoUrl}
+                        className="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary text-label-sm font-semibold text-primary-foreground"
+                      />
                       <div className="flex min-w-0 flex-col gap-2">
                         <p className="font-heading text-body font-bold text-heading">
                           <span className="tabular">#{item.rank}</span> {item.applicantName}

@@ -7,6 +7,7 @@
 //   position, agency interview date), the 15 ratings with item names under their section headings, and the interview
 //   score. Never on the cover: section scores, section weights, the formula, the rating legend, matching score, final
 //   score, rank, status, history, notes, other applicants, company.
+// - Decision 48 (A16): the applicant's profile photo top-right of the cover when there is one (none = no photo).
 // Built on request and never stored. Section and item names come from the Competency Profile rubric (listRubric).
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 
@@ -104,12 +105,32 @@ function wrap(font, text, size, width) {
   return out;
 }
 
+const PHOTO_BOX = 96; // pt (about 3.4 cm), top-right of the cover
+
+/** Decision 48: the photo drawn top-right, scaled into the box; an unreadable image is skipped (no photo, no error). */
+async function drawPhoto(doc, page, photo, { top, right }) {
+  if (!photo) return null;
+  let image;
+  try {
+    // A copy with its own ArrayBuffer: pdf-lib's JPEG reader ignores a Node Buffer's byteOffset in the shared pool.
+    const bytes = new Uint8Array(photo.bytes);
+    image = photo.type === "png" ? await doc.embedPng(bytes) : await doc.embedJpg(bytes);
+  } catch {
+    return null;
+  }
+  const { width, height } = image.scaleToFit(PHOTO_BOX, PHOTO_BOX);
+  page.drawImage(image, { x: right - width, y: top - height, width, height });
+  return top - height; // the lowest point of the photo
+}
+
 /**
- * The packet bytes: an A4 cover, then every page of the resume PDF.
+ * The packet bytes: an A4 cover (with the applicant's photo top-right when there is one, decision 48), then every page
+ * of the resume PDF.
  * @param {ReturnType<typeof packetContent>} content
  * @param {Uint8Array|Buffer} resumeBytes the application's own resume (original file)
+ * @param {{ bytes: Uint8Array|Buffer, type: "jpg"|"png" } | null} [photo]
  */
-export async function buildPacket(content, resumeBytes) {
+export async function buildPacket(content, resumeBytes, photo = null) {
   const doc = await PDFDocument.create();
   doc.setTitle(`Endorsement packet - ${content.fullName}`);
   doc.setProducer("VERA");
@@ -121,13 +142,17 @@ export async function buildPacket(content, resumeBytes) {
   const margin = 50;
   const width = page.getWidth() - margin * 2;
   let y = page.getHeight() - margin;
+  const photoBottom = await drawPhoto(doc, page, photo, { top: y, right: margin + width });
 
   for (const line of coverLines(content)) {
     const font = line.bold ? bold : regular;
     const size = line.size ?? 11;
     const indent = line.indent ?? 0;
     y -= line.gapBefore ?? 0;
-    const parts = wrap(font, safeText(font, line.text), size, width - indent - (line.right ? 40 : 0));
+    // Lines that start beside the photo wrap before it.
+    const besidePhoto = photoBottom !== null && y - size * 1.4 > photoBottom - size;
+    const lineWidth = width - indent - (line.right ? 40 : 0) - (besidePhoto ? PHOTO_BOX + 12 : 0);
+    const parts = wrap(font, safeText(font, line.text), size, lineWidth);
     parts.forEach((part, index) => {
       y -= size * 1.4;
       page.drawText(part, { x: margin + indent, y, size, font, color: rgb(0.1, 0.1, 0.1) });

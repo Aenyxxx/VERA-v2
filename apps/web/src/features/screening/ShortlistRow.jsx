@@ -2,11 +2,11 @@ import { VERIFICATION_STATUS_LABELS } from "@vera/shared";
 import { CheckCircle2, ChevronRight, FileClock, History, Lock, Upload } from "lucide-react";
 import { Link } from "react-router-dom";
 
+import { PhotoDisc } from "@/components/shared/PhotoDisc";
 import { ScoreBar } from "@/components/shared/ScoreBar";
 import { ScoreChip } from "@/components/shared/ScoreChip";
 import { TONE_CLASSES } from "@/components/shared/tones";
 import { Badge } from "@/components/ui/badge";
-import { initialsOf } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 
 /** Small labelled marker on a shortlist row (icon + text, never color alone). */
@@ -33,13 +33,12 @@ export function ShortlistRow({ entry, to }) {
         aria-label={`Review ${entry.applicantName}`}
       >
         <div className="flex min-w-0 items-center gap-3">
-          {/* decorative initials disc (design 15); the name stays in the text */}
-          <div
-            aria-hidden="true"
+          {/* decorative photo / initials disc (design 15, decision 48); the name stays in the text */}
+          <PhotoDisc
+            name={entry.applicantName}
+            photoUrl={entry.photoUrl}
             className="flex size-10 shrink-0 items-center justify-center rounded-full bg-nav text-label-sm font-semibold text-white"
-          >
-            {initialsOf(entry.applicantName)}
-          </div>
+          />
           <p className="flex min-w-0 items-center gap-2 text-body font-semibold text-heading">
             <span className="truncate">{entry.applicantName}</span>
             {entry.locked && (

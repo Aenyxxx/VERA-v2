@@ -6,6 +6,7 @@ import { Controller, useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
+import { PhotoDisc } from "@/components/shared/PhotoDisc";
 import { ScoreBar } from "@/components/shared/ScoreBar";
 import { ScoreChip } from "@/components/shared/ScoreChip";
 import { StatusBadge } from "@/components/shared/StatusBadge";
@@ -14,8 +15,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { useApplicantPhotoUrl } from "@/features/applicants/api";
 import { openSignedUrl } from "@/features/documents/api";
-import { initialsOf } from "@/lib/auth";
 import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -153,6 +154,7 @@ function Fact({ label, children }) {
 /** Right column (decision 13): applicant, interview, and the three score slots (matching / interview / final) + overall rating. */
 function Summary({ data, scores, saved }) {
   const { application, interview } = data;
+  const photo = useApplicantPhotoUrl(application.applicantId); // decision 48
   const band = scores.interviewScore == null ? null : successProbabilityFor(scores.interviewScore);
   return (
     <section
@@ -161,13 +163,12 @@ function Summary({ data, scores, saved }) {
     >
       <span aria-hidden="true" className="absolute inset-x-0 top-0 h-1 bg-linear-to-r from-primary to-cyan" />
       <div className="flex items-center gap-3">
-        {/* decorative initials disc (design 20); the name is the heading next to it */}
-        <div
-          aria-hidden="true"
+        {/* decorative photo / initials disc (design 20, decision 48); the name is the heading next to it */}
+        <PhotoDisc
+          name={application.applicantName}
+          photoUrl={photo.data?.url}
           className="flex size-12 shrink-0 items-center justify-center rounded-full bg-primary font-heading text-body font-bold text-primary-foreground"
-        >
-          {initialsOf(application.applicantName)}
-        </div>
+        />
         <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2">
           <h2 id="evaluation-summary" className="font-heading text-card-title font-bold text-heading">
             {application.applicantName}

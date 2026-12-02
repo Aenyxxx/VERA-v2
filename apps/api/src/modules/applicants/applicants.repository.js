@@ -37,6 +37,7 @@ const FROM_WHERE = `
 
 const COLUMNS = `p.applicant_id as "applicantId",
          trim(concat_ws(' ', p.first_name, p.middle_name, p.last_name, p.suffix)) as "applicantName",
+         p.photo_path as "photoPath", -- decision 48: signed into photoUrl by the service, never returned
          u.email, cur.application_id as "applicationId", cur.status, cur.job_title as "jobTitle",
          cur.company_name as "companyName", coalesce(cur.updated_at, p.updated_at) as "lastUpdate",
          u.account_status as "accountStatus", u.deactivation_reason as "deactivationReason"`; // reason: null while active

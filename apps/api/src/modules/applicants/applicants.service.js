@@ -16,6 +16,7 @@ import { transition } from "../../domain/statusMachine.js";
 import { conflict, notFound } from "../../lib/errors.js";
 import { blockSignIn, unblockSignIn } from "../../lib/signIn.js";
 import { lockApplicant } from "../applications/applications.repository.js";
+import { withPhotoUrls } from "../photos/photos.service.js";
 import { expirePendingOffers, setPoolAvailability } from "../rematch/rematch.repository.js";
 import { cancelPendingRequests, lockApplication } from "../screening/screening.repository.js";
 import { setApplicantAccount } from "../users/users.repository.js";
@@ -43,7 +44,7 @@ export async function searchApplicants({ search, status, page, pageSize }) {
     page,
     pageSize,
   });
-  return { data: rows, meta: { page, pageSize, total } };
+  return { data: await withPhotoUrls(rows), meta: { page, pageSize, total } }; // decision 48: avatar photos
 }
 
 /**

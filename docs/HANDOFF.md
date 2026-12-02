@@ -1,29 +1,36 @@
-# VERA — Handoff (updated Dec 2, 2026; v2 planning; see the top section; master = 22f47af before this commit)
+# VERA — Handoff (updated Dec 2, 2026; v2 build in progress; see the top section)
 
 Short, factual status for the next session. Rules and conventions: `CLAUDE.md`. Decisions: `docs/FINAL_DESIGN_DECISIONS.md`. How the app works now: `docs/USER_GUIDE.md`.
 
-## v2 session, Dec 2, 2026 (PC → laptop switch)
+## v2 session, Dec 2, 2026 (current state)
 
 **Read this section first.** Everything below it (§1 onward) is the v1 state of Oct 25 and stays as the record.
 
-1. **Repo state.** Repo **VERA-v2**, branch `master` = `origin/master` = `22f47af`. Commits since `f119a32` (the last v1 commit, the tagged state):
-   - `5070e52` fix(web): remove the unused `DialogDescription` import in `ArchiveVacanciesDialog` (`pnpm lint` clean again).
-   - `22f47af` docs baseline: CLAUDE.md rule 2 (WSM-01), ROADMAP §5 superseded, TRD Python 3.13 and unused deps, README / GETTING_STARTED `py -3.13 -m venv`, HANDOFF lint note, CHANGELOG lines and the "v2 (post-defense)" section.
-   - **v1** = tag **`v1-defense`** in github.com/Aenyxxx/VERA (points at `f119a32`; never changed).
-   - `docs/V2_PANEL_CHANGES.md`, `docs/design/v2/` (the mockups) and this HANDOFF update: committed and pushed in the commit after `22f47af` (plan, mockups, this handoff).
-2. **Database.** A **v1 backup** was taken with `pg_dump` (`private-notes/backup/v1-db-2026-12-02.dump`, git-excluded). The owner then ran the **fresh-start reset** with `supabase/scripts/reset-all-for-final-test.sql` (keeps **admin@vera.test** and **hr.vera@email.test**). This settles the §3 TODO, as reported by the owner. **VERA-v2 uses the same Supabase project as v1.** Applied migrations are still #1–#16 (§2).
-3. **v2 plan.** `docs/V2_PANEL_CHANGES.md` (decisions **41–61**), mockups in `docs/design/v2/` (`panel-feedback-mockups.pdf` p1–p15, `schedule-interview.png`).
-   - **Settled answers A1–A4** (doc §0):
-     - A1: recompute matching before the interview only.
-     - A2: rule 4 stays, so applicants never see the company.
-     - A3: the reapply "applies to" gains "any failed outcome" as the default.
-     - A4: board Undo is a delayed commit.
-   - **Open questions Q1–Q28** (doc §C) are **NOT yet recorded**. The reviewer proposed answers, and the owner still has to confirm **Q2** (Google Workspace vs consumer Gmail for the Calendar OAuth app) and **Q3** (Brevo sender: verified `confiablemanpower.ph` domain or a single sender).
-4. **Build status.** **Nothing of decisions 41–61 is built.** No v2 migration has been written or applied. **Next step:**
-   - Record the Q answers (in `docs/V2_PANEL_CHANGES.md` and FINAL_DESIGN_DECISIONS once confirmed).
-   - Then **Day 1**: 60 full width, 61 shell part, 49 confirmations, 55 email core.
-   - Migration **#18** `v2_foundation` is written only after the owner's yes to its exact list.
-5. **Laptop setup needs.** These are git-ignored, so copy them by hand:
+1. **Repo state.** Repo **VERA-v2**, branch `master`. **v1** = tag **`v1-defense`** in github.com/Aenyxxx/VERA (points at `f119a32`; never changed). v2 commits so far (newest first):
+   - `4c7514a` decisions 41 + 42 and 49 Part B (sign-up wizard, email code, consent evidence, declaration stored, RANK-05 opt-in).
+   - `eb596f0` decision 55 core (applicant email outbox over Gmail SMTP, nodemailer 10.6.2).
+   - `0fc8e25` decision 61 shell part (phone bottom tab bar, bottom-sheet confirms, 100dvh dialogs).
+   - `f6250e7` decision 49 Part A (confirm on every submit + applicant declaration, UI only).
+   - `d378596` decision 60 (full-width layout).
+   - `015323a`, `3d027b5`, `559a153` docs: the v2 plan, mockups, owner answers A5–A35.
+   - **Decision 48 (profile photo):** built, `pnpm lint` / `pnpm test` green (api 939 / 59 files, web 460 / 50, svc 151); **ready to commit** (owner commits).
+2. **Built (committed or ready to commit):** **60**, **49** (Part A + Part B), **61** shell part, **55** core, **41**, **42**, **48**. Details and status lines: `docs/V2_PANEL_CHANGES.md` (each decision's **Status**) and `docs/FINAL_DESIGN_DECISIONS.md` rows 41, 42, 48, 49, 55, 60, 61.
+3. **Database.** **VERA-v2 uses the same Supabase project as v1** (v1 backup: `private-notes/backup/v1-db-2026-12-02.dump`; the fresh-start reset was run, keeping **admin@vera.test** and **hr.vera@email.test**). Applied migrations are still **#1–#16** (§2).
+   - **Written, NOT yet applied** (owner yes given for each; apply **in this order** in the Supabase SQL Editor, each followed by its verification query in `docs/DATABASE_SCHEMA.md` §7):
+     1. `20261204010000_v2_foundation.sql` (#18, decision 55: `email_template` + 27 seed rows, `notification.email_attempts`).
+     2. `20261205000000_v2_applicant_consent.sql` (#19a, decisions 42 / 49 Part B: `consent_kind`, `consent_record`, `user_account.talent_pool_opt_in`, `handle_confirmed_auth_user()` replaced).
+     3. `20261205005000_v2_applicant_photo.sql` (#19b, decision 48: `applicant.photo_path` / `photo_updated_at`, private bucket `photos`).
+   - The current API code needs all three: apply them **before** running `pnpm dev` on this code.
+   - Still planned (not written): #19c `20261205010000_v2_applicant_data.sql` (46 / 43 / 44 / 45), then #20–#22 (`docs/V2_PANEL_CHANGES.md` §A).
+4. **Owner setup pending** (Claude changes nothing in dashboards or `.env`):
+   - **Sign-up code (41):** Brevo account, the agency Gmail verified as a single sender, an SMTP key; **Supabase → Authentication**: custom SMTP (Brevo, port 587, sender name "VERA"), Confirm email on, OTP length 6, the **Confirm signup** template with `{{ .Token }}` and the no-reply footer, rate limits raised (full checklist in the 41 + 42 report and `docs/V2_PANEL_CHANGES.md` decision 41).
+   - **Applicant emails (55):** a **Gmail App Password** for the agency Gmail in `apps/api/.env` (`SMTP_PASS` and the other SMTP values) and **`JOBS_ENABLED=true`** so the email worker runs.
+   - **Erase procedure (48):** the owner's manual erase procedure (`private-notes/`) must also delete `photos/<applicant_id>/` from Storage (§5 item 7).
+5. **Next:**
+   1. **Owner test round** on the built items, after the three migrations and the setup above: sign-up with the code (consent rows), Setup with a photo, My Profile photo / talent pool / declaration, apply (declaration row), HR photo discs, packet cover photo and printable endorsement, phone layout (61 shell), confirms (49), applicant emails (55).
+   2. **Day 2 remainder:** **46** PSGC address (data files + geo API + form; migration #19c needs the owner's yes first).
+   3. **Day 3:** 50 skills bank (+ MAT-06), 51 job roles + templates + past postings, settings page shell (#20).
+6. **Laptop setup needs.** These are git-ignored, so copy them by hand:
    - `apps/api/.env`, `apps/web/.env`, `apps/svc/.env`
    - `private-notes/`. It is excluded only through the PC's `.git/info/exclude`, so add `private-notes/` to the laptop's `.git/info/exclude` as well.
    - `apps/svc/data/`
@@ -280,6 +287,8 @@ In this order:
 4. [ ] **Run the edited check scripts (1.3) on a throwaway reset** (never on the test data), with fresh seeded accounts; reset again afterwards (they leave ZZ data). Record the new pass counts in 1.3.
 5. [ ] After a clean run: **`git tag defense-freeze`** and **push the tag** (`git push origin defense-freeze`).
 6. [ ] **Manuscript alignment:** redraw the figures in 1.6 (ERD, DFD 12–16 / 19–21, Use Case, state list, name, screenshots), then: `docs/USER_GUIDE.md` §9 (features described in the docs but not in the app, incl. item 11, the final interview notice), the new matching numbers (decisions 26–27, half-up rounding: worked example 71.13 / final 74.32; demo resume Cashier 78.95), and **Recruitment Reports = a layout preview with placeholder data, future work**. **No Reports screenshot as a results figure.** Also: the Setup profile photo is a local preview only (never stored; USER_GUIDE §9 item 12), and the three blocked items in 1.2c are future work. **New name (decision 36):** title page, abstract and Chapter 1 use "Virtual Employment and Recruitment Assistant" (adviser to confirm); retake any screenshot that shows the old texts (USER_GUIDE §9 item 13).
+
+7. [ ] **Erase procedure (owner, decision 48, Dec 2, 2026):** the manual erase procedure (`private-notes/ERASE_USER_PROCEDURE.sql` and `ERASE_RUNBOOK.md`, owner-maintained) must also delete `photos/<applicant_id>/` from Storage. Deleting the account rows does not remove the photo files.
 
 **Machine note:** the **laptop is the current server**. Run `pnpm dev` and the dev tunnel from **one machine at a time** (both use the same Supabase project); **push before switching** machines (see §6).
 

@@ -62,7 +62,7 @@ export async function listScreeningApplications(vacancyId, statuses, db = pool) 
     `select a.application_id as "applicationId", a.applicant_type as "applicantType", a.status,
             a.status_reason as "statusReason", a.applied_at as "appliedAt",
             a.verification_started_at as "verificationStartedAt",
-            trim(concat_ws(' ', p.first_name, p.last_name)) as "applicantName",
+            trim(concat_ws(' ', p.first_name, p.last_name)) as "applicantName", p.photo_path as "photoPath",
             m.matching_score::float as "matchingScore",
             (select r.verification_status from public.resume r
               where r.resume_id = a.resume_id) as "resumeStatus", -- decision 16: the application's own resume

@@ -8,6 +8,7 @@ import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { DataTable } from "@/components/shared/DataTable";
 import { SELECT_CLASS } from "@/components/shared/fieldClasses";
 import { PageHeader } from "@/components/shared/PageHeader";
+import { PhotoDisc } from "@/components/shared/PhotoDisc";
 import { ScoreBar } from "@/components/shared/ScoreBar";
 import { ScoreChip } from "@/components/shared/ScoreChip";
 import { StatusBadge } from "@/components/shared/StatusBadge";
@@ -16,7 +17,6 @@ import { Label } from "@/components/ui/label";
 import { useDeclineReschedule, useInterviews, useMarkNoShow } from "@/features/interviews/api";
 import { evaluateState, noShowState } from "@/features/interviews/rules";
 import { ScheduleInterviewDialog } from "@/features/interviews/ScheduleInterviewDialog";
-import { initialsOf } from "@/lib/auth";
 import { formatDateTime } from "@/lib/format";
 import { manilaTimeRange } from "@/lib/manilaTime";
 
@@ -74,13 +74,12 @@ export default function Interviews() {
       header: "Applicant",
       cell: ({ row }) => (
         <div className="flex items-center gap-3">
-          {/* decorative initials disc (design 19); the name link stays the accessible text */}
-          <div
-            aria-hidden="true"
+          {/* decorative photo / initials disc (design 19, decision 48); the name link stays the accessible text */}
+          <PhotoDisc
+            name={row.original.applicantName}
+            photoUrl={row.original.photoUrl}
             className="flex size-9 shrink-0 items-center justify-center rounded-full bg-nav text-label-sm font-semibold text-white"
-          >
-            {initialsOf(row.original.applicantName)}
-          </div>
+          />
           <div className="flex min-w-36 flex-col">
             <Link
               to={`/admin/screening/${row.original.vacancyId}/${row.original.applicationId}`}

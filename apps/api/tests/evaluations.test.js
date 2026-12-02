@@ -616,6 +616,12 @@ describe("GET /api/admin/applications/:id/evaluation (evaluation page)", () => {
     expect(data.evaluation).toBeNull();
   });
 
+  it("decision 48: the application carries applicantId (the page header loads the photo from the staff route)", async () => {
+    confirmedInterview();
+    const res = await call("get", `/api/admin/applications/${APP_ID}/evaluation`);
+    expect(res.body.data.application.applicantId).toBe(APPLICANT_ID);
+  });
+
   it("before the start time → blocked with the reason", async () => {
     confirmedInterview(2);
     const data = (await call("get", `/api/admin/applications/${APP_ID}/evaluation`)).body.data;

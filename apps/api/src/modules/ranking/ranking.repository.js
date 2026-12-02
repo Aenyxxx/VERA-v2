@@ -35,7 +35,7 @@ export async function listEvaluatedApplications(vacancyId, db = pool) {
   const { rows } = await db.query(
     `select a.application_id as "applicationId", a.applicant_type as "applicantType", a.status,
             a.applied_at as "appliedAt", a.action_due_at as "actionDueAt",
-            trim(concat_ws(' ', p.first_name, p.last_name)) as "applicantName",
+            trim(concat_ws(' ', p.first_name, p.last_name)) as "applicantName", p.photo_path as "photoPath",
             fe.matching_score as "matchingScore", fe.interview_score as "interviewScore",
             fe.final_score as "finalScore", fe.passing_score as "passingScore", fe.passed,
             fe.overall_rating as "overallRating",

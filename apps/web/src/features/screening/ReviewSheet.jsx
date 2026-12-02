@@ -17,6 +17,7 @@ import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { SELECT_CLASS } from "@/components/shared/fieldClasses";
 import { FieldError } from "@/components/shared/FieldError";
+import { PhotoDisc } from "@/components/shared/PhotoDisc";
 import { ScoreBar } from "@/components/shared/ScoreBar";
 import { ScoreChip } from "@/components/shared/ScoreChip";
 import { StatusBadge } from "@/components/shared/StatusBadge";
@@ -27,10 +28,10 @@ import { Label } from "@/components/ui/label";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
+import { useApplicantPhotoUrl } from "@/features/applicants/api";
 import { openSignedUrl } from "@/features/documents/api";
 import { useReuseRatings } from "@/features/evaluations/api";
 import { ScheduleInterviewDialog } from "@/features/interviews/ScheduleInterviewDialog";
-import { initialsOf } from "@/lib/auth";
 import { formatBytes, formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -376,6 +377,7 @@ function NextStep({ data, onSchedule, onComputeReused }) {
  */
 export function ReviewSheet({ applicationId, onClose }) {
   const review = useReviewApplication(applicationId);
+  const photo = useApplicantPhotoUrl(review.data?.applicant.applicantId); // decision 48
   const verify = useVerify();
   const requestDocument = useRequestDocument();
   const withdraw = useWithdrawRequest();
@@ -412,13 +414,12 @@ export function ReviewSheet({ applicationId, onClose }) {
       <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-[480px]">
         <SheetHeader className="flex-row items-center gap-3 px-4 pt-6 sm:px-6">
           {data && (
-            // decorative initials disc (designs 16/17); the name is the title next to it
-            <div
-              aria-hidden="true"
+            // decorative photo / initials disc (designs 16/17, decision 48); the name is the title next to it
+            <PhotoDisc
+              name={fullName(data.applicant)}
+              photoUrl={photo.data?.url}
               className="flex size-12 shrink-0 items-center justify-center rounded-full bg-primary font-heading text-body font-bold text-primary-foreground"
-            >
-              {initialsOf(fullName(data.applicant))}
-            </div>
+            />
           )}
           <div className="flex min-w-0 flex-col gap-0.5 pr-8">
             <SheetTitle className="text-section-title font-bold text-heading">

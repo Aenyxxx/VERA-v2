@@ -19,6 +19,19 @@ export function useApplicants({ search, status, page, pageSize }) {
 }
 
 /**
+ * Decision 48: GET /api/admin/applicants/:applicantId/photo/url → { url } (HR and admin; a 10-minute signed link, or
+ * null without a photo). Used by the review sheet and the evaluation page headers; lists get photoUrl with their rows.
+ */
+export function useApplicantPhotoUrl(applicantId) {
+  return useQuery({
+    queryKey: ["applicants", "photo", applicantId],
+    queryFn: () => api.get(`/admin/applicants/${applicantId}/photo/url`),
+    enabled: Boolean(applicantId),
+    staleTime: 5 * 60_000, // the link lives 10 minutes
+  });
+}
+
+/**
  * Decision 39-4: PATCH /api/admin/applicants/:applicantId/account { accountStatus, reason? } → { accountStatus,
  * signInBlocked, closedApplication?, expiredOffers? } (HR and admin; any applicant). Deactivating may close an ongoing
  * application, end a pending offer or invitation, and refresh a shortlist, so those views refresh too.

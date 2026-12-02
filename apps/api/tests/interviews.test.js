@@ -10,10 +10,12 @@ const txClient = { query: vi.fn() };
 vi.mock("../src/db/pool.js", () => ({ pool: { query: vi.fn() } }));
 vi.mock("../src/db/tx.js", () => ({ withTransaction: vi.fn(async (_actor, fn) => fn(txClient)) }));
 vi.mock("../src/lib/supabaseAdmin.js", () => ({ supabaseAdmin: { auth: { getUser: vi.fn() } } }));
+vi.mock("../src/lib/storage.js", async (importOriginal) => ({ ...(await importOriginal()), signedUrls: vi.fn() }));
 
 const { pool } = await import("../src/db/pool.js");
 const { withTransaction } = await import("../src/db/tx.js");
 const { supabaseAdmin } = await import("../src/lib/supabaseAdmin.js");
+const { signedUrls } = await import("../src/lib/storage.js");
 const { app } = await import("../src/app.js");
 
 const VACANCY_ID = "66666666-6666-4666-8666-666666666666";
@@ -765,5 +767,29 @@ describe("reschedule requests (decision 20)", () => {
     const { sql } = poolSql.find((c) => c.sql.includes('as "rescheduleReason"'));
     expect(sql).toContain("s.status in ('pending_confirmation', 'confirmed', 'reschedule_requested')");
     expect(sql).toContain(`case when s.status = 'reschedule_requested' then s.reschedule_reason end as "rescheduleReason"`);
+  });
+});
+
+describe("decision 48: the Interview Assessment list carries photoUrl, never photoPath", () => {
+  const signAll = () =>
+  signedUrls.mockImplementation(async (bucket, paths) => new Map(paths.map((p) => [p, `https://storage.test/${bucket}/${p}`])));
+
+  it("selects p.photo_path and signs it in one storage call", async () => {
+    signAll();
+    const base = pool.query.getMockImplementation();
+    pool.query.mockImplementation(async (sql, params) =>
+      sql.includes('c.company_name as "companyName"') && sql.includes("from public.interview_schedule s")
+        ? { rows: [{ interviewId: "i1", applicantName: "Ana Cruz", photoPath: "p1/x.jpg" }, { interviewId: "i2", applicantName: "Ben Reyes", photoPath: null }] }
+        : base(sql, params),
+    );
+    const res = await call("get", "/api/admin/interviews");
+
+    expect(res.status).toBe(200);
+    expect(pool.query.mock.calls.find(([s]) => s.includes("from public.interview_schedule s"))[0]).toContain('p.photo_path as "photoPath"');
+    expect(signedUrls).toHaveBeenCalledWith("photos", ["p1/x.jpg"]);
+    expect(res.body.data).toEqual([
+      { interviewId: "i1", applicantName: "Ana Cruz", photoUrl: "https://storage.test/photos/p1/x.jpg" },
+      { interviewId: "i2", applicantName: "Ben Reyes", photoUrl: null },
+    ]);
   });
 });

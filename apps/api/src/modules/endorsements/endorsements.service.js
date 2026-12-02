@@ -35,6 +35,7 @@ import { addToPool } from "../../domain/pool.js";
 import { transition } from "../../domain/statusMachine.js";
 import { assertSystemMove } from "../../domain/vacancyStatus.js";
 import { businessRule, conflict, notFound } from "../../lib/errors.js";
+import { withPhotoUrls } from "../photos/photos.service.js";
 import { assertNoCompany } from "../ranking/ranking.service.js";
 import { runRematchAfterNotHired } from "../rematch/rematch.service.js";
 import { lockApplication } from "../screening/screening.repository.js";
@@ -84,14 +85,18 @@ export async function getEndorsementVacancies() {
 export async function getEndorsementVacancy(vacancyId) {
   const vacancy = await findEndorsementVacancy(vacancyId);
   if (!vacancy) throw notFound("Vacancy not found.");
-  return { vacancy, endorsements: await listEndorsements(vacancyId) };
+  const endorsements = await listEndorsements(vacancyId);
+  // Decision 48: every item's photo is signed in one storage call, then put back in place.
+  const items = await withPhotoUrls(endorsements.flatMap((endorsement) => endorsement.items));
+  let next = 0;
+  return { vacancy, endorsements: endorsements.map((e) => ({ ...e, items: e.items.map(() => items[next++]) })) };
 }
 
 /** GET /api/admin/endorsements/print/:endorsementId — the printable endorsement (HR document for the client). */
 export async function getEndorsementPrint(endorsementId) {
   const printable = await findEndorsementForPrint(endorsementId);
   if (!printable) throw notFound("Endorsement not found.");
-  return printable;
+  return { ...printable, candidates: await withPhotoUrls(printable.candidates) }; // decision 48: the photo is printed
 }
 
 // ---------------------------------------------------------------- write

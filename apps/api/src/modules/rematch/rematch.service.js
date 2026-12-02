@@ -43,6 +43,7 @@ import {
 import { listRubric } from "../competencies/competencies.repository.js";
 import { insertFinalEvaluation, listRatings } from "../evaluations/evaluations.repository.js";
 import { answerInvitation } from "../invitations/invitations.service.js";
+import { withPhotoUrls } from "../photos/photos.service.js";
 import { findVacancySectionWeights, lockVacancy } from "../vacancies/vacancies.repository.js";
 
 import {
@@ -362,6 +363,6 @@ export function getMyOffers(userId) {
  * searches the name or email. Inactive accounts are listed too (with their status and, decision 39-4, the reason from
  * the account). Decision 39-4: the account control moved to Applicant Management (applicants.service.js).
  */
-export function getPool({ tab, q }) {
-  return listPool({ tab, q });
+export async function getPool({ tab, q }) {
+  return withPhotoUrls(await listPool({ tab, q })); // decision 48: avatar photos
 }

@@ -108,6 +108,7 @@ export async function getEvaluation(applicationId) {
   return {
     application: {
       applicationId: app.applicationId,
+      applicantId: app.applicantId, // decision 48: the page header loads the photo from the staff route
       status: app.status,
       applicantType: app.applicantType,
       applicantName: app.applicantName,
