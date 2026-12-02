@@ -7,13 +7,18 @@ import { expireJobInvitations } from "../../domain/invitationExpiry.js";
 import { assertTransition, PUBLISHED_EDITABLE_STATUSES, unarchiveStatus } from "../../domain/vacancyStatus.js";
 import { AppError, businessRule, notFound, validationError } from "../../lib/errors.js";
 import { countHired } from "../endorsements/endorsements.repository.js";
+import { findTemplate, incrementTemplateUsage } from "../templates/templates.repository.js";
+import { inactiveRole, toWeightList } from "../templates/templates.service.js";
 
 import {
+  findJobRoleForVacancy,
   findSkillsForVacancy,
   findVacancy,
+  findVacancyCopy,
   findVacancyDefaults,
   findVacancySectionWeights,
   insertVacancy,
+  listPastPostings,
   listVacancies,
   listVacancySkills,
   lockVacancy,
@@ -58,12 +63,25 @@ async function resolveVacancySkills(db, skillIds, vacancyId = null) {
   return skills.map((s) => s.name).join("\n");
 }
 
+const templateUnavailable = () =>
+  businessRule("The template is no longer available. Start again from New vacancy.", [
+    { path: "createdFromTemplateId", message: "This template was deactivated or removed." },
+  ]);
+
+/** Decision 51: the job role must be active, or already the vacancy's own (a draft keeps a role deactivated later). */
+async function assertVacancyRole(db, jobRoleId, vacancyId = null) {
+  const role = await findJobRoleForVacancy(db, jobRoleId, vacancyId);
+  if (!role || (!role.isActive && !role.linked)) throw inactiveRole();
+}
+
 /** Constraint errors from Postgres → readable API errors (the zod schema catches these first). */
 async function withDbErrors(work) {
   try {
     return await work();
   } catch (error) {
     if (error.code === "23503" && error.constraint === "job_vacancy_skill_skill_fk") throw skillNotInBank(); // deleted meanwhile
+    if (error.code === "23503" && error.constraint === "job_vacancy_job_role_fk") throw inactiveRole(); // decision 51
+    if (error.code === "23503" && error.constraint === "job_vacancy_template_fk") throw templateUnavailable();
     if (error.code === "23503") {
       throw businessRule("The selected company no longer exists.", [{ path: "companyId", message: "Select an existing company" }]);
     }
@@ -120,18 +138,50 @@ function allSections(sectionWeights) {
   }));
 }
 
-/** New vacancy = draft + its section weights + its bank skills, in one transaction (CLAUDE.md rule 7). */
+/**
+ * New vacancy = draft + its section weights + its bank skills, in one transaction (CLAUDE.md rule 7). Decision 51: the
+ * job role must be active; a vacancy started from a template (still active) adds 1 to its usage_count in the same
+ * transaction, right after the vacancy is written.
+ */
 export async function createVacancy(fields, userId) {
   const requiredSkills = await resolveVacancySkills(pool, fields.skillIds);
+  await assertVacancyRole(pool, fields.jobRoleId);
+  if (fields.createdFromTemplateId) {
+    const template = await findTemplate(fields.createdFromTemplateId);
+    if (!template?.isActive) throw templateUnavailable();
+  }
   const vacancyId = await withDbErrors(() =>
     withTransaction(userId, async (client) => {
       const id = await insertVacancy(client, { ...fields, requiredSkills }, userId);
+      if (fields.createdFromTemplateId) await incrementTemplateUsage(client, fields.createdFromTemplateId);
       await replaceSectionWeights(client, id, allSections(fields.sectionWeights));
       await replaceVacancySkills(client, id, fields.skillIds);
       return id;
     }),
   );
   return getVacancy(vacancyId);
+}
+
+/** Decision 51 (p14): earlier (non-draft) vacancies for New vacancy's "Past postings" list. */
+export async function getPastPostings({ search }) {
+  return listPastPostings({ search, draftStatus: VACANCY_STATUS.DRAFT });
+}
+
+/**
+ * Decision 51: a past posting's fields for a new vacancy: job role (if still active), title, posting text, experience,
+ * minimum education, section weights and its active bank skills in order. NEVER the company, slots, status, cap,
+ * threshold, passing score or prescreen limits (HR sets those for the new vacancy).
+ */
+export async function getVacancyCopy(vacancyId) {
+  const copy = await findVacancyCopy(vacancyId);
+  if (!copy) throw notFound("Vacancy not found.");
+  const [weights, skills] = await Promise.all([findVacancySectionWeights(vacancyId), listVacancySkills(vacancyId)]);
+  const anySet = weights.some((w) => w.weight !== null);
+  return {
+    ...copy,
+    sectionWeights: anySet ? toWeightList(Object.fromEntries(weights.map((w) => [w.sectionCode, w.weight ?? 0]))) : [],
+    skills: skills.filter((skill) => skill.isActive),
+  };
 }
 
 /**
@@ -147,6 +197,7 @@ export async function editVacancy(vacancyId, body, userId) {
       if (current.status === VACANCY_STATUS.DRAFT) {
         const fields = vacancySchema.parse(body);
         const requiredSkills = await resolveVacancySkills(client, fields.skillIds, vacancyId);
+        await assertVacancyRole(client, fields.jobRoleId, vacancyId);
         await updateVacancyFull(client, vacancyId, { ...fields, requiredSkills });
         await replaceSectionWeights(client, vacancyId, allSections(fields.sectionWeights));
         await replaceVacancySkills(client, vacancyId, fields.skillIds);

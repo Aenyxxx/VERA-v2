@@ -24,6 +24,7 @@ import Interviews from "@/pages/admin/Interviews";
 import Screening from "@/pages/admin/Screening";
 import Reports from "@/pages/admin/Reports";
 import ScreeningVacancy from "@/pages/admin/ScreeningVacancy";
+import Settings from "@/pages/admin/Settings";
 import SkillsBank from "@/pages/admin/SkillsBank";
 import TalentPool from "@/pages/admin/TalentPool";
 import Users from "@/pages/admin/Users";
@@ -108,6 +109,7 @@ export const routes = [
               { path: "/admin/skills", element: <SkillsBank /> },
               { path: "/admin/skills/:id", element: <SkillsBank /> },
               { path: "/admin/reports", element: <Reports /> }, // decision 34: sample-data preview, HR and admin
+              { path: "/admin/settings", element: <Settings /> }, // decision 51 (p8): System Settings, HR and admin
               { path: "/admin/notifications", element: <Notifications /> },
               // Phase 4 (decision 19): admin only; HR is sent to its home page like any other role mismatch.
               { element: <RequireRole roles={[ROLES.ADMIN]} />, children: [{ path: "/admin/users", element: <Users /> }] },

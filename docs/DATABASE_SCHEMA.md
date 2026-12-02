@@ -40,6 +40,11 @@ erDiagram
   skill ||--o{ skill_alias : "also read as"
   job_vacancy ||--o{ job_vacancy_skill : "requires (ordered)"
   skill ||--o{ job_vacancy_skill : "required by"
+  job_role ||--o{ vacancy_template : "has templates (v2, decision 51)"
+  vacancy_template ||--o{ vacancy_template_skill : "lists (ordered)"
+  skill ||--o{ vacancy_template_skill : "used by"
+  job_role ||--o{ job_vacancy : "classifies"
+  vacancy_template ||--o{ job_vacancy : "started from"
   competency_section ||--o{ competency : groups
   job_vacancy ||--o{ job_section_weight : weights
   competency_section ||--o{ job_section_weight : "weighted in"
@@ -141,9 +146,23 @@ erDiagram
 - **`job_vacancy_skill`** `(job_vacancy_id, skill_id)` pk + `sort_order`: the vacancy's required skills in the chosen order. `job_vacancy` → cascade; `skill` → **restrict** (`job_vacancy_skill_skill_fk`): a used skill cannot be deleted, only deactivated.
 - **Rules the database alone cannot hold** (checked by `skills.service.js` under `pg_advisory_xact_lock(hashtext('vera.skills_bank'))`): wording is never a skill name (its own included), and a skill is never named like existing wording.
 - No seed rows: HR adds skills or uses Import list; `seed:demo` adds "Retail" and the 8 demo skills (insert-only). RLS on, no policies.
-- Part B (planned in #20b, with decision 44): `applicant_skill`, `unmapped_skill_term`.
+- Part B (planned in #20c, with decision 44): `applicant_skill`, `unmapped_skill_term`.
+
+**Job roles and vacancy templates** *(v2, decision 51, migration `20261206005000_v2_job_roles_templates.sql`; Settings → Job roles and skills; HR and admin, A14; DFD store D13, A31)*:
+- **`job_role`**: `name` (1–100, unique ignoring case, `job_role_name_key`), `is_active`, `created_by` → `user_account` (set null). No delete in the app: a deactivated role is not offered for new vacancies or templates, and the ones that use it keep it.
+- **`vacancy_template`**: a job role's reusable posting.
+  - Columns: `job_role_id` (restrict), `name` (1–100, unique per role ignoring case, `vacancy_template_name_key`), `job_description` / `key_responsibilities` (≤ 5000), `experience_requirement` (≤ 3000), `min_education_level`, `section_weights` (jsonb object `{"A":30,"B":30,"C":40}`; total 100 checked by the API), `usage_count` (≥ 0), `is_active`, `created_by`.
+  - **There is no column for a company, slots or a status**, so none can be stored.
+  - The reapply fields come with decision 52.
+- **`vacancy_template_skill`** `(vacancy_template_id, skill_id)` pk + `sort_order`: the template's bank skills in order. The template → cascade; `skill` → **restrict** (`vacancy_template_skill_skill_fk`). A skill used by a template cannot be deleted either: the Skills Bank counts vacancies and templates.
+- No seed rows: `seed:demo` adds the job roles "Cashier" and "Store Crew" (insert-only). RLS on, no policies.
 
 **`job_vacancy`** — the manpower request as a posting.
+- *v2, decision 51:* **`job_role_id`** → `job_role` (restrict, index `job_vacancy_job_role_idx`).
+  - The API requires it on every new vacancy and every draft save: an active role, or the draft's own role if it was deactivated later.
+  - It is null for vacancies made before 51 and locked after publishing. Decisions 47 (filters) and 57 (reports) group by it.
+- *v2, decision 51:* **`created_from_template_id`** → `vacancy_template` (set null): the template the vacancy started from (null = blank or a past posting).
+  - It is written on create only. The template's `usage_count` goes up by 1 in the same transaction.
 - *v2, decision 50 Part A:* `required_skills` is **written by the API from the chosen bank skills** (their names in order, one per line), so the matching input keeps its format. Vacancies made before the bank keep their typed text and have no `job_vacancy_skill` rows ("Not linked to the bank"); a draft must pick from the bank on its next save, and after publishing the skills stay locked as before.
 - Matcher inputs: `required_skills` (one per line), `experience_requirement` (title on line 1, duties after). `min_years_experience` is **unused since decision 11** (Oct 13, 2026: no minimum years; never read or written by the API, keeps its default 0) and is kept only so a rollback to the pre-team-test tag still runs; it is dropped in the final cleanup migration after the last clone rehearsal (ROADMAP).
 - Prescreen (hard filters): `min_age`, `max_age`, `gender_requirement`, `min_education_level`, `min_height_cm`.
@@ -777,6 +796,24 @@ select (select count(*) from information_schema.tables where table_schema = 'pub
        (select count(*) from public.skill)                                                               as skills;        -- 0 until import / seed:demo
 ```
 Expected: `4`, `4`, `3`, `0`. After `pnpm --filter api seed:demo` on a reset database: 8 skills in "Retail", and each demo vacancy has 4 `job_vacancy_skill` rows whose names, in `sort_order`, equal its `required_skills` lines.
+
+**Verifying `20261206005000_v2_job_roles_templates.sql`** (v2, decision 51; approved by the owner Dec 2, 2026).
+- Run it in the SQL Editor **before** starting the new API code: vacancy create / edit now writes `job_role_id`, and New vacancy reads the templates.
+- Then run:
+```sql
+select (select count(*) from information_schema.tables where table_schema = 'public'
+          and table_name in ('job_role', 'vacancy_template', 'vacancy_template_skill'))                 as tables,        -- 3
+       (select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'job_vacancy'
+          and column_name in ('job_role_id', 'created_from_template_id'))                               as vacancy_cols,  -- 2
+       (select count(*) from pg_constraint where conname in ('job_vacancy_job_role_fk', 'job_vacancy_template_fk',
+          'vacancy_template_skill_skill_fk'))                                                            as fks,           -- 3
+       (select count(*) from pg_class where relrowsecurity and oid in ('public.job_role'::regclass,
+          'public.vacancy_template'::regclass, 'public.vacancy_template_skill'::regclass))              as rls_on,        -- 3
+       (select count(*) from public.job_vacancy where job_role_id is null)                               as without_role;  -- = existing vacancies
+```
+- **Expected:** `3`, `2`, `3`, `3`, and `without_role` = the number of existing vacancies (no backfill).
+- **After `pnpm --filter api seed:demo` on a reset database:** the job roles "Cashier" and "Store Crew" exist, and each demo vacancy has its role.
+- **After creating a vacancy from a template:** `job_vacancy.created_from_template_id` = the template, and that template's `usage_count` went up by 1.
 
 **Verifying `20261205006000_v2_applicant_address.sql`** (v2, decision 46; approved by the owner Dec 2, 2026). Run it in the SQL Editor **before** starting the new API code: the API reads and writes the address codes. Then run:
 ```sql

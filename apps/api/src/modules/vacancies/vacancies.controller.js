@@ -4,7 +4,9 @@ import {
   changeVacancyStatus,
   createVacancy,
   editVacancy,
+  getPastPostings,
   getVacancy,
+  getVacancyCopy,
   getVacancyDefaults,
   searchVacancies,
 } from "./vacancies.service.js";
@@ -17,6 +19,16 @@ export async function defaults(req, res) {
 // GET /api/admin/vacancies?search=&status=&page=&pageSize=
 export async function list(req, res) {
   res.json(await searchVacancies(req.valid.query));
+}
+
+// GET /api/admin/vacancies/past-postings?search= (decision 51)
+export async function pastPostings(req, res) {
+  res.json({ data: await getPastPostings(req.valid.query) });
+}
+
+// GET /api/admin/vacancies/:id/copy (decision 51: never company, slots or status)
+export async function copy(req, res) {
+  res.json({ data: await getVacancyCopy(req.valid.params.id) });
 }
 
 // GET /api/admin/vacancies/:id

@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { VACANCY_STATUS } from "@vera/shared";
-import { AlertCircle, Lock } from "lucide-react";
+import { AlertCircle, ArrowLeft, Lock } from "lucide-react";
+import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 
@@ -9,6 +10,7 @@ import { PageHeader } from "@/components/shared/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useCompanies } from "@/features/companies/api";
+import { useJobRoles } from "@/features/templates/api";
 import {
   useCompetencies,
   useCreateVacancy,
@@ -17,10 +19,14 @@ import {
   useVacancyDefaults,
   vacanciesKey,
 } from "@/features/vacancies/api";
+import { NewVacancyStart } from "@/features/vacancies/NewVacancyStart";
 import { VacancyForm } from "@/features/vacancies/VacancyForm";
 import { api } from "@/lib/apiClient";
 
-/** /admin/vacancies/new and /admin/vacancies/:id/edit */
+/**
+ * /admin/vacancies/new and /admin/vacancies/:id/edit. Decision 51 (p14): a new vacancy starts with New vacancy (a
+ * template, a past posting, or blank), then the vacancy form with those values; "Back to templates" returns to step 1.
+ */
 export default function VacancyEdit() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -29,10 +35,12 @@ export default function VacancyEdit() {
   const defaults = useVacancyDefaults();
   const competencies = useCompetencies();
   const companies = useCompanies("");
+  const jobRoles = useJobRoles("active");
   const create = useCreateVacancy();
   const update = useUpdateVacancy(id);
+  const [chosen, setChosen] = useState(null); // new vacancy: { start, createdFromTemplateId } once step 1 is done
 
-  const queries = [defaults, competencies, companies, ...(id ? [vacancy] : [])];
+  const queries = [defaults, competencies, companies, jobRoles, ...(id ? [vacancy] : [])];
   const failed = queries.find((q) => q.isError);
 
   if (failed) {
@@ -64,6 +72,8 @@ export default function VacancyEdit() {
     );
   }
 
+  if (mode === "new" && !chosen) return <NewVacancyStart jobRoles={jobRoles.data} onStart={setChosen} />;
+
   async function submit(payload, { publish }) {
     const saved = id ? await update.mutateAsync(payload) : await create.mutateAsync(payload);
     const detailPath = `/admin/vacancies/${saved.vacancyId}`;
@@ -86,6 +96,14 @@ export default function VacancyEdit() {
       <PageHeader
         title={id ? `Edit ${vacancy.data.jobTitle}` : "Create job vacancy"}
         description={id ? vacancy.data.companyName : undefined}
+        actions={
+          mode === "new" && (
+            <Button variant="ghost" onClick={() => setChosen(null)}>
+              <ArrowLeft aria-hidden="true" />
+              Back to templates
+            </Button>
+          )
+        }
       />
       <VacancyForm
         mode={mode}
@@ -93,6 +111,9 @@ export default function VacancyEdit() {
         defaults={defaults.data}
         rubric={competencies.data}
         companies={companies.data.data}
+        jobRoles={jobRoles.data}
+        start={chosen?.start}
+        createdFromTemplateId={chosen?.createdFromTemplateId}
         onSubmit={submit}
       />
     </div>

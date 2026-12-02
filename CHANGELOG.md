@@ -16,6 +16,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`f119a32` in this repository's history, Oct 27, 2026). Everything from **[Unreleased]** below downward is v1; v2 changes go in this section.
 
 ### Database
+- Decision 51 (v2, Dec 2, 2026; owner yes): migration `20261206005000_v2_job_roles_templates.sql` (#20b; the rest of the old #20 is now #20c).
+  - New tables:
+    - `job_role` (name unique ignoring case, active / inactive);
+    - `vacancy_template` (unique name per role ignoring case, description, responsibilities, experience, minimum education, `section_weights` jsonb, `usage_count`; no company, slots or status columns);
+    - `vacancy_template_skill` (ordered; a used skill cannot be deleted, `vacancy_template_skill_skill_fk`).
+  - `job_vacancy.job_role_id` (FK restrict, indexed; null for older vacancies) and `job_vacancy.created_from_template_id` (FK set null). RLS on, no policies. No reapply columns (52), no seed rows.
+  - **Not yet applied:** the owner runs it in the SQL Editor before starting the new API code.
+  - ERD: 3 new entities and 2 FKs on `job_vacancy`.
 - Decision 50 Part A (v2, Dec 2, 2026; owner yes): migration `20261206000000_v2_skills_bank.sql` (#20a).
   - New tables `skill_category`, `skill` (active / inactive), `skill_alias` ("Also read as"), `job_vacancy_skill` (a vacancy's skills, ordered); names and wording unique ignoring case; a used skill cannot be deleted (`job_vacancy_skill_skill_fk`); RLS on, no policies; no seed rows.
   - **Not yet applied:** the owner runs it in the SQL Editor before starting the new API code.
@@ -43,6 +51,24 @@ v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`
   - ERD: entity `email_template`, attribute `notification.email_attempts`.
 
 ### Added
+- Decision 51 (v2, Dec 2, 2026): **job roles, vacancy templates and past postings** (p14), and the **System Settings** page (p8; A14).
+  - **System Settings** `/admin/settings` (HR and admin; the last nav item, after Recruitment Reports). Only the **Job roles and skills** tab, with:
+    - the **Job roles** card: add, rename, deactivate / activate (each asks first; no delete);
+    - the **Vacancy templates** card: list, add / edit dialog with role, name, posting text, experience, minimum education, weights A / B / C = 100 and bank skills; deactivate / activate;
+    - a Skills Bank link.
+  - **New vacancy** is now a chooser, then the form.
+    - The chooser has job role templates and past postings, a preview with "Autofilled · editable" tags, Start blank, Use this template and Continue to vacancy form.
+    - The form is filled from the choice. **The company and slots are never filled.**
+    - "Back to templates" returns to the chooser.
+  - **Vacancy form:**
+    - a required **Job role** select (a draft keeps a role deactivated later; locked after publishing);
+    - **Save as a new template**: the role, text, education, weights and skills; never the company or slots.
+    - Vacancy detail shows the job role.
+  - **API:**
+    - `/api/admin/job-roles` and `/api/admin/vacancy-templates`;
+    - `GET /api/admin/vacancies/past-postings` and `GET /api/admin/vacancies/:id/copy` (never company, slots or status);
+    - the vacancy body takes `jobRoleId` (required) and `createdFromTemplateId`. Creating from a template adds 1 to its `usage_count` in the same transaction.
+  - `seed:demo` adds the job roles Cashier and Store Crew (insert-only) and sets them on new demo vacancies.
 - Decision 50 Part A (v2, Dec 2, 2026): **Skills Bank** (p7, p14; A13, A14).
   - Page `/admin/skills` (HR and admin): tiles, list with search / category / status filters and paging, skill side panel (wording chips, Save asks first, Delete only when unused else Deactivate), **Import list** (CSV with a line-by-line preview).
   - API `/api/admin/skills` (+ `/summary`, `/options`, `/:id`, `/:id/status`, `/import/preview`, `/import`) and `/api/admin/skill-categories`; names and wording unique ignoring case, wording never a skill name, checked under one lock.
@@ -86,6 +112,8 @@ v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`
   - Nothing new is sent or stored; Part B (API + `consent_record`) comes with decision 42.
 
 ### Changed
+- Decision 51: Recruitment Reports is no longer the last nav item. **System Settings** comes after it (owner). Decision 34's nav test is updated.
+- Decision 51: the Skills Bank refuses to delete a skill a vacancy template uses ("used by N vacancies and M templates"); it can only be deactivated.
 - Decision 42, owner change 2 (v2, Dec 2, 2026): the sign-up form asks only **email and password** (as v1; names and contact number are entered in Setup, contact number still required on save). The metadata carries only the consent evidence (no `full_name`, `first_name`, `last_name`, `mobile`; `user_account.full_name` stays null as in v1). Setup no longer pre-fills from sign-up. Web only; no API / DB / trigger / DFD change.
 - Decision 42, owner change (v2, Dec 2, 2026): sign-up is **one form plus a "Data Privacy Notice and Consent" pop-up** (tabs, privacy and terms required, talent pool optional; **Agree and continue** / **Cancel**), then the 6-digit code screen. The pop-up replaces the wizard's step 2 and the "Create your account?" confirm (it is the decision 49 confirmation). Same Supabase payload; web only, no API / DB / DFD change.
 - Decision 60 (v2, Dec 2, 2026): **full-width layout**. The shell's 1440px content cap is removed from main and the footer (`max-w-content` and the `--container-content` token are gone), and the vacancy form page loses its own `max-w-5xl`. The applicant job description keeps a readable measure (`max-w-prose`). Setup, the auth cards, print pages and dialogs keep their widths. Web only: no API, DB or behaviour change. Rules in UI_REDESIGN §6.

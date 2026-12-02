@@ -1,8 +1,9 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { EDUCATION_LEVEL_LABELS, EDUCATION_LEVELS, GENDER_REQUIREMENT } from "@vera/shared";
-import { BriefcaseBusiness, FileText, GraduationCap, ListChecks, Loader2, Lock, Scale, SlidersHorizontal } from "lucide-react";
+import { BookmarkPlus, BriefcaseBusiness, FileText, GraduationCap, ListChecks, Loader2, Lock, Scale, SlidersHorizontal } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
+import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { SELECT_CLASS } from "@/components/shared/fieldClasses";
@@ -13,10 +14,20 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { useSaveTemplate } from "@/features/templates/api";
 import { ApiError } from "@/lib/apiClient";
 import { cn } from "@/lib/utils";
 
-import { newVacancyValues, POSTING_FIELDS, publishedFormSchema, toFormValues, toPayload, vacancyFormSchema, weightTotal } from "./schemas";
+import {
+  POSTING_FIELDS,
+  publishedFormSchema,
+  startValues,
+  toFormValues,
+  toPayload,
+  toTemplateBody,
+  vacancyFormSchema,
+  weightTotal,
+} from "./schemas";
 import { SkillList, SkillPicker } from "./SkillPicker";
 
 const GENDER_LABELS = { any: "Any", male: "Male only", female: "Female only" };
@@ -60,23 +71,31 @@ function Section({ title, icon: Icon, description, locked, children, className }
  * `rubric` = GET /api/admin/competencies (sections with items); weights are per section (S9b).
  * onSubmit(payload, { publish }) must return a promise; API field errors are shown next to their fields.
  * Decision 49: Save and publish and (published) Save changes ask first; Save draft saves at once (answer A30).
+ * Decision 51: `jobRoles` = the active job roles (required on every vacancy); a new vacancy starts from `start` (a
+ * template or a past posting chosen on New vacancy; never a company or slots) and sends `createdFromTemplateId`.
+ * "Save as a new template" (new and draft) saves the form's role, posting text, experience, education, weights and
+ * skills as a template; never the company or slots.
  */
-export function VacancyForm({ mode, vacancy, defaults, rubric, companies, onSubmit }) {
+export function VacancyForm({ mode, vacancy, defaults, rubric, companies, jobRoles = [], start, createdFromTemplateId, onSubmit }) {
   const published = mode === "published";
   const [formError, setFormError] = useState("");
   const [sending, setSending] = useState(false); // a confirmed save runs outside handleSubmit's isSubmitting
+  const [templateName, setTemplateName] = useState(null); // the "Save as a new template" dialog's name, null = closed
+  const [templateError, setTemplateError] = useState("");
+  const saveTemplate = useSaveTemplate();
 
   const {
     register,
     handleSubmit,
     control,
+    getValues,
     setValue,
     setError,
     getFieldState,
     formState: { errors, isSubmitting },
   } = useForm({
     resolver: zodResolver(published ? publishedFormSchema(vacancy.applicationCap) : vacancyFormSchema),
-    defaultValues: vacancy ? toFormValues(vacancy) : newVacancyValues(defaults),
+    defaultValues: vacancy ? toFormValues(vacancy) : startValues(defaults, start),
   });
 
   const slots = useWatch({ control, name: "slotsNeeded" });
@@ -105,7 +124,7 @@ export function VacancyForm({ mode, vacancy, defaults, rubric, companies, onSubm
     setSending(true);
     const payload = published
       ? Object.fromEntries([...POSTING_FIELDS, "applicationCap"].map((key) => [key, values[key]]))
-      : toPayload(values);
+      : { ...toPayload(values), ...(mode === "new" && createdFromTemplateId ? { createdFromTemplateId } : {}) };
     try {
       await onSubmit(payload, { publish });
     } catch (err) {
@@ -134,6 +153,26 @@ export function VacancyForm({ mode, vacancy, defaults, rubric, companies, onSubm
   const busy = isSubmitting || sending;
   const jobTitle = confirm.values?.values.jobTitle?.trim() || "this vacancy";
 
+  // The roles offered: the active ones, plus the vacancy's own role if it was deactivated later (kept, decision 51).
+  const roleOptions =
+    vacancy?.jobRoleId && !jobRoles.some((r) => r.jobRoleId === vacancy.jobRoleId)
+      ? [...jobRoles, { jobRoleId: vacancy.jobRoleId, name: `${vacancy.jobRoleName} (inactive)` }]
+      : jobRoles;
+
+  function saveAsTemplate() {
+    setTemplateError("");
+    saveTemplate.mutate(toTemplateBody(getValues(), templateName), {
+      onSuccess: (template) => {
+        toast.success(`Template "${template.name}" saved`);
+        setTemplateName(null);
+      },
+      onError: (err) => {
+        const details = err instanceof ApiError && Array.isArray(err.details) ? err.details : [];
+        setTemplateError(details.length > 0 ? details.map((d) => d.message).join(" ") : err.message);
+      },
+    });
+  }
+
   const totalTone = total === 100 ? "bg-success-soft text-success" : total === 0 ? "bg-surface-subtle text-muted-foreground" : "bg-error-soft text-error";
 
   return (
@@ -154,6 +193,16 @@ export function VacancyForm({ mode, vacancy, defaults, rubric, companies, onSubm
               {companies.map((c) => (
                 <option key={c.companyId} value={c.companyId}>
                   {c.companyName}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field id="jobRoleId" label="Job role" error={error("jobRoleId")}>
+            <select className={SELECT_CLASS} disabled={published} {...field("jobRoleId")}>
+              <option value="">Select a job role</option>
+              {roleOptions.map((r) => (
+                <option key={r.jobRoleId} value={r.jobRoleId}>
+                  {r.name}
                 </option>
               ))}
             </select>
@@ -200,7 +249,7 @@ export function VacancyForm({ mode, vacancy, defaults, rubric, companies, onSubm
                 <SkillList skills={vacancy.skills ?? []} text={vacancy.requiredSkills} />
               </>
             ) : (
-              <SkillPicker control={control} initialSkills={vacancy?.skills ?? []} />
+              <SkillPicker control={control} initialSkills={vacancy?.skills ?? start?.skills ?? []} />
             )}
           </div>
           <Field id="experienceRequirement" label="Experience requirement (optional)" error={error("experienceRequirement")}>
@@ -327,6 +376,19 @@ export function VacancyForm({ mode, vacancy, defaults, rubric, companies, onSubm
             </Button>
           ) : (
             <>
+              <Button
+                type="button"
+                variant="ghost"
+                className="sm:mr-auto"
+                disabled={busy}
+                onClick={() => {
+                  setTemplateError("");
+                  setTemplateName("");
+                }}
+              >
+                <BookmarkPlus aria-hidden="true" />
+                Save as a new template
+              </Button>
               <Button type="submit" value="save" variant="secondary" disabled={busy}>
                 Save draft
               </Button>
@@ -352,6 +414,30 @@ export function VacancyForm({ mode, vacancy, defaults, rubric, companies, onSubm
           description="The vacancy is saved and published: applicants can see it and apply, and VERA invites fitting applicants from the applicant pool. After publishing, only the posting text and a higher application cap can change."
           confirmLabel="Save and publish"
         />
+      )}
+      {!published && (
+        <ConfirmDialog
+          open={templateName !== null}
+          onOpenChange={(open) => !open && setTemplateName(null)}
+          title="Save as a new template?"
+          description="The job role, description, responsibilities, experience, minimum education, competency weights and skills are saved as a template for the next vacancy. The company and slots are never saved."
+          confirmLabel="Save template"
+          pending={saveTemplate.isPending}
+          confirmDisabled={!templateName?.trim()}
+          error={templateError}
+          onConfirm={saveAsTemplate}
+        >
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="template-name">Template name</Label>
+            <Input
+              id="template-name"
+              maxLength={100}
+              placeholder="e.g. Cashier · standard"
+              value={templateName ?? ""}
+              onChange={(event) => setTemplateName(event.target.value)}
+            />
+          </div>
+        </ConfirmDialog>
       )}
     </>
   );

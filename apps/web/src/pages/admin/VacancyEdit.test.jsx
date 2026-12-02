@@ -3,6 +3,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { VACANCY_STATUS } from "@vera/shared";
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
@@ -18,8 +19,17 @@ vi.mock("@/features/vacancies/api", () => ({
   vacanciesKey: ["vacancies"],
 }));
 vi.mock("@/features/companies/api", () => ({ useCompanies: () => loaded({ data: [] }) }));
+vi.mock("@/features/templates/api", () => ({ useJobRoles: () => loaded([{ jobRoleId: "r1", name: "Cashier" }]) }));
+// decision 51: a new vacancy starts on New vacancy (step 1); "Start blank" opens the form (step 2)
+vi.mock("@/features/vacancies/NewVacancyStart", () => ({
+  NewVacancyStart: ({ onStart }) => (
+    <button type="button" onClick={() => onStart({ start: null, createdFromTemplateId: null })}>
+      Start blank
+    </button>
+  ),
+}));
 vi.mock("@/features/vacancies/VacancyForm", () => ({
-  VacancyForm: ({ mode }) => <form aria-label="Vacancy form" data-mode={mode} />,
+  VacancyForm: ({ mode, jobRoles }) => <form aria-label="Vacancy form" data-mode={mode} data-roles={jobRoles.length} />,
 }));
 
 const { default: VacancyEdit } = await import("./VacancyEdit");
@@ -50,9 +60,12 @@ function pageWrapper(headingName) {
 }
 
 describe("decision 60: vacancy form page width", () => {
-  it("Create job vacancy: the page wrapper has no max-width cap", () => {
+  it("Create job vacancy: the page wrapper has no max-width cap", async () => {
     renderAt("/admin/vacancies/new");
+    expect(screen.queryByRole("form", { name: "Vacancy form" })).not.toBeInTheDocument(); // decision 51: step 1 first
+    await userEvent.click(screen.getByRole("button", { name: "Start blank" }));
     expect(screen.getByRole("form", { name: "Vacancy form" })).toHaveAttribute("data-mode", "new");
+    expect(screen.getByRole("form", { name: "Vacancy form" })).toHaveAttribute("data-roles", "1");
     const wrapper = pageWrapper("Create job vacancy");
     expect(wrapper).not.toHaveClass("max-w-5xl");
     expect(wrapper).not.toHaveClass("mx-auto");

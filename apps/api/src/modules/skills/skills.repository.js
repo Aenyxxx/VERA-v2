@@ -199,6 +199,15 @@ export async function countSkillVacancies(client, skillId) {
   return rows[0].n;
 }
 
+/** Decision 51: how many vacancy templates use the skill (their FK is restrict too). */
+export async function countSkillTemplates(client, skillId) {
+  const { rows } = await client.query(
+    "select count(*)::int as n from public.vacancy_template_skill where skill_id = $1::uuid",
+    [skillId],
+  );
+  return rows[0].n;
+}
+
 export async function deleteSkill(client, skillId) {
   const { rowCount } = await client.query("delete from public.skill where skill_id = $1::uuid", [skillId]);
   return rowCount > 0;

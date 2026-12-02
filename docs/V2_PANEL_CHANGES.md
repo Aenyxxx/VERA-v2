@@ -378,7 +378,44 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 
 ### 51 — Job role templates and past postings in New vacancy (p14)
 
-**Current state**: `/admin/vacancies/new` opens an empty `VacancyForm` (`pages/admin/VacancyEdit.jsx:85`, max-w-5xl); defaults from `GET /api/admin/vacancies/defaults` (threshold, cap multiplier). No job role field, no templates.
+**Status: built (Dec 2, 2026)**, with the System Settings page shell (p8).
+- **Migration:** `20261206005000_v2_job_roles_templates.sql` (#20b, owner yes):
+  - `job_role` (name unique ignoring case);
+  - `vacancy_template` (unique name per role ignoring case, `section_weights` jsonb object, `usage_count`);
+  - `vacancy_template_skill` (ordered, named FK `vacancy_template_skill_skill_fk` restrict);
+  - `job_vacancy.job_role_id` (FK restrict, indexed; null for older rows) and `job_vacancy.created_from_template_id` (FK set null);
+  - RLS on, no policies. **No reapply columns** (52 adds them), no seed rows.
+- **System Settings** `/admin/settings` (p8 layout; HR and admin, A14). Nav: **last item, after Recruitment Reports** (owner; decision 34's "Reports is last" is now second-to-last).
+  - The tab bar has only **"Job roles and skills"**. 52 / 53 / 55 add their tabs; no placeholder tabs.
+  - **Job roles card:** table Job role · Templates · Vacancies · Status; Add job role; Rename; Deactivate / Activate. Each change asks first. No delete.
+  - **Vacancy templates card** (owner: templates are managed here; p14 "Manage templates" links to it): table Template · Job role · Skills · Used · Status; search; Add / Edit in a dialog; Deactivate / Activate.
+    - The dialog fields: Job role, Template name, Description, Key responsibilities, Experience requirement, Minimum education, weights A / B / C (must total 100), skills from the bank (the decision 50 picker).
+  - A **"Manage skills in the Skills Bank"** link.
+- **New vacancy = a chooser, then the form** (owner):
+  - **Step 1 (p14):** a **Templates** card with tabs:
+    - **Job role:** active templates of active roles: "Cashier · 2 skills", "Used 6 times".
+    - **Past postings:** up to 50 non-draft vacancies, newest first: "Cashier · Kabayan Mart, Oct 2026", "Past posting · Baliuag · 3 slots", "Closed Oct 30".
+    - Search and **Manage templates**.
+  - **Vacancy preview** with "From template / past posting: X", "N fields filled" and **"Autofilled · editable"** tags.
+    - Company: "Not in the template. Choose a company." Slots needed: "Enter for this vacancy."
+  - The step-1 buttons: **Start blank**, **Use this template** (or **Use this posting**) and **Continue to vacancy form**.
+  - **Step 2:** the existing vacancy form, filled. The company and slots are never filled. "Back to templates" returns to step 1. Save draft / Save and publish stay in step 2 (no Save draft on step 1).
+- **Job role on every vacancy:**
+  - The form has a required **Job role** select. A draft keeps a role deactivated later, shown as "(inactive)". It is locked after publishing, like the other requirements.
+  - Vacancy detail shows Job role ("—" for older vacancies).
+  - A template fills the job title with the role name (editable).
+- **"Save as a new template"** (form, new and draft) saves the form's role, description, responsibilities, experience, education, weights and skills under a name. It never saves the company, slots or screening settings.
+- **API:**
+  - `/api/admin/job-roles` (GET `?status`, POST, PATCH `/:id`, PATCH `/:id/status`);
+  - `/api/admin/vacancy-templates` (GET `?search&jobRoleId&status`, GET `/:id`, POST, PATCH `/:id`, PATCH `/:id/status`); the template schema has no company, slots or status keys, so they are dropped;
+  - `GET /api/admin/vacancies/past-postings?search`;
+  - `GET /api/admin/vacancies/:id/copy`: role (only while active), title, posting text, experience, education, weights and active skills; **never** company, slots, status or screening settings.
+  - The vacancy body gains `jobRoleId` (required: active, or the draft's own) and `createdFromTemplateId` (create only). The template must be active, and its `usage_count` goes up by 1 **in the same transaction**, right after the vacancy insert.
+  - Skills Bank: a skill used by a template cannot be deleted either ("used by N vacancies and M templates").
+- **`seed:demo`:** adds the job roles "Cashier" and "Store Crew" (insert-only, reused if present) and sets them on newly created demo vacancies. No demo templates.
+- **Algorithm:** none. A template only fills the form; matching and scoring read the vacancy.
+
+**Current state (before 51)**: `/admin/vacancies/new` opens an empty `VacancyForm` (`pages/admin/VacancyEdit.jsx:85`, max-w-5xl); defaults from `GET /api/admin/vacancies/defaults` (threshold, cap multiplier). No job role field, no templates.
 
 **Changes**
 - **New vacancy** page (p14): left **Templates** card with tabs **Job role** (templates: "Cashier · standard — Retail counter role, 5 skills — Used 6 times") and **Past postings** (the company's/all earlier vacancies, "Closed Oct 30"), search, **Manage templates**; right **Vacancy preview** with "Autofilled · editable" tags (Company is never in a template: "Not in the template. Choose a company."), Job role, Job title, Description, Required skills (bank chips), Reapply after (52), Minimum education, Competency weights, Slots needed ("Enter for this vacancy"); "Save my changes as a new template"; **Start blank**, **Use this template**, **Save draft**, **Continue to vacancy form**.
@@ -663,8 +700,8 @@ New dependencies to approve: `pytesseract`, `Pillow`, `python-docx` (svc) · `@d
 | 47 Vacancy cities + location prescreen + job filters | M | yes | 46, 51 |
 | 48 Profile photo — **built (Dec 2, 2026)** | S | yes (`20261205005000_v2_applicant_photo.sql`) | 49 |
 | 49 Confirm on every submit + declaration — **Part A and Part B built (Dec 2, 2026)** | M | uses 42's table (Part B) | 42 |
-| 50 Skills bank + alias mapping — **Part A built (Dec 2, 2026); Part B with 44** | L | yes (`20261206000000_v2_skills_bank.sql`; Part B in #20b) | — |
-| 51 Job roles, templates, past postings | M | yes | 50, 52 |
+| 50 Skills bank + alias mapping — **Part A built (Dec 2, 2026); Part B with 44** | L | yes (`20261206000000_v2_skills_bank.sql`; Part B in #20c) | — |
+| 51 Job roles, templates, past postings + System Settings shell — **built (Dec 2, 2026)**; reapply fields with 52 | M | yes (`20261206005000_v2_job_roles_templates.sql`) | 50, 52 |
 | 52 Reapply rules | M | yes | 51 |
 | 53 Google Calendar + Meet + settings | L | yes | 55, 49 |
 | 54 Editable competency profile | M | yes | 49 |
@@ -691,7 +728,8 @@ Each file needs the owner's yes before it is written; the owner applies it in th
 | 19c | `20261205006000_v2_applicant_address.sql` (**written Dec 2, 2026; owner yes**) | `applicant.province_code, city_code, barangay_code, barangay, zip_code` (ZIP check `^[0-9]{4}$`), index `applicant_city_code_idx` | Day 2 (46) |
 | 19d | `20261205010000_v2_applicant_data.sql` (planned; sorts after 19a–19c; the photo parts moved to 19b, the address parts to 19c) | enum `data_version_kind`; `applicant.current_data_version_id`; `employment_history`; `employment_gap_note`; `applicant_data_version` (+ v1 backfill); `application.data_version_id`; `resume_extraction.extraction_source, ocr_confidence`; bucket `resumes` mime types | Days 2–5 |
 | 20a | `20261206000000_v2_skills_bank.sql` (**written Dec 2, 2026; owner yes**) | `skill_category`, `skill`, `skill_alias`, `job_vacancy_skill` (decision 50 Part A; no seed rows, no `audit_log`) | Day 3 (50 Part A) |
-| 20b | `20261206010000_v2_vacancy_catalog.sql` (planned; renamed so it sorts after 20a) | `applicant_skill`, `unmapped_skill_term` (50 Part B); `job_role`, `vacancy_template`, `vacancy_template_skill`; `job_vacancy.job_role_id, created_from_template_id`; `job_vacancy_city`; enums `reapply_wait_unit`, `reapply_scope`, `reapply_counts_from`; `company_reapply_rule`; `job_vacancy.reapply_*` (6 columns, defaults = today's rule); `reapply_exception`; `competency_section.default_weight` (+ backfill A 30 / B 30 / C 40, A32); `competency_rating.competency_label` (+ backfill, then not null); `audit_log` (moved from #18); `system_setting` row `default_reapply_rule` (moved from #18) | Days 3–6 |
+| 20b | `20261206005000_v2_job_roles_templates.sql` (**written Dec 2, 2026; owner yes**) | `job_role`, `vacancy_template`, `vacancy_template_skill`; `job_vacancy.job_role_id, created_from_template_id` (decision 51; no reapply columns, no seed rows) | Day 3 (51) |
+| 20c | `20261206010000_v2_vacancy_catalog.sql` (planned; the rest of the old #20, sorts after 20b) | `applicant_skill`, `unmapped_skill_term` (50 Part B); `vacancy_template.reapply_*` (52); `job_vacancy_city`; enums `reapply_wait_unit`, `reapply_scope`, `reapply_counts_from`; `company_reapply_rule`; `job_vacancy.reapply_*` (6 columns, defaults = today's rule); `reapply_exception`; `competency_section.default_weight` (+ backfill A 30 / B 30 / C 40, A32); `competency_rating.competency_label` (+ backfill, then not null); `audit_log` (moved from #18); `system_setting` row `default_reapply_rule` (moved from #18) | Days 3–6 |
 | 21 | `20261208000000_v2_interviews.sql` | `google_calendar_connection`; `interview_schedule.calendar_event_id, meeting_link_source, calendar_synced_at, reminders_minutes`; `system_setting` rows `calendar_settings`, `interview_default_reminders` (moved from #18) (`saved_report` removed by the cut line, A24) | Day 7 |
 | 22 | `20261208010000_v2_client_accounts.sql` | `company_user`; `company.requires_client_approval`; enum `client_approval_status`; `job_vacancy.client_approval_status, client_approval_requested_at, client_approved_at, client_approved_by, client_rejection_reason` (needs #17 committed) | Day 8 |
 
@@ -705,7 +743,7 @@ Each day = one or more tasks (plan → approval → build → tests → lint →
 |---|---|---|
 | 1 | **Foundations**: 60 full width; 61 shell part (bottom tab bar, sheet variant of ConfirmDialog, `100dvh`); 49 shared `useConfirmedSubmit` + `DeclarationDialog` and the confirm on every existing form; 55 core (outbox in `notify()`, Gmail SMTP mailer via nodemailer (A7), worker, footer, templates seeded) | #18 |
 | 2 | 41 + 42 sign-up wizard, OTP, consent evidence (**built Dec 2, 2026**, with 49 Part B); 48 profile photo (**built Dec 2, 2026**); 46 PSGC address (data files + geo API + form; **built Dec 2, 2026**) | #19a, #19b, #19c (written), #19d |
-| 3 | 50 skills bank (+ MAT-06 mapping, import; **Part A built Dec 2, 2026**, MAT-06 with 44); 51 job roles + templates + past postings; settings page shell (tabs) | #20a (written), #20b |
+| 3 | 50 skills bank (+ MAT-06 mapping, import; **Part A built Dec 2, 2026**, MAT-06 with 44); 51 job roles + templates + past postings; settings page shell (tabs) (**built Dec 2, 2026**) | #20a, #20b (written), #20c |
 | 4 | 47 vacancy cities + RANK-01 location + applicant job filters; 52 reapply rules (RANK-06, settings tab, vacancy fields, early reapply) | — |
 | 5 | 43 svc multi-format extraction (EXT-05 OCR, EXT-06 DOCX) + capture check screen (OCR moves to Day 9 morning if the Tesseract setup slips, A24); 45 svc work-history extraction (EXT-07) | — |
 | 6 | 44 review extracted data, versions, diff, HR resume history, recompute before interview; 45 employment history page | — |

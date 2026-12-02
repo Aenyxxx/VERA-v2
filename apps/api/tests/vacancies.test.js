@@ -23,6 +23,10 @@ const { app } = await import("../src/app.js");
 const VACANCY_ID = "66666666-6666-4666-8666-666666666666";
 const COMPANY_ID = "55555555-5555-4555-8555-555555555555";
 const ITEM = "77777777-7777-4777-8777-777777777771";
+// Decision 51: the job role every new vacancy needs, and a template a vacancy can start from.
+const ROLE_ID = "44444444-4444-4444-8444-444444444441";
+const OTHER_ROLE = "44444444-4444-4444-8444-444444444442";
+const TEMPLATE_ID = "33333333-3333-4333-8333-333333333331";
 
 // Decision 50 Part A: the skills bank rows the form picks from (id → name); the vacancy text is written from the names.
 const skill = (n) => `88888888-8888-4888-8888-00000000000${n}`;
@@ -38,6 +42,7 @@ const REQUIRED_TEXT = "Cash handling\nPOS system operation\nCustomer service\nIs
 // docs/test-cases.md standard data: Cashier at Kabayan Mart
 const CASHIER = {
   companyId: COMPANY_ID,
+  jobRoleId: ROLE_ID,
   jobTitle: "Cashier",
   jobDescription: "Handles payments at the counter.",
   keyResponsibilities: "Process payments\nIssue receipts",
@@ -71,6 +76,10 @@ let endorsed; // endorsed applications of the vacancy (archive guard)
 let hired; // hired (Deployed) applications of the vacancy (unarchive target, decision 40-5)
 let inactive; // decision 50: deactivated skill ids
 let linked; // decision 50: skill ids already used by the vacancy
+let roles; // decision 51: job_role_id → { isActive }
+let vacancyRole; // decision 51: the vacancy's current job role (draft edit keeps an inactive one)
+let templates; // decision 51: vacancy_template_id → { isActive }
+let copyRow; // decision 51: findVacancyCopy row (null = unknown vacancy)
 
 /** findSkillsForVacancy, answered from BANK (same query through the pool on create and the client on edit). */
 const skillRows = (params) => ({
@@ -79,9 +88,21 @@ const skillRows = (params) => ({
     .map((id) => ({ skillId: id, name: BANK[id], isActive: !inactive.includes(id), linked: linked.includes(id) })),
 });
 
+/** findJobRoleForVacancy, answered from roles / vacancyRole. */
+const roleRows = (params) => ({
+  rows: roles[params[0]] ? [{ isActive: roles[params[0]].isActive, linked: params[1] === VACANCY_ID && vacancyRole === params[0] }] : [],
+});
+
 beforeEach(() => {
   inactive = [];
   linked = [];
+  roles = { [ROLE_ID]: { isActive: true }, [OTHER_ROLE]: { isActive: false } };
+  vacancyRole = null;
+  templates = { [TEMPLATE_ID]: { isActive: true } };
+  copyRow = {
+    jobRoleId: ROLE_ID, jobTitle: "Cashier", jobDescription: CASHIER.jobDescription, keyResponsibilities: CASHIER.keyResponsibilities,
+    experienceRequirement: CASHIER.experienceRequirement, minEducationLevel: "senior_high",
+  };
   vi.clearAllMocks();
   role = "hr";
   locked = { status: "draft", slotsNeeded: 2, applicationCap: 16, applicationCount: 0 };
@@ -92,6 +113,12 @@ beforeEach(() => {
     if (sql.includes("from public.user_account")) return { rows: [account({ role })] };
     poolQueries.push({ sql: sql.replace(/\s+/g, " ").trim(), params });
     if (sql.includes("where s.skill_id = any($1::uuid[])")) return skillRows(params);
+    if (sql.includes("from public.job_role r") && sql.includes("as linked")) return roleRows(params); // decision 51
+    if (sql.includes("from public.vacancy_template t") && sql.includes("where t.vacancy_template_id")) {
+      const t = templates[params[0]];
+      return { rows: t ? [{ templateId: params[0], isActive: t.isActive, sectionWeights: { A: 30, B: 30, C: 40 } }] : [] };
+    }
+    if (sql.includes('as "jobRoleId", v.job_title as "jobTitle"')) return { rows: copyRow ? [copyRow] : [] };
     if (sql.includes("from public.job_vacancy_skill j") && sql.includes("order by j.sort_order")) {
       return { rows: linked.map((id) => ({ skillId: id, name: BANK[id], isActive: !inactive.includes(id) })) };
     }
@@ -113,7 +140,7 @@ beforeEach(() => {
       };
     }
     if (sql.includes('as "applicationCount"') && sql.includes("where v.job_vacancy_id = $1")) {
-      return { rows: [{ vacancyId: VACANCY_ID, ...CASHIER, status: locked.status, companyName: "Kabayan Mart" }] };
+      return { rows: [{ vacancyId: VACANCY_ID, ...CASHIER, status: locked.status, companyName: "Kabayan Mart", jobRoleName: "Cashier", createdFromTemplateId: null }] };
     }
     if (sql.includes("count(*)::int as total")) return { rows: [{ total: 1 }] };
     if (sql.includes("group by v.job_vacancy_id")) {
@@ -132,6 +159,7 @@ beforeEach(() => {
   hired = 0;
   txClient.query.mockImplementation(async (sql, params) => {
     if (sql.includes("where s.skill_id = any($1::uuid[])")) return skillRows(params); // decision 50: draft edit
+    if (sql.includes("from public.job_role r") && sql.includes("as linked")) return roleRows(params); // decision 51: draft edit
     if (sql.includes('as "endorsed"')) return { rows: [{ endorsed }] }; // S15 archive guard (domain/closeOut.js)
     if (sql.includes('as "hired" from public.application')) return { rows: [{ hired }] }; // countHired (decision 40-5)
     if (sql.includes("for update")) return { rows: locked ? [locked] : [] };
@@ -240,7 +268,7 @@ describe("POST /api/admin/vacancies", () => {
     expect(insert.params).toEqual([
       COMPANY_ID, "Cashier", CASHIER.jobDescription, CASHIER.keyResponsibilities, REQUIRED_TEXT, // decision 50: from the bank
       CASHIER.experienceRequirement, 18, 35, "any", "senior_high", null, "Baliuag, Bulacan", "Full-time",
-      2, 16, 3, 40, 75, USER_ID,
+      2, 16, 3, 40, 75, ROLE_ID, null, USER_ID, // decision 51: job role, no template
     ]);
   });
 
@@ -516,8 +544,9 @@ describe("PATCH /api/admin/vacancies/:id", () => {
     const res = await as("patch", `/api/admin/vacancies/${VACANCY_ID}`).send({ ...CASHIER, passingScore: 80 });
     expect(res.status).toBe(200);
     const update = txSql().find((q) => q.sql.startsWith("update public.job_vacancy set company_id"));
-    expect(update.params.at(-1)).toBe(80);
-    expect(update.params).toHaveLength(19); // vacancy id + 18 fields, no min_years_experience (decision 11)
+    expect(update.params[18]).toBe(80);
+    expect(update.params).toHaveLength(20); // vacancy id + 18 fields + the job role (decision 51), no min_years_experience (decision 11)
+    expect(update.params.at(-1)).toBe(ROLE_ID);
     expect(update.sql).not.toMatch(/min_years/);
   });
 
@@ -646,5 +675,152 @@ describe("decision 50 Part A: required skills from the skills bank", () => {
     const res = await as("post", "/api/admin/vacancies").send(CASHIER);
     expect(res.status).toBe(422);
     expect(res.body.error.message).toBe("A chosen skill is not in the skills bank.");
+  });
+});
+
+describe("decision 51: job role, template and past postings", () => {
+  const usageSql = "update public.vacancy_template set usage_count = usage_count + 1 where vacancy_template_id = $1::uuid";
+
+  it("a new vacancy needs a job role (400 at jobRoleId, nothing written)", async () => {
+    const withoutRole = { ...CASHIER };
+    delete withoutRole.jobRoleId;
+    const res = await as("post", "/api/admin/vacancies").send(withoutRole);
+    expect(res.status).toBe(400);
+    expect(res.body.error.details).toContainEqual({ path: "jobRoleId", message: "Choose a job role" });
+    expect(withTransaction).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["an inactive job role", OTHER_ROLE],
+    ["an unknown job role", "44444444-4444-4444-8444-444444444449"],
+  ])("create with %s → 422 at jobRoleId, nothing written", async (_label, jobRoleId) => {
+    const res = await as("post", "/api/admin/vacancies").send({ ...CASHIER, jobRoleId });
+    expect(res.status).toBe(422);
+    expect(res.body.error.details).toEqual([{ path: "jobRoleId", message: "This job role is inactive or no longer exists." }]);
+    expect(withTransaction).not.toHaveBeenCalled();
+  });
+
+  it("blank start: job role written, no template, no usage update", async () => {
+    expect((await as("post", "/api/admin/vacancies").send(CASHIER)).status).toBe(201);
+    const [insert] = txSql();
+    expect(insert.sql).toContain("matching_threshold, passing_score, job_role_id, created_from_template_id, created_by");
+    expect(insert.params.slice(-3)).toEqual([ROLE_ID, null, USER_ID]);
+    expect(txSql().some((q) => q.sql.includes("usage_count"))).toBe(false);
+  });
+
+  it("from a template: created_from_template_id written and usage_count + 1 in the SAME transaction, right after the vacancy", async () => {
+    const res = await as("post", "/api/admin/vacancies").send({ ...CASHIER, createdFromTemplateId: TEMPLATE_ID });
+    expect(res.status).toBe(201);
+    expect(withTransaction).toHaveBeenCalledOnce();
+    const sql = txSql();
+    expect(sql[0].params.slice(-3)).toEqual([ROLE_ID, TEMPLATE_ID, USER_ID]);
+    expect(sql[1]).toEqual({ sql: usageSql, params: [TEMPLATE_ID] });
+    expect(sql.filter((q) => q.sql.includes("usage_count"))).toHaveLength(1);
+    expect(poolQueries.some((q) => q.sql.startsWith("update"))).toBe(false); // never written outside the transaction
+  });
+
+  it.each([
+    ["a deactivated template", () => (templates[TEMPLATE_ID].isActive = false)],
+    ["an unknown template", () => delete templates[TEMPLATE_ID]],
+  ])("create from %s → 422, nothing written", async (_label, arrange) => {
+    arrange();
+    const res = await as("post", "/api/admin/vacancies").send({ ...CASHIER, createdFromTemplateId: TEMPLATE_ID });
+    expect(res.status).toBe(422);
+    expect(res.body.error.details).toEqual([{ path: "createdFromTemplateId", message: "This template was deactivated or removed." }]);
+    expect(withTransaction).not.toHaveBeenCalled();
+  });
+
+  it("a template removed between the check and the save (FK) → the same 422", async () => {
+    txClient.query.mockImplementationOnce(async () => {
+      throw Object.assign(new Error("fk"), { code: "23503", constraint: "job_vacancy_template_fk" });
+    });
+    const res = await as("post", "/api/admin/vacancies").send({ ...CASHIER, createdFromTemplateId: TEMPLATE_ID });
+    expect(res.status).toBe(422);
+    expect(res.body.error.message).toBe("The template is no longer available. Start again from New vacancy.");
+  });
+
+  it("draft edit: writes the job role, never the template; keeps a role deactivated after it was chosen", async () => {
+    vacancyRole = OTHER_ROLE; // inactive, but already the vacancy's
+    const res = await as("patch", `/api/admin/vacancies/${VACANCY_ID}`).send({ ...CASHIER, jobRoleId: OTHER_ROLE, createdFromTemplateId: TEMPLATE_ID });
+    expect(res.status).toBe(200);
+    const sql = txSql();
+    expect(sql.find((q) => q.sql.includes("from public.job_role r")).params).toEqual([OTHER_ROLE, VACANCY_ID]); // after the lock
+    const update = sql.find((q) => q.sql.startsWith("update public.job_vacancy set company_id"));
+    expect(update.sql).toContain("job_role_id = $20");
+    expect(update.sql).not.toContain("created_from_template_id");
+    expect(update.params.at(-1)).toBe(OTHER_ROLE);
+    expect(sql.some((q) => q.sql.includes("usage_count"))).toBe(false);
+  });
+
+  it("draft edit: an inactive role the vacancy did NOT have → 422, nothing changed", async () => {
+    const res = await as("patch", `/api/admin/vacancies/${VACANCY_ID}`).send({ ...CASHIER, jobRoleId: OTHER_ROLE });
+    expect(res.status).toBe(422);
+    expect(txSql().some((q) => q.sql.startsWith("update public.job_vacancy set company_id"))).toBe(false);
+  });
+
+  it("after publishing the job role is locked like the other requirements", async () => {
+    locked.status = "open";
+    const res = await as("patch", `/api/admin/vacancies/${VACANCY_ID}`).send({ jobTitle: "Cashier", jobRoleId: ROLE_ID });
+    expect(res.status).toBe(422);
+    expect(res.body.error.details).toEqual([{ path: "jobRoleId", message: "Locked after publishing" }]);
+  });
+
+  it("GET returns the job role and the template it started from", async () => {
+    const res = await as("get", `/api/admin/vacancies/${VACANCY_ID}`);
+    expect(res.body.data).toMatchObject({ jobRoleId: ROLE_ID, jobRoleName: "Cashier", createdFromTemplateId: null });
+    const read = poolQueries.find((q) => q.sql.includes('as "applicationCount"') && q.sql.includes("where v.job_vacancy_id = $1"));
+    expect(read.sql).toContain("left join public.job_role jr on jr.job_role_id = v.job_role_id"); // null for older vacancies
+  });
+
+  it("past postings: earlier non-draft vacancies, newest first, at most 50 (not read as /:id)", async () => {
+    const res = await as("get", "/api/admin/vacancies/past-postings?search=kaba");
+    expect(res.status).toBe(200);
+    const q = poolQueries.find((p) => p.sql.includes("limit 50"));
+    expect(q.params).toEqual(["%kaba%", "draft"]);
+    expect(q.sql).toContain("where v.status <> $2::public.vacancy_status");
+    expect(q.sql).toContain("($1::text is null or v.job_title ilike $1 or c.company_name ilike $1)");
+    expect(q.sql).toContain("order by coalesce(v.posted_at, v.created_at) desc");
+    poolQueries = [];
+    await as("get", "/api/admin/vacancies/past-postings");
+    expect(poolQueries.find((p) => p.sql.includes("limit 50")).params).toEqual([null, "draft"]);
+  });
+
+  it("copy: only the role, title, posting text, experience, education, weights and ACTIVE skills; never company, slots or status", async () => {
+    linked.push(skill(2), skill(5), skill(1));
+    inactive.push(skill(5));
+    const res = await as("get", `/api/admin/vacancies/${VACANCY_ID}/copy`);
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({
+      ...copyRow,
+      sectionWeights: [
+        { sectionCode: "A", weight: 30 },
+        { sectionCode: "B", weight: 30 },
+        { sectionCode: "C", weight: 40 },
+      ],
+      skills: [
+        { skillId: skill(2), name: "POS system operation", isActive: true },
+        { skillId: skill(1), name: "Cash handling", isActive: true },
+      ],
+    });
+    for (const key of [
+      "companyId", "companyName", "slotsNeeded", "status", "applicationCap", "endorsementCount", "matchingThreshold",
+      "passingScore", "minAge", "maxAge", "minHeightCm", "deploymentLocation",
+    ]) {
+      expect(res.body.data).not.toHaveProperty(key);
+    }
+    const read = poolQueries.find((q) => q.sql.includes('as "jobRoleId", v.job_title as "jobTitle"'));
+    expect(read.sql).toContain('case when r.is_active then v.job_role_id end as "jobRoleId"'); // an inactive role is not copied
+    expect(read.sql).not.toMatch(/company|slots|status|application_cap|threshold|passing_score/);
+  });
+
+  it("copy of an unknown vacancy → 404", async () => {
+    copyRow = null;
+    expect((await as("get", `/api/admin/vacancies/${VACANCY_ID}/copy`)).status).toBe(404);
+  });
+
+  it("past postings and copy are for staff only (applicant 403)", async () => {
+    role = "applicant";
+    expect((await as("get", "/api/admin/vacancies/past-postings")).status).toBe(403);
+    expect((await as("get", `/api/admin/vacancies/${VACANCY_ID}/copy`)).status).toBe(403);
   });
 });

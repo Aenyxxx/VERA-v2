@@ -1,4 +1,4 @@
-// Recruitment Reports placeholder (decision 34): HR and admin nav item (last), sample tiles, the pipeline and
+// Recruitment Reports placeholder (decision 34): HR and admin nav item (just before System Settings, decision 51), sample tiles, the pipeline and
 // hiring-outcome charts, the vacancy performance table, and no API call. Owner change Oct 20: no "Preview: sample data"
 // banner and no "Coming soon"; Export PDF / Export Excel are enabled but do nothing. Decision 40-4: a Week / Month /
 // Year selector (Month by default) switches between three consistent sample sets.
@@ -36,16 +36,19 @@ beforeEach(() => {
 });
 
 describe("Recruitment Reports (decision 34)", () => {
-  it("is the last sidebar item for HR and for admin, at /admin/reports, inside the staff area", () => {
+  it("is the second-to-last sidebar item for HR and for admin (System Settings is last), at /admin/reports, inside the staff area", () => {
     for (const role of ["hr", "admin"]) {
       const nav = navFor(ADMIN_NAV, role);
-      expect(nav.at(-1)).toMatchObject({ label: "Recruitment Reports", to: "/admin/reports" });
+      // decision 51 (owner): System Settings is the last item, after Recruitment Reports
+      expect(nav.at(-1)).toMatchObject({ label: "System Settings", to: "/admin/settings" });
+      expect(nav.at(-2)).toMatchObject({ label: "Recruitment Reports", to: "/admin/reports" });
       expect(nav.filter((i) => i.to === "/admin/reports")).toHaveLength(1);
+      expect(nav.filter((i) => i.to === "/admin/settings")).toHaveLength(1);
     }
     // decision 50 Part A (A13): Skills Bank sits just before Reports for both; then Applicant Pool (HR) / User Management (admin)
-    for (const role of ["hr", "admin"]) expect(navFor(ADMIN_NAV, role).at(-2)).toMatchObject({ label: "Skills Bank", to: "/admin/skills" });
-    expect(navFor(ADMIN_NAV, "hr").at(-3).label).toBe("Applicant Pool");
-    expect(navFor(ADMIN_NAV, "admin").at(-3).label).toBe("User Management");
+    for (const role of ["hr", "admin"]) expect(navFor(ADMIN_NAV, role).at(-3)).toMatchObject({ label: "Skills Bank", to: "/admin/skills" });
+    expect(navFor(ADMIN_NAV, "hr").at(-4).label).toBe("Applicant Pool");
+    expect(navFor(ADMIN_NAV, "admin").at(-4).label).toBe("User Management");
 
     // the route sits under the staff guard (RequireRole STAFF_ROLES → AdminLayout), not the applicant area
     const paths = [];
@@ -57,6 +60,7 @@ describe("Recruitment Reports (decision 34)", () => {
       });
     walk(routes, false);
     expect(paths.filter(([p]) => p === "/admin/reports")).toEqual([["/admin/reports", true]]);
+    expect(paths.filter(([p]) => p === "/admin/settings")).toEqual([["/admin/settings", true]]); // decision 51: HR and admin
   });
 
   it("shows the sample tiles, both charts, and the vacancy table; no banner, no 'Coming soon'; no API call", () => {

@@ -2,14 +2,14 @@ import { EDUCATION_LEVELS, GENDER_REQUIREMENT, MAX_VACANCY_SKILLS, SECTION_CODES
 import { z } from "zod";
 
 const text = (label, max) => z.string().trim().min(1, `Enter the ${label}`).max(max);
-const optionalText = (max) =>
+export const optionalText = (max) =>
   z
     .string()
     .trim()
     .max(max)
     .nullish()
     .transform((value) => value || null);
-const optionalNumber = (schema) => schema.nullish().transform((value) => value ?? null);
+export const optionalNumber = (schema) => schema.nullish().transform((value) => value ?? null);
 
 /** Weights as numeric(5,2): add in cents so 33.33 + 33.33 + 33.34 is exactly 100. */
 export const weightTotal = (weights) => weights.reduce((sum, w) => sum + Math.round(w.weight * 100), 0) / 100;
@@ -17,23 +17,35 @@ export const weightTotal = (weights) => weights.reduce((sum, w) => sum + Math.ro
 // Interview rubric weights (FR-VAC-01, S9b): one weight per Competency Profile SECTION (A, B, C), in percent.
 // A section may be 0%. Total 0 (none set yet, draft only) or 100 — the DB trigger enforces the same rule at commit.
 // HR always rates all 15 items; the weights only decide how much each section counts (WSM-01).
-export const sectionWeightsSchema = z
-  .array(
-    z.object({
-      sectionCode: z.enum(SECTION_CODES, "Unknown section"),
-      weight: z.number().min(0, "Weight must be 0 or more").max(100, "Weight must be 100 or less"),
-    }),
-  )
-  .default([])
-  .superRefine((list, ctx) => {
-    if (new Set(list.map((w) => w.sectionCode)).size !== list.length) {
-      ctx.addIssue({ code: "custom", message: "Each section can be weighted once" });
-    }
-    const total = weightTotal(list);
-    if (total !== 0 && total !== 100) {
-      ctx.addIssue({ code: "custom", message: `Weights must total 100%; now ${total}%` });
-    }
-  });
+const weightsSchema = ({ allowNone }) =>
+  z
+    .array(
+      z.object({
+        sectionCode: z.enum(SECTION_CODES, "Unknown section"),
+        weight: z.number().min(0, "Weight must be 0 or more").max(100, "Weight must be 100 or less"),
+      }),
+      "Set the section weights",
+    )
+    .superRefine((list, ctx) => {
+      if (new Set(list.map((w) => w.sectionCode)).size !== list.length) {
+        ctx.addIssue({ code: "custom", message: "Each section can be weighted once" });
+      }
+      const total = weightTotal(list);
+      if (total !== 100 && !(allowNone && total === 0)) {
+        ctx.addIssue({ code: "custom", message: `Weights must total 100%; now ${total}%` });
+      }
+    });
+
+export const sectionWeightsSchema = weightsSchema({ allowNone: true }).default([]);
+/** Decision 51: a vacancy template's weights always total 100 (a template is a finished posting). */
+export const fullSectionWeightsSchema = weightsSchema({ allowNone: false });
+
+// Decision 50 Part A: the required skills are picked from the skills bank, in order (also a template's, decision 51).
+export const skillIdsSchema = z
+  .array(z.uuid("Choose a skill from the bank"), "Choose at least one skill")
+  .min(1, "Choose at least one skill")
+  .max(MAX_VACANCY_SKILLS, `At most ${MAX_VACANCY_SKILLS} skills`)
+  .refine((ids) => new Set(ids).size === ids.length, "Each skill can be chosen once");
 
 const postingFields = {
   jobTitle: text("job title", 150),
@@ -48,14 +60,14 @@ const postingFields = {
 export const vacancySchema = z
   .object({
     companyId: z.uuid("Select a company"),
+    // Decision 51: every new or edited draft vacancy has a job role (null only on vacancies made before 51).
+    jobRoleId: z.uuid("Choose a job role"),
+    // Decision 51: the template the form started from (create only; its usage_count goes up by 1).
+    createdFromTemplateId: z.uuid("Unknown template").nullish().transform((value) => value ?? null),
     ...postingFields,
-    // Decision 50 Part A: the required skills are picked from the skills bank, in order; the service writes
-    // job_vacancy.required_skills from their names (one per line), so the matching input is unchanged.
-    skillIds: z
-      .array(z.uuid("Choose a skill from the bank"), "Choose at least one skill")
-      .min(1, "Choose at least one skill")
-      .max(MAX_VACANCY_SKILLS, `At most ${MAX_VACANCY_SKILLS} skills`)
-      .refine((ids) => new Set(ids).size === ids.length, "Each skill can be chosen once"),
+    // Decision 50 Part A: the service writes job_vacancy.required_skills from the skills' names (one per line), so
+    // the matching input is unchanged.
+    skillIds: skillIdsSchema,
     // No minimum years (decision 11): an unknown minYearsExperience key from an old client is stripped by zod.
     experienceRequirement: optionalText(3000),
     minAge: optionalNumber(z.number().int().min(15, "Minimum age is 15").max(100)),
@@ -110,3 +122,6 @@ export const listVacanciesQuery = z.object({
 });
 
 export const vacancyIdParams = z.object({ id: z.uuid("Unknown vacancy") });
+
+// Decision 51 (p14): earlier vacancies to start a new one from.
+export const pastPostingsQuery = z.object({ search: z.string().trim().max(100).optional().default("") });

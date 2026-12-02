@@ -10,6 +10,7 @@ import { parseCsv } from "./csv.js";
 import {
   aliasesIn,
   categoryExists,
+  countSkillTemplates,
   countSkillVacancies,
   deleteAliases,
   deleteSkill,
@@ -168,14 +169,21 @@ export async function changeSkillStatus(skillId, { isActive }, userId) {
   return getSkill(skillId);
 }
 
-/** Only a skill no vacancy uses; otherwise 409 with the count (deactivate it instead). */
+const counted = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+/** Only a skill no vacancy and no template (decision 51) uses; otherwise 409 with the counts (deactivate it instead). */
 export async function removeSkill(skillId, userId) {
   await withTransaction(userId, async (client) => {
     await lockSkillsBank(client);
     if (!(await findSkill(skillId, client))) throw notFound("Skill not found.");
-    const used = await countSkillVacancies(client, skillId);
-    if (used > 0) {
-      throw conflict(`This skill is used by ${used} ${used === 1 ? "vacancy" : "vacancies"}. Deactivate it instead.`);
+    const vacancies = await countSkillVacancies(client, skillId);
+    const templates = await countSkillTemplates(client, skillId);
+    if (vacancies > 0 || templates > 0) {
+      const uses = [
+        vacancies > 0 && counted(vacancies, "vacancy", "vacancies"),
+        templates > 0 && counted(templates, "template", "templates"),
+      ].filter(Boolean);
+      throw conflict(`This skill is used by ${uses.join(" and ")}. Deactivate it instead.`);
     }
     await deleteSkill(client, skillId);
   });

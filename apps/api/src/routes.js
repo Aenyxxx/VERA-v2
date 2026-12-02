@@ -18,6 +18,7 @@ import { geoRouter } from "./modules/geo/geo.routes.js";
 import { healthRouter } from "./modules/health/health.routes.js";
 import { adminInterviewsRouter, applicantInterviewsRouter } from "./modules/interviews/interviews.routes.js";
 import { adminInvitationsRouter } from "./modules/invitations/invitations.routes.js";
+import { jobRolesRouter } from "./modules/job-roles/job-roles.routes.js";
 import { meRouter } from "./modules/me/me.routes.js";
 import { notificationsRouter } from "./modules/notifications/notifications.routes.js";
 import { adminPhotoRouter, applicantPhotoRouter } from "./modules/photos/photos.routes.js";
@@ -27,6 +28,7 @@ import { adminRematchRouter, applicantOffersRouter } from "./modules/rematch/rem
 import { resumesRouter } from "./modules/resumes/resumes.routes.js";
 import { screeningRouter } from "./modules/screening/screening.routes.js";
 import { skillCategoriesRouter, skillsRouter } from "./modules/skills/skills.routes.js";
+import { templatesRouter } from "./modules/templates/templates.routes.js";
 import { usersRouter } from "./modules/users/users.routes.js";
 import { vacanciesRouter } from "./modules/vacancies/vacancies.routes.js";
 
@@ -63,6 +65,8 @@ admin.use("/users", requireRole(ROLES.ADMIN), usersRouter); // User Management, 
 admin.use("/companies", companiesRouter);
 admin.use("/skills", skillsRouter); // decision 50 Part A: Skills Bank (HR and admin, A14)
 admin.use("/skill-categories", skillCategoriesRouter);
+admin.use("/job-roles", jobRolesRouter); // decision 51: Settings → Job roles and skills (HR and admin)
+admin.use("/vacancy-templates", templatesRouter); // decision 51: templates for New vacancy (p14)
 admin.use("/competencies", competenciesRouter);
 admin.use("/vacancies", vacanciesRouter);
 admin.use("/vacancies", adminRankingRouter); // /:id/ranking, /:id/notify (S15)

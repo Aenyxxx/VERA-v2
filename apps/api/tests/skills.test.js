@@ -21,7 +21,7 @@ const OPS = "c1c1c1c1-0000-4000-8000-000000000002"; // Operations
 const id = (n) => `5c5c5c5c-0000-4000-8000-00000000000${n}`;
 
 let role;
-let bank; // { categories: [{ categoryId, name }], skills: [{ skillId, name, categoryId, isActive, used }], aliases: [{ skillId, alias }] }
+let bank; // { categories: [{ categoryId, name }], skills: [{ skillId, name, categoryId, isActive, used, templates? }], aliases: [{ skillId, alias }] }
 let writes;
 let nextId;
 
@@ -83,6 +83,9 @@ async function answer(sql, params = []) {
   }
   if (q.startsWith("select count(*)::int as n from public.job_vacancy_skill")) {
     return { rows: [{ n: bank.skills.find((s) => s.skillId === params[0])?.used ?? 0 }] };
+  }
+  if (q.startsWith("select count(*)::int as n from public.vacancy_template_skill")) {
+    return { rows: [{ n: bank.skills.find((s) => s.skillId === params[0])?.templates ?? 0 }] }; // decision 51
   }
   if (q.startsWith('select s.skill_id as "skillId", s.name, c.name as "categoryName"')) {
     return { rows: bank.skills.map((s) => ({ skillId: s.skillId, name: s.name, categoryName: categoryName(s.categoryId) })) };
@@ -328,6 +331,17 @@ describe("status and delete", () => {
     expect(res.status).toBe(409);
     expect(res.body.error.message).toBe("This skill is used by 2 vacancies. Deactivate it instead.");
     expect(writes).toEqual(["lock"]);
+  });
+
+  it("decision 51: delete is refused while a vacancy template uses the skill (409 with both counts), nothing deleted", async () => {
+    bank.skills[1].templates = 1; // Customer service: no vacancy, one template
+    let res = await as("delete", `/api/admin/skills/${id(2)}`);
+    expect(res.status).toBe(409);
+    expect(res.body.error.message).toBe("This skill is used by 1 template. Deactivate it instead.");
+    bank.skills[0].templates = 3; // Cashiering: 2 vacancies and 3 templates
+    res = await as("delete", `/api/admin/skills/${id(1)}`);
+    expect(res.body.error.message).toBe("This skill is used by 2 vacancies and 3 templates. Deactivate it instead.");
+    expect(writes).toEqual(["lock", "lock"]);
   });
 
   it("an unused skill is deleted (204); its wording goes with it (on delete cascade)", async () => {

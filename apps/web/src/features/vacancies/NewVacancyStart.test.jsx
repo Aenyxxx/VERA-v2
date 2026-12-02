@@ -1,0 +1,229 @@
+// Decision 51 (p14): New vacancy, step 1 (templates, past postings, preview, Start blank) and step 2 (the vacancy form,
+// filled). Runs the real VacancyEdit page and VacancyForm against a mocked API. The company and slots are never filled.
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { createMemoryRouter, RouterProvider } from "react-router-dom";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/lib/apiClient", async (importOriginal) => ({
+  ...(await importOriginal()),
+  api: { list: vi.fn(), get: vi.fn(), post: vi.fn(), patch: vi.fn() },
+}));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
+const { api } = await import("@/lib/apiClient");
+const { default: VacancyEdit } = await import("@/pages/admin/VacancyEdit");
+
+const RUBRIC = [
+  { sectionCode: "A", sectionName: "Communication and Interpersonal Skills", items: [{ competencyId: "i1", competencyName: "Customer Relations" }] },
+  { sectionCode: "B", sectionName: "Personal Effectiveness Skills and Traits", items: [{ competencyId: "i2", competencyName: "Problem Solving" }] },
+  { sectionCode: "C", sectionName: "Job Specific Skills and Experience", items: [{ competencyId: "i3", competencyName: "Technical Skills" }] },
+];
+const ROLES = [
+  { jobRoleId: "r1", name: "Cashier", isActive: true },
+  { jobRoleId: "r2", name: "Store Crew", isActive: true },
+];
+const WEIGHTS = [
+  { sectionCode: "A", weight: 30 },
+  { sectionCode: "B", weight: 30 },
+  { sectionCode: "C", weight: 40 },
+];
+const TEMPLATES = [
+  {
+    templateId: "t1", name: "Cashier · standard", jobRoleId: "r1", jobRoleName: "Cashier", jobRoleActive: true,
+    jobDescription: "Handles payments at the counter.", skillCount: 2, usageCount: 6, isActive: true, sectionWeights: WEIGHTS,
+  },
+  // its role was deactivated: not offered
+  {
+    templateId: "t2", name: "Bagger · standard", jobRoleId: "r9", jobRoleName: "Bagger", jobRoleActive: false,
+    jobDescription: null, skillCount: 1, usageCount: 0, isActive: true, sectionWeights: WEIGHTS,
+  },
+];
+const TEMPLATE_DETAIL = {
+  ...TEMPLATES[0],
+  keyResponsibilities: "Process payments\nIssue receipts",
+  experienceRequirement: "Retail cashier experience",
+  minEducationLevel: "senior_high",
+  skills: [
+    { skillId: "s1", name: "Cash handling", isActive: true },
+    { skillId: "s9", name: "Old skill", isActive: false }, // inactive: not filled
+  ],
+};
+const POSTINGS = [
+  {
+    vacancyId: "v1", jobTitle: "Cashier", companyName: "Kabayan Mart", deploymentLocation: "Baliuag, Bulacan", slotsNeeded: 3,
+    status: "closed", postedAt: "2026-10-08T01:00:00.000Z", closedAt: "2026-10-30T02:00:00.000Z",
+  },
+];
+// GET /admin/vacancies/v1/copy: never a company, slots or status
+const COPY = {
+  jobRoleId: "r2", jobTitle: "Store Crew (Bocaue)", jobDescription: "Keeps the store stocked.", keyResponsibilities: "Stock shelves",
+  experienceRequirement: null, minEducationLevel: null, sectionWeights: [], skills: [{ skillId: "s2", name: "Shelf stocking", isActive: true }],
+};
+const BANK = [
+  { skillId: "s1", name: "Cash handling", categoryId: "c1", categoryName: "Retail" },
+  { skillId: "s2", name: "Shelf stocking", categoryId: "c1", categoryName: "Retail" },
+];
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  api.get.mockImplementation(async (path) => {
+    const url = new URL(path, "http://x");
+    const search = url.searchParams.get("search")?.toLowerCase() ?? "";
+    if (path === "/admin/vacancies/defaults") return { matchingThreshold: 40, capMultiplier: 8 };
+    if (path === "/admin/competencies") return RUBRIC;
+    if (path === "/admin/job-roles?status=active") return ROLES;
+    if (path === "/admin/skill-categories") return [{ categoryId: "c1", name: "Retail", skillCount: 2 }];
+    if (url.pathname === "/admin/vacancy-templates") return TEMPLATES.filter((t) => t.name.toLowerCase().includes(search));
+    if (path === "/admin/vacancy-templates/t1") return TEMPLATE_DETAIL;
+    if (url.pathname === "/admin/vacancies/past-postings") return POSTINGS.filter((p) => p.jobTitle.toLowerCase().includes(search));
+    if (path === "/admin/vacancies/v1/copy") return COPY;
+    throw new Error(`unexpected GET ${path}`);
+  });
+  api.list.mockImplementation(async (path) => {
+    if (path.startsWith("/admin/companies")) return { data: [{ companyId: "co-1", companyName: "Kabayan Mart" }], meta: {} };
+    if (path.startsWith("/admin/skills/options")) return { data: BANK, meta: { truncated: false } };
+    throw new Error(`unexpected list ${path}`);
+  });
+  api.post.mockImplementation(async (path, body) => ({ vacancyId: "new-1", ...body }));
+});
+
+function renderNew() {
+  const user = userEvent.setup({ delay: null });
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const router = createMemoryRouter(
+    [
+      { path: "/admin/vacancies/new", element: <VacancyEdit /> },
+      { path: "/admin/vacancies/:id", element: <p>Vacancy detail</p> },
+    ],
+    { initialEntries: ["/admin/vacancies/new"] },
+  );
+  render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  return { user, router };
+}
+
+async function set(user, label, value) {
+  const input = screen.getByLabelText(label);
+  await user.clear(input);
+  await user.click(input);
+  await user.paste(value);
+}
+
+describe("decision 51: New vacancy (p14)", () => {
+  it("lists the job role templates (one of an inactive role is hidden) and the past postings; Manage templates links to Settings", async () => {
+    const { user } = renderNew();
+    expect(await screen.findByRole("heading", { name: "New vacancy", level: 1 })).toBeInTheDocument();
+    const list = await screen.findByRole("list", { name: "Job role templates" });
+    const item = within(list).getByRole("button", { name: /Cashier · standard/ });
+    expect(item).toHaveTextContent("Cashier · 2 skills");
+    expect(item).toHaveTextContent("Used 6 times");
+    expect(within(list).queryByText(/Bagger/)).not.toBeInTheDocument();
+    expect(api.get).toHaveBeenCalledWith("/admin/vacancy-templates?search=&status=active");
+    expect(screen.getByRole("link", { name: "Manage templates" })).toHaveAttribute("href", "/admin/settings?tab=job-roles");
+    expect(screen.getByRole("button", { name: "Use this template" })).toBeDisabled();
+    expect(screen.getByText(/Choose a template or a past posting to see what it fills/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "Past postings" }));
+    const postings = await screen.findByRole("list", { name: "Past postings" });
+    const posting = within(postings).getByRole("button", { name: /Cashier · Kabayan Mart, Oct 2026/ });
+    expect(posting).toHaveTextContent("Past posting · Baliuag, Bulacan · 3 slots");
+    expect(posting).toHaveTextContent("Closed Oct 30");
+
+    await user.type(screen.getByRole("searchbox", { name: "Search past postings" }), "crew");
+    expect(await screen.findByText("No earlier vacancy matches \"crew\".")).toBeInTheDocument();
+    expect(api.get).toHaveBeenCalledWith("/admin/vacancies/past-postings?search=crew");
+  });
+
+  it("preview: what the template fills, tagged Autofilled · editable; the company and slots are never filled", async () => {
+    const { user } = renderNew();
+    await user.click(await screen.findByRole("button", { name: /Cashier · standard/ }));
+    expect(screen.getByRole("button", { name: /Cashier · standard/ })).toHaveAttribute("aria-pressed", "true");
+    expect(await screen.findByText("From template: Cashier · standard")).toBeInTheDocument();
+    // role, title, description, responsibilities, skills, experience, education, weights
+    expect(screen.getByText("8 fields filled")).toBeInTheDocument();
+    expect(screen.getAllByText("Autofilled · editable")).toHaveLength(8);
+    expect(screen.getByText("Not in the template. Choose a company.")).toBeInTheDocument();
+    expect(screen.getByText("Enter for this vacancy.")).toBeInTheDocument();
+    expect(screen.getByText("Cash handling")).toBeInTheDocument();
+    expect(screen.queryByText(/Old skill/)).not.toBeInTheDocument(); // an inactive skill is not filled
+    expect(screen.getByText("A 30% · B 30% · C 40%")).toBeInTheDocument();
+  });
+
+  it("Use this template fills the form (company empty, slots at the default); the saved vacancy carries createdFromTemplateId", async () => {
+    const { user, router } = renderNew();
+    await user.click(await screen.findByRole("button", { name: /Cashier · standard/ }));
+    await screen.findByText("From template: Cashier · standard");
+    await user.click(screen.getByRole("button", { name: "Use this template" }));
+
+    expect(await screen.findByRole("heading", { name: "Create job vacancy", level: 1 })).toBeInTheDocument();
+    expect(screen.getByLabelText("Company")).toHaveValue("");
+    expect(screen.getByLabelText("Slots needed")).toHaveValue(1);
+    expect(screen.getByLabelText("Job role")).toHaveValue("r1");
+    expect(screen.getByLabelText("Job title")).toHaveValue("Cashier");
+    expect(screen.getByLabelText("Description")).toHaveValue("Handles payments at the counter.");
+    expect(screen.getByLabelText("Key responsibilities")).toHaveValue("Process payments\nIssue receipts");
+    expect(screen.getByLabelText("Experience requirement (optional)")).toHaveValue("Retail cashier experience");
+    expect(screen.getByLabelText("Minimum education (optional)")).toHaveValue("senior_high");
+    expect(screen.getByLabelText("A. Communication and Interpersonal Skills")).toHaveValue(30);
+    expect(screen.getByLabelText("C. Job Specific Skills and Experience")).toHaveValue(40);
+    expect(within(screen.getByRole("list", { name: "Chosen skills" })).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "Cash handling",
+    ]);
+
+    await user.selectOptions(screen.getByLabelText("Company"), "co-1");
+    await set(user, "Passing score (%)", "75");
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/admin/vacancies", expect.anything()));
+    const payload = api.post.mock.calls.find(([path]) => path === "/admin/vacancies")[1];
+    expect(payload).toMatchObject({
+      companyId: "co-1",
+      jobRoleId: "r1",
+      createdFromTemplateId: "t1",
+      skillIds: ["s1"],
+      slotsNeeded: 1,
+      minEducationLevel: "senior_high",
+      sectionWeights: WEIGHTS,
+    });
+    await waitFor(() => expect(router.state.location.pathname).toBe("/admin/vacancies/new-1"));
+  });
+
+  it("a past posting copies its fields but never the company or slots, and is not a template (no createdFromTemplateId)", async () => {
+    const { user } = renderNew();
+    await user.click(await screen.findByRole("tab", { name: "Past postings" }));
+    await user.click(await screen.findByRole("button", { name: /Cashier · Kabayan Mart/ }));
+    expect(await screen.findByText("From past posting: Cashier")).toBeInTheDocument();
+    expect(screen.getByText("Not copied. Choose a company.")).toBeInTheDocument();
+    expect(screen.getByText("5 fields filled")).toBeInTheDocument(); // role, title, description, responsibilities, skills
+    expect(api.get).toHaveBeenCalledWith("/admin/vacancies/v1/copy");
+
+    await user.click(screen.getByRole("button", { name: "Continue to vacancy form" }));
+    expect(await screen.findByLabelText("Job title")).toHaveValue("Store Crew (Bocaue)");
+    expect(screen.getByLabelText("Company")).toHaveValue(""); // never Kabayan Mart
+    expect(screen.getByLabelText("Slots needed")).toHaveValue(1); // never the posting's 3
+    expect(screen.getByLabelText("Job role")).toHaveValue("r2");
+
+    await user.selectOptions(screen.getByLabelText("Company"), "co-1");
+    await set(user, "Passing score (%)", "75");
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/admin/vacancies", expect.anything()));
+    const payload = api.post.mock.calls.find(([path]) => path === "/admin/vacancies")[1];
+    expect(payload).not.toHaveProperty("createdFromTemplateId");
+    expect(payload).toMatchObject({ jobRoleId: "r2", skillIds: ["s2"], sectionWeights: [] });
+  });
+
+  it("Start blank opens an empty form; Back to templates returns to the choice", async () => {
+    const { user } = renderNew();
+    await user.click(await screen.findByRole("button", { name: "Start blank" }));
+    expect(await screen.findByRole("heading", { name: "Create job vacancy", level: 1 })).toBeInTheDocument();
+    expect(screen.getByLabelText("Job role")).toHaveValue("");
+    expect(screen.getByLabelText("Job title")).toHaveValue("");
+    expect(screen.queryByRole("list", { name: "Chosen skills" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Back to templates" }));
+    expect(await screen.findByRole("heading", { name: "New vacancy", level: 1 })).toBeInTheDocument();
+  });
+});

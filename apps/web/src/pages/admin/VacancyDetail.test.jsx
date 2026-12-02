@@ -505,3 +505,19 @@ describe("decision 50 Part A: required skills on the Details tab", () => {
     expect(screen.queryByRole("list", { name: "Required skills" })).not.toBeInTheDocument();
   });
 });
+
+describe("decision 51: job role on the Details tab", () => {
+  it("shows the job role, or a dash for a vacancy made before job roles", async () => {
+    api.get.mockResolvedValue({ ...DETAIL, jobRoleId: "r1", jobRoleName: "Cashier" });
+    renderAt("/admin/vacancies/v1");
+    const role = (await screen.findByText("Job role")).closest("div");
+    expect(within(role).getByRole("definition")).toHaveTextContent("Cashier");
+  });
+
+  it("a vacancy without a role shows a dash", async () => {
+    api.get.mockResolvedValue({ ...DETAIL, jobRoleId: null, jobRoleName: null });
+    renderAt("/admin/vacancies/v1");
+    const role = (await screen.findByText("Job role")).closest("div");
+    expect(within(role).getByRole("definition")).toHaveTextContent("—");
+  });
+});

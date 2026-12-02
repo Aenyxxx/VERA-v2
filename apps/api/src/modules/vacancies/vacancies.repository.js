@@ -26,7 +26,8 @@ const VACANCY_COLUMNS = `
   v.application_cap as "applicationCap", v.endorsement_count as "endorsementCount",
   v.matching_threshold::float as "matchingThreshold", v.passing_score::float as "passingScore",
   v.status, v.posted_at as "postedAt", v.closed_at as "closedAt", v.created_at as "createdAt",
-  v.updated_at as "updatedAt"`;
+  v.updated_at as "updatedAt", v.job_role_id as "jobRoleId", jr.name as "jobRoleName",
+  v.created_from_template_id as "createdFromTemplateId"`;
 
 /** system_setting values used as form defaults (rule 10: settings live in the DB, not in code). */
 export async function findVacancyDefaults(db = pool) {
@@ -92,6 +93,7 @@ export async function findVacancy(vacancyId, db = pool) {
             ${QUALIFIED_COUNT} as "applicationCount"
        from public.job_vacancy v
        join public.company c on c.company_id = v.company_id
+       left join public.job_role jr on jr.job_role_id = v.job_role_id
       where v.job_vacancy_id = $1`,
     [vacancyId, NOT_COUNTED_FOR_CAP],
   );
@@ -137,25 +139,28 @@ const FULL_PARAMS = (v) => [
   v.companyId, v.jobTitle, v.jobDescription, v.keyResponsibilities, v.requiredSkills, v.experienceRequirement,
   v.minAge, v.maxAge, v.genderRequirement, v.minEducationLevel, v.minHeightCm,
   v.deploymentLocation, v.employmentType, v.slotsNeeded, v.applicationCap, v.endorsementCount,
-  v.matchingThreshold, v.passingScore,
+  v.matchingThreshold, v.passingScore, v.jobRoleId,
 ];
 
-/** New vacancies always start as drafts (status default). Returns job_vacancy_id. */
+/**
+ * New vacancies always start as drafts (status default). Returns job_vacancy_id. Decision 51: with the job role and
+ * the template it started from (null = blank or a past posting).
+ */
 export async function insertVacancy(client, v, createdBy) {
   const { rows } = await client.query(
     `insert into public.job_vacancy
        (company_id, job_title, job_description, key_responsibilities, required_skills, experience_requirement,
         min_age, max_age, gender_requirement, min_education_level, min_height_cm,
         deployment_location, employment_type, slots_needed, application_cap, endorsement_count,
-        matching_threshold, passing_score, created_by)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+        matching_threshold, passing_score, job_role_id, created_from_template_id, created_by)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
      returning job_vacancy_id as "vacancyId"`,
-    [...FULL_PARAMS(v), createdBy],
+    [...FULL_PARAMS(v), v.createdFromTemplateId ?? null, createdBy],
   );
   return rows[0].vacancyId;
 }
 
-/** Draft edit: every field. */
+/** Draft edit: every field (decision 51: the job role too; never the template it started from). */
 export async function updateVacancyFull(client, vacancyId, v) {
   await client.query(
     `update public.job_vacancy
@@ -163,7 +168,7 @@ export async function updateVacancyFull(client, vacancyId, v) {
             required_skills = $6, experience_requirement = $7, min_age = $8,
             max_age = $9, gender_requirement = $10, min_education_level = $11, min_height_cm = $12,
             deployment_location = $13, employment_type = $14, slots_needed = $15, application_cap = $16,
-            endorsement_count = $17, matching_threshold = $18, passing_score = $19
+            endorsement_count = $17, matching_threshold = $18, passing_score = $19, job_role_id = $20
       where job_vacancy_id = $1`,
     [vacancyId, ...FULL_PARAMS(v)],
   );
@@ -255,4 +260,57 @@ export async function setVacancyStatus(client, vacancyId, status, { posted = fal
       where job_vacancy_id = $1`,
     [vacancyId, status, posted, closed],
   );
+}
+
+/**
+ * Decision 51: the chosen job role, whether it is active, and whether this vacancy already has it (a draft keeps a role
+ * deactivated after it was chosen). Null when the role does not exist.
+ */
+export async function findJobRoleForVacancy(db, jobRoleId, vacancyId = null) {
+  const { rows } = await db.query(
+    `select r.is_active as "isActive",
+            exists (select 1 from public.job_vacancy v
+                     where v.job_vacancy_id = $2::uuid and v.job_role_id = r.job_role_id) as linked
+       from public.job_role r
+      where r.job_role_id = $1::uuid`,
+    [jobRoleId, vacancyId],
+  );
+  return rows[0] ?? null;
+}
+
+/**
+ * Decision 51 (p14 "Past postings"): up to 50 earlier (non-draft) vacancies, newest first, whose title or company
+ * contains the search. For HR's list only: the copy (findVacancyCopy) never carries the company, slots or status.
+ */
+export async function listPastPostings({ search, draftStatus }, db = pool) {
+  const { rows } = await db.query(
+    `select v.job_vacancy_id as "vacancyId", v.job_title as "jobTitle", c.company_name as "companyName",
+            v.deployment_location as "deploymentLocation", v.slots_needed as "slotsNeeded", v.status,
+            v.posted_at as "postedAt", v.closed_at as "closedAt"
+       from public.job_vacancy v
+       join public.company c on c.company_id = v.company_id
+      where v.status <> $2::public.vacancy_status
+        and ($1::text is null or v.job_title ilike $1 or c.company_name ilike $1)
+      order by coalesce(v.posted_at, v.created_at) desc
+      limit 50`,
+    [search ? `%${escapeLike(search)}%` : null, draftStatus],
+  );
+  return rows;
+}
+
+/**
+ * Decision 51: what a past posting copies into a new vacancy: the job role (only while active), title, posting text,
+ * experience and minimum education. Never the company, slots, status or any screening setting.
+ */
+export async function findVacancyCopy(vacancyId, db = pool) {
+  const { rows } = await db.query(
+    `select case when r.is_active then v.job_role_id end as "jobRoleId", v.job_title as "jobTitle",
+            v.job_description as "jobDescription", v.key_responsibilities as "keyResponsibilities",
+            v.experience_requirement as "experienceRequirement", v.min_education_level as "minEducationLevel"
+       from public.job_vacancy v
+       left join public.job_role r on r.job_role_id = v.job_role_id
+      where v.job_vacancy_id = $1::uuid`,
+    [vacancyId],
+  );
+  return rows[0] ?? null;
 }

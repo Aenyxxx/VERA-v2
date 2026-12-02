@@ -44,6 +44,7 @@ const postingFields = {
 export const vacancyFormSchema = z
   .object({
     companyId: z.string().min(1, "Select a company"),
+    jobRoleId: z.string().min(1, "Choose a job role"), // decision 51
     ...postingFields,
     // decision 50 Part A: picked from the skills bank (the API writes required_skills from the names)
     skillIds: z
@@ -93,7 +94,6 @@ export const publishedFormSchema = (currentCap) =>
       message: `The cap can only be raised (now ${currentCap})`,
     });
 
-/** Form values (strings) → API payload. */
 /** Form values (strings) → API payload. All 3 sections are sent once any weight is set (empty = 0%). */
 export function toPayload({ weights, ...values }) {
   const anySet = SECTION_CODES.some((code) => (weights[code] ?? "") !== "");
@@ -111,6 +111,7 @@ const str = (value) => (value === null || value === undefined ? "" : String(valu
 export function newVacancyValues({ matchingThreshold, capMultiplier }) {
   return {
     companyId: "",
+    jobRoleId: "",
     jobTitle: "",
     jobDescription: "",
     keyResponsibilities: "",
@@ -142,3 +143,46 @@ export function toFormValues(vacancy) {
 }
 
 export const POSTING_FIELDS = Object.keys(postingFields);
+
+const weightValues = (sectionWeights) =>
+  Object.fromEntries(SECTION_CODES.map((code) => [code, str(sectionWeights.find((w) => w.sectionCode === code)?.weight)]));
+
+/**
+ * Decision 51 (p14): a new vacancy's form values from what New vacancy chose: a template or a past posting
+ * ({ jobRoleId, jobTitle, jobDescription, keyResponsibilities, experienceRequirement, minEducationLevel,
+ * sectionWeights, skills }), or nothing (Start blank). The company and slots are never filled: HR sets them.
+ */
+export function startValues(defaults, start) {
+  const values = newVacancyValues(defaults);
+  if (!start) return values;
+  return {
+    ...values,
+    jobRoleId: str(start.jobRoleId),
+    jobTitle: str(start.jobTitle),
+    jobDescription: str(start.jobDescription),
+    keyResponsibilities: str(start.keyResponsibilities),
+    experienceRequirement: str(start.experienceRequirement),
+    minEducationLevel: str(start.minEducationLevel),
+    skillIds: (start.skills ?? []).map((s) => s.skillId),
+    weights: start.sectionWeights?.length ? weightValues(start.sectionWeights) : values.weights,
+  };
+}
+
+/**
+ * Decision 51: "Save my changes as a new template": the form's role, posting text, experience, education, weights
+ * and skills. Never the company, slots or any screening setting.
+ */
+export function toTemplateBody(values, name) {
+  const { sectionWeights } = toPayload({ weights: values.weights });
+  const text = (value) => value.trim() || null;
+  return {
+    jobRoleId: values.jobRoleId,
+    name: name.trim(),
+    jobDescription: text(values.jobDescription),
+    keyResponsibilities: text(values.keyResponsibilities),
+    experienceRequirement: text(values.experienceRequirement),
+    minEducationLevel: values.minEducationLevel || null,
+    sectionWeights,
+    skillIds: values.skillIds,
+  };
+}

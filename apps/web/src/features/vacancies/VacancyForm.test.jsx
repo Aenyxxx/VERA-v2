@@ -48,6 +48,10 @@ const A = "A. Communication and Interpersonal Skills";
 const B = "B. Personal Effectiveness Skills and Traits";
 const C = "C. Job Specific Skills and Experience";
 const COMPANIES = [{ companyId: "co-1", companyName: "Kabayan Mart" }];
+const ROLES = [
+  { jobRoleId: "r1", name: "Cashier" },
+  { jobRoleId: "r2", name: "Store Crew" },
+]; // decision 51: the active job roles
 const DEFAULTS = { matchingThreshold: 40, capMultiplier: 8 };
 
 function renderForm(props = {}) {
@@ -57,7 +61,7 @@ function renderForm(props = {}) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
-      <VacancyForm mode="new" defaults={DEFAULTS} rubric={RUBRIC} companies={COMPANIES} onSubmit={onSubmit} {...props} />
+      <VacancyForm mode="new" defaults={DEFAULTS} rubric={RUBRIC} companies={COMPANIES} jobRoles={ROLES} onSubmit={onSubmit} {...props} />
     </QueryClientProvider>,
   );
   return { user, onSubmit };
@@ -80,6 +84,7 @@ async function set(user, label, value) {
 
 async function fillCashier(user, { c = "40" } = {}) {
   await user.selectOptions(screen.getByLabelText("Company"), "co-1");
+  await user.selectOptions(screen.getByLabelText("Job role"), "r1"); // decision 51
   await set(user, "Job title", "Cashier");
   await set(user, "Description", "Handles payments at the counter.");
   await set(user, "Key responsibilities", "Process payments");
@@ -173,6 +178,7 @@ describe("VacancyForm", () => {
     expect(options).toEqual({ publish: true });
     expect(payload).toMatchObject({
       companyId: "co-1",
+      jobRoleId: "r1", // decision 51
       jobTitle: "Cashier",
       slotsNeeded: 2,
       applicationCap: 16,
@@ -393,7 +399,7 @@ describe("VacancyForm", () => {
     it("a linked draft starts with its skills chosen, in order (an inactive one is kept and marked)", async () => {
       const vacancy = {
         companyId: "co-1", jobTitle: "Cashier", jobDescription: "x", keyResponsibilities: "x", deploymentLocation: "",
-        employmentType: "", requiredSkills: "POS system operation\nOld skill", skillsLinked: true,
+        employmentType: "", requiredSkills: "POS system operation\nOld skill", skillsLinked: true, jobRoleId: "r1", jobRoleName: "Cashier",
         skills: [{ skillId: "s2", name: "POS system operation", isActive: true }, { skillId: "s9", name: "Old skill", isActive: false }],
         experienceRequirement: null, minAge: null, maxAge: null, genderRequirement: "any", minEducationLevel: null,
         minHeightCm: null, slotsNeeded: 2, applicationCap: 16, endorsementCount: 3, matchingThreshold: 40, passingScore: 75,
@@ -422,5 +428,89 @@ describe("VacancyForm", () => {
       expect(await within(screen.getByRole("list", { name: "Chosen skills" })).findByText("Barcode scanning")).toBeInTheDocument();
       expect(onSubmit).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe("decision 51: job role and Save as a new template", () => {
+  const DRAFT = {
+    companyId: "co-1", jobRoleId: "r9", jobRoleName: "Bagger", jobTitle: "Bagger", jobDescription: "x", keyResponsibilities: "x",
+    deploymentLocation: "", employmentType: "", requiredSkills: "Cash handling", skillsLinked: true,
+    skills: [{ skillId: "s1", name: "Cash handling", isActive: true }], experienceRequirement: null, minAge: null, maxAge: null,
+    genderRequirement: "any", minEducationLevel: null, minHeightCm: null, slotsNeeded: 2, applicationCap: 16, endorsementCount: 3,
+    matchingThreshold: 40, passingScore: 75, sectionWeights: [],
+  };
+
+  it("the job role is required: the error shows at the select and nothing is sent", async () => {
+    const { user, onSubmit } = renderForm();
+    await fillCashier(user);
+    await user.selectOptions(screen.getByLabelText("Job role"), "");
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    expect(await screen.findByText("Choose a job role")).toBeInTheDocument();
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(within(screen.getByLabelText("Job role")).getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Select a job role",
+      "Cashier",
+      "Store Crew",
+    ]);
+  });
+
+  it("a draft keeps its role when it was deactivated later (shown as inactive); published = the role is locked", () => {
+    renderForm({ mode: "draft", vacancy: DRAFT });
+    expect(screen.getByLabelText("Job role")).toHaveValue("r9");
+    expect(screen.getByRole("option", { name: "Bagger (inactive)" })).toBeInTheDocument();
+  });
+
+  it("published: the role select is disabled and no Save as a new template", () => {
+    renderForm({ mode: "published", vacancy: { ...DRAFT, sectionWeights: RUBRIC.map((s) => ({ sectionCode: s.sectionCode, weight: 0 })) } });
+    expect(screen.getByLabelText("Job role")).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Save as a new template" })).not.toBeInTheDocument();
+  });
+
+  it("Save as a new template saves the role, text, education, weights and skills; never the company or slots; the vacancy is not submitted", async () => {
+    api.post.mockResolvedValue({ templateId: "t9", name: "Cashier · standard" });
+    const { user, onSubmit } = renderForm();
+    await fillCashier(user);
+    await user.selectOptions(screen.getByLabelText("Minimum education (optional)"), "senior_high");
+    await user.click(screen.getByRole("button", { name: "Save as a new template" }));
+    const dialog = await screen.findByRole("dialog", { name: "Save as a new template?" });
+    expect(dialog).toHaveTextContent("The company and slots are never saved.");
+    expect(within(dialog).getByRole("button", { name: "Save template" })).toBeDisabled(); // a name first
+    await user.type(within(dialog).getByLabelText("Template name"), "Cashier · standard");
+    await user.click(within(dialog).getByRole("button", { name: "Save template" }));
+
+    await waitFor(() => expect(api.post).toHaveBeenCalledOnce());
+    const [path, body] = api.post.mock.calls[0];
+    expect(path).toBe("/admin/vacancy-templates");
+    expect(body).toEqual({
+      jobRoleId: "r1",
+      name: "Cashier · standard",
+      jobDescription: "Handles payments at the counter.",
+      keyResponsibilities: "Process payments",
+      experienceRequirement: null,
+      minEducationLevel: "senior_high",
+      sectionWeights: [
+        { sectionCode: "A", weight: 30 },
+        { sectionCode: "B", weight: 30 },
+        { sectionCode: "C", weight: 40 },
+      ],
+      skillIds: ["s1", "s2"],
+    });
+    for (const key of ["companyId", "slotsNeeded", "applicationCap", "passingScore", "status"]) expect(body).not.toHaveProperty(key);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Company")).toHaveValue("co-1"); // the form is untouched
+  });
+
+  it("Save as a new template shows the API's reason in the dialog (e.g. weights not 100)", async () => {
+    const { ApiError } = await import("@/lib/apiClient");
+    api.post.mockRejectedValue(
+      new ApiError(400, "VALIDATION_ERROR", "Invalid request", [{ path: "sectionWeights", message: "Weights must total 100%; now 0%" }]),
+    );
+    const { user } = renderForm();
+    await user.click(screen.getByRole("button", { name: "Save as a new template" }));
+    const dialog = await screen.findByRole("dialog", { name: "Save as a new template?" });
+    await user.type(within(dialog).getByLabelText("Template name"), "Draft template");
+    await user.click(within(dialog).getByRole("button", { name: "Save template" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Weights must total 100%; now 0%");
   });
 });

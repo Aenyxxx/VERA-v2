@@ -55,6 +55,7 @@ function Details({ v }) {
       <div className="flex min-w-0 flex-col gap-6 xl:col-span-2">
         <Panel title="Position" icon={BriefcaseBusiness}>
           <Item label="Company">{v.companyName}</Item>
+          <Item label="Job role">{v.jobRoleName}</Item>
           <Item label="Deployment location">{v.deploymentLocation}</Item>
           <Item label="Employment type">{v.employmentType}</Item>
           <Item label="Posted">{v.postedAt && formatDateTime(v.postedAt)}</Item>
