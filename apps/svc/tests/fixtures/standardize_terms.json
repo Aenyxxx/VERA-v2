@@ -1,0 +1,14 @@
+{
+  "_about": "Decision 50 Part B: svc EXT-02 standardize_text and @vera/shared standardizeText must agree (tests/test_standardize_terms.py and apps/api/tests/skillMapping.test.js).",
+  "cases": [
+    { "text": "node js", "out": "Node.js" },
+    { "text": "NodeJS developer", "out": "Node.js developer" },
+    { "text": "Point of Sale terminal", "out": "POS terminal" },
+    { "text": "point-of-sale system", "out": "POS system" },
+    { "text": "javascript, python", "out": "JavaScript, Python" },
+    { "text": "ReactJS", "out": "React.js" },
+    { "text": "pythonic code", "out": "pythonic code" },
+    { "text": "Cash handling", "out": "Cash handling" },
+    { "text": "", "out": "" }
+  ]
+}

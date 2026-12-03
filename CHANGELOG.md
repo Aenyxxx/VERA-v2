@@ -16,6 +16,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`f119a32` in this repository's history, Oct 27, 2026). Everything from **[Unreleased]** below downward is v1; v2 changes go in this section.
 
 ### Database
+- Decision 50 Part B (v2, Dec 3, 2026; owner yes): migration `20261206012000_v2_applicant_skills.sql` (#20e Part B).
+  - `applicant_skill` (applicant, skill, data version; the latest skill-mapping version).
+  - `unmapped_skill_term` (normalized term, display, occurrences, status new / mapped / ignored, mapped skill, first / last seen).
+  - RLS on, no policies. No backfill (never retroactive).
+  - **Not yet applied:** the owner runs it before starting the new API code.
 - Decision 44 (v2, Dec 3, 2026; owner yes): migration `20261206011000_v2_applicant_data_versions.sql` (the rest of #19d).
   - **Schema:** enum `data_version_kind`; table `applicant_data_version` (snapshot, match_sections, changed_fields; unique per applicant + number; RLS on, no policies); `applicant.current_data_version_id`; `application.data_version_id`.
   - **FKs:** NO ACTION instead of RESTRICT (owner), checked at statement end.
@@ -83,6 +88,10 @@ v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`
   - ERD: entity `email_template`, attribute `notification.email_attempts`.
 
 ### Added
+- Decision 50 Part B (v2, Dec 3, 2026): **the skills bank on the applicant side** (p7).
+  - **MAT-06:** an alias hit becomes the skill's name in the matching input; a name hit keeps the chip's text but is counted (owner). It maps only on saves that build the skills and is never retroactive.
+  - **Chip labels:** `POST /api/applicant/skills/lookup`.
+  - **Skills Bank:** the Applicants and Talent pool columns, two tiles, the Job role filter, Applicants with this skill (→ Applicant Management `?skill=`), and Review terms (map → alias with the 50A rules, add as a skill, ignore).
 - Decision 44 (v2, Dec 3, 2026): **data versions, Review extracted details, Resume history, recompute before the interview** (p2, p6, p15; A1, A26, A27).
   - **Shared:** `matchInput.js` (MAT-01: the same skill split as svc, a shared fixture), `dataVersions.js`.
   - **API:**
@@ -199,6 +208,7 @@ v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`
   - Nothing new is sent or stored; Part B (API + `consent_record`) comes with decision 42.
 
 ### Changed
+- Decision 50 Part B: confirm, resume replace and Review extracted details map the skill chips with the skills bank (`prepareVersion({ mapSkills: true })`). With an empty bank or no alias hit, the matching input is unchanged byte for byte.
 - Decision 44: **CLAUDE.md rule 5 amended.** Ongoing applications in `waiting_pool` / `shortlisted` follow the applicant's latest data version (recompute); from the interview on they keep their resume and score.
 - Decision 44: apply, pool invitations and rematch read the current version's `match_sections` (the same text as before for unedited data).
 - Decision 44: new status moves `waiting_pool → below_threshold` and `shortlisted → below_threshold` (recompute; unlocked only).

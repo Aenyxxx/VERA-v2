@@ -232,3 +232,35 @@ export async function findApplicantResumeFile(applicantId, resumeId, db = pool) 
   );
   return rows[0] ?? null;
 }
+
+// ---------------------------------------------------------------- decision 50 Part B (MAT-06)
+
+/** applicant_skill = the bank skills of this (skill-mapping) version; rebuilt, never retroactive. */
+export async function replaceApplicantSkills(client, applicantId, dataVersionId, skillIds) {
+  await client.query(`delete from public.applicant_skill where applicant_id = $1`, [applicantId]);
+  if (skillIds.length === 0) return;
+  await client.query(
+    `insert into public.applicant_skill (applicant_id, skill_id, data_version_id)
+     select $1, unnest($2::uuid[]), $3
+     on conflict do nothing`,
+    [applicantId, skillIds, dataVersionId],
+  );
+}
+
+/**
+ * One unmapped term seen in a version: a new row, or last_seen moved on; occurrences + 1 only when the term is new for
+ * this applicant (not in their previous version). A term HR had mapped that shows up unmapped again (its alias was
+ * removed) goes back to "new"; an ignored term stays ignored.
+ */
+export async function recordUnmappedTerm(client, { term, display, newForApplicant }) {
+  await client.query(
+    `insert into public.unmapped_skill_term (term, display_term) values ($1, $2)
+     on conflict (term) do update
+        set last_seen_at = now(),
+            occurrences = public.unmapped_skill_term.occurrences + $3::int,
+            status = case when public.unmapped_skill_term.status = 'mapped' then 'new' else public.unmapped_skill_term.status end,
+            mapped_skill_id = case when public.unmapped_skill_term.status = 'mapped' then null
+                                   else public.unmapped_skill_term.mapped_skill_id end`,
+    [term, display.slice(0, 100), newForApplicant ? 1 : 0],
+  );
+}

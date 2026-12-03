@@ -19,6 +19,7 @@ import { lockApplicant } from "../applications/applications.repository.js";
 import { withPhotoUrls } from "../photos/photos.service.js";
 import { expirePendingOffers, setPoolAvailability } from "../rematch/rematch.repository.js";
 import { cancelPendingRequests, lockApplication } from "../screening/screening.repository.js";
+import { findSkill } from "../skills/skills.repository.js";
 import { setApplicantAccount } from "../users/users.repository.js";
 import { lockVacancy } from "../vacancies/vacancies.repository.js";
 
@@ -35,16 +36,22 @@ const CLOSED_REASON = "Account deactivated";
 /** Closing one of these frees a shortlist place, so the group is refreshed as after a Drop (BR-11). */
 const SHORTLIST_STAGES = [A.WAITING_POOL, A.SHORTLISTED, A.INTERVIEW_SCHEDULED, A.INTERVIEW_CONFIRMED];
 
-/** GET /api/admin/applicants?search=&status=&page=&pageSize= → { data, meta: { page, pageSize, total } } */
-export async function searchApplicants({ search, status, page, pageSize }) {
+/**
+ * GET /api/admin/applicants?search=&status=&skillId=&page=&pageSize= → { data, meta: { page, pageSize, total } }.
+ * Decision 50 Part B: skillId = applicants with that bank skill (applicant_skill); meta.skillName names the filter.
+ */
+export async function searchApplicants({ search, status, skillId, page, pageSize }) {
   const { rows, total } = await listApplicants({
     search,
     statuses: status && status !== "applicantPool" ? DASHBOARD_TILES[status].statuses : null,
     poolOnly: status === "applicantPool",
+    skillId: skillId ?? null,
     page,
     pageSize,
   });
-  return { data: await withPhotoUrls(rows), meta: { page, pageSize, total } }; // decision 48: avatar photos
+  const meta = { page, pageSize, total };
+  if (skillId) meta.skillName = (await findSkill(skillId))?.name ?? null;
+  return { data: await withPhotoUrls(rows), meta }; // decision 48: avatar photos
 }
 
 /**

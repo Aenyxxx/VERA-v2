@@ -1,20 +1,23 @@
 import { VACANCY_STATUS_LABELS } from "@vera/shared";
 import { Loader2, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { toast } from "sonner";
 
 import { Chip } from "@/components/shared/Chip";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { SELECT_CLASS } from "@/components/shared/fieldClasses";
 import { FieldError } from "@/components/shared/FieldError";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/apiClient";
+import { formatDate } from "@/lib/format";
 
-import { useDeleteSkill, useSaveSkill, useSetSkillStatus, useSkill, useSkillCategories } from "./api";
+import { useDeleteSkill, useSaveSkill, useSetSkillStatus, useSkill, useSkillApplicants, useSkillCategories } from "./api";
 
 const NEW_CATEGORY = "__new__";
 const clean = (text) => text.trim().replace(/\s+/g, " ");
@@ -186,7 +189,7 @@ function SkillForm({ skill, categories, onSaved, onClose }) {
           </Button>
         </div>
         <p className="text-body-sm text-muted-foreground">
-          Other words resumes use for this skill. They will be read as this skill once resume review comes (decision 44).
+          Other words resumes use for this skill. Resumes saved from now on read them as this skill.
         </p>
         <FieldError id="skill-alias-error" message={errors.aliases} />
       </div>
@@ -208,6 +211,8 @@ function SkillForm({ skill, categories, onSaved, onClose }) {
           )}
         </section>
       )}
+
+      {skill && <SkillApplicants skillId={skill.skillId} />}
 
       <div className="flex flex-col-reverse gap-3 border-t pt-5 sm:flex-row sm:justify-between">
         <div className="flex gap-2">
@@ -279,6 +284,39 @@ function SkillForm({ skill, categories, onSaved, onClose }) {
         }
       />
     </form>
+  );
+}
+
+/** Decision 50 Part B: the applicants whose latest skills save has this skill (most recent first) → Applicant Management. */
+function SkillApplicants({ skillId }) {
+  const applicants = useSkillApplicants(skillId);
+  const total = applicants.data?.total ?? 0;
+  return (
+    <section aria-label="Applicants with this skill" className="flex flex-col gap-2">
+      <h3 className="text-body font-semibold text-heading">Applicants with this skill ({applicants.isPending ? "…" : total})</h3>
+      {applicants.isPending ? (
+        <Skeleton className="h-12 w-full" />
+      ) : applicants.isError ? (
+        <p className="text-body-sm text-error">The applicants could not be loaded.</p>
+      ) : total === 0 ? (
+        <p className="text-body-sm text-muted-foreground">No applicant has this skill yet.</p>
+      ) : (
+        <>
+          <ul className="flex flex-col gap-1 text-body-sm">
+            {applicants.data.applicants.map((a) => (
+              <li key={a.applicantId} className="flex flex-wrap items-center gap-2">
+                <span className="font-medium text-heading">{a.name}</span>
+                {a.inTalentPool && <Badge variant="secondary">Talent pool</Badge>}
+                <span className="text-muted-foreground">since {formatDate(a.since)}</span>
+              </li>
+            ))}
+          </ul>
+          <Link to={`/admin/applicants?skill=${skillId}`} className="text-body-sm font-semibold text-primary hover:underline">
+            View all ({total})
+          </Link>
+        </>
+      )}
+    </section>
   );
 }
 

@@ -1,4 +1,4 @@
-import { BookOpen, BriefcaseBusiness, FileUp, Layers, Plus, Search, Unlink } from "lucide-react";
+import { BookOpen, BriefcaseBusiness, FileQuestion, FileUp, Layers, Plus, Search, Unlink, UsersRound } from "lucide-react";
 import { useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 
@@ -11,11 +11,15 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useSkillCategories, useSkills, useSkillsSummary } from "@/features/skills/api";
 import { ImportSkillsDialog } from "@/features/skills/ImportSkillsDialog";
+import { ReviewTermsSheet } from "@/features/skills/ReviewTermsSheet";
 import { SkillPanel } from "@/features/skills/SkillPanel";
+import { useJobRoles } from "@/features/templates/api";
 import { useDebounce } from "@/hooks/useDebounce";
 
 const PAGE_SIZE = 20;
 const STATUSES = { all: "All skills", active: "Active", inactive: "Inactive" };
+const TERM_STATUSES = ["new", "ignored", "mapped"];
+const count = (n) => <span className="font-semibold tabular">{n}</span>;
 
 function columnsFor(open) {
   return [
@@ -45,6 +49,9 @@ function columnsFor(open) {
           </span>
         ),
     },
+    // decision 50 Part B: applicants whose latest skills save has the skill; those of them in the talent pool
+    { accessorKey: "applicantCount", header: "Applicants", cell: ({ row }) => count(row.original.applicantCount ?? 0) },
+    { accessorKey: "talentPoolCount", header: "Talent pool", cell: ({ row }) => count(row.original.talentPoolCount ?? 0) },
     {
       accessorKey: "isActive",
       header: "Status",
@@ -66,8 +73,9 @@ function columnsFor(open) {
 /**
  * Skills Bank (decision 50 Part A, p7; HR and admin, A14): the standard skills list vacancies pick from. Tiles, a
  * searchable list (name or "Also read as" wording; category and status filters; the server pages it), the skill side
- * panel at /admin/skills/:id (or /new), and Import list. Part B (with decision 44) adds the applicant counts, the talent
- * pool column and the unmapped resume terms.
+ * panel at /admin/skills/:id (or /new), and Import list. Part B (decision 50, with 44): the tiles Applicants with skills and
+ * Unmapped resume terms, the Applicants / Talent pool columns, the job-role filter (51), "Applicants with this skill" in
+ * the panel, and Review terms (?review=new|ignored|mapped).
  */
 export default function SkillsBank() {
   const navigate = useNavigate();
@@ -75,13 +83,16 @@ export default function SkillsBank() {
   const [params, setParams] = useSearchParams();
   const urlSearch = params.get("search") ?? "";
   const categoryId = params.get("category") ?? "";
+  const jobRoleId = params.get("role") ?? "";
+  const review = TERM_STATUSES.includes(params.get("review")) ? params.get("review") : null;
   const status = STATUSES[params.get("status")] ? params.get("status") : "all";
   const page = Math.max(1, Number.parseInt(params.get("page") ?? "", 10) || 1);
 
   const [search, setSearch] = useState(urlSearch);
   const [importing, setImporting] = useState(false);
   const debouncedSearch = useDebounce(urlSearch.trim());
-  const skills = useSkills({ search: debouncedSearch, categoryId, status, page, pageSize: PAGE_SIZE });
+  const skills = useSkills({ search: debouncedSearch, categoryId, jobRoleId, status, page, pageSize: PAGE_SIZE });
+  const jobRoles = useJobRoles("all");
   const summary = useSkillsSummary();
   const categories = useSkillCategories();
   const rows = skills.data?.data ?? [];
@@ -114,6 +125,10 @@ export default function SkillsBank() {
         title="Skills Bank"
         actions={
           <>
+            <Button variant="secondary" onClick={() => update({ review: "new" })}>
+              <FileQuestion aria-hidden="true" />
+              Review terms
+            </Button>
             <Button variant="secondary" onClick={() => setImporting(true)}>
               <FileUp aria-hidden="true" />
               Import list
@@ -126,11 +141,20 @@ export default function SkillsBank() {
         }
       />
 
-      <section aria-label="Skills bank summary" className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <section aria-label="Skills bank summary" className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-3">
         <MetricTile label="Skills in the bank" value={tile("activeSkills")} icon={BookOpen} />
         <MetricTile label="Categories" value={tile("categories")} icon={Layers} tone="neutral" />
         <MetricTile label="Vacancies using them" value={tile("vacanciesUsing")} icon={BriefcaseBusiness} tone="success" />
         <MetricTile label="Vacancies not linked to the bank" value={tile("vacanciesNotLinked")} icon={Unlink} tone="warning" />
+        {/* decision 50 Part B */}
+        <MetricTile label="Applicants with skills" value={tile("applicantsWithSkills")} icon={UsersRound} tone="info" />
+        <MetricTile
+          label="Unmapped resume terms · Need review"
+          value={tile("unmappedTermsToReview")}
+          icon={FileQuestion}
+          tone="warning"
+          to={`/admin/skills?${new URLSearchParams({ ...Object.fromEntries(params), review: "new" })}`}
+        />
       </section>
 
       <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -162,6 +186,19 @@ export default function SkillsBank() {
           ))}
         </select>
         <select
+          aria-label="Job role"
+          className={`${SELECT_CLASS} sm:w-52`}
+          value={jobRoleId}
+          onChange={(event) => update({ role: event.target.value, page: null })}
+        >
+          <option value="">All job roles</option>
+          {(jobRoles.data ?? []).map((r) => (
+            <option key={r.jobRoleId} value={r.jobRoleId}>
+              {r.name}
+            </option>
+          ))}
+        </select>
+        <select
           aria-label="Status"
           className={`${SELECT_CLASS} sm:w-44`}
           value={status}
@@ -182,7 +219,7 @@ export default function SkillsBank() {
         isLoading={skills.isPending}
         isError={skills.isError}
         onRetry={() => skills.refetch()}
-        isFiltered={Boolean(debouncedSearch || categoryId || status !== "all")}
+        isFiltered={Boolean(debouncedSearch || categoryId || jobRoleId || status !== "all")}
         empty={{ title: "No skills yet", description: "Add a skill or import a list to start the bank." }}
         footer={
           rows.length > 0 && (
@@ -210,6 +247,12 @@ export default function SkillsBank() {
 
       <SkillPanel open={Boolean(id)} skillId={id && id !== "new" ? id : null} onClose={closePanel} />
       <ImportSkillsDialog open={importing} onClose={() => setImporting(false)} />
+      <ReviewTermsSheet
+        open={review !== null}
+        status={review ?? "new"}
+        onStatusChange={(value) => update({ review: value })}
+        onClose={() => update({ review: null })}
+      />
     </>
   );
 }

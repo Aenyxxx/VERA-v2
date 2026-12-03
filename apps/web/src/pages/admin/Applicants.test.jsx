@@ -109,6 +109,22 @@ describe("Applicant Management", () => {
     expect(api.list).toHaveBeenCalledWith("/admin/applicants?search=&status=forEndorsement&page=1&pageSize=20");
   });
 
+  it("decision 50 Part B: ?skill= (Skills Bank → View all) goes to the API; the chip names the skill and × removes it", async () => {
+    const base = api.list.getMockImplementation();
+    api.list.mockImplementation(async (path) => {
+      const result = await base(path);
+      return path.includes("skillId=") ? { ...result, meta: { ...result.meta, skillName: "Cash handling" } } : result;
+    });
+    const user = userEvent.setup();
+    const router = renderAt("/admin/applicants?skill=s1");
+    expect(await screen.findByText("Ana Cruz")).toBeInTheDocument();
+    expect(api.list).toHaveBeenCalledWith("/admin/applicants?search=&skillId=s1&page=1&pageSize=20");
+    expect(await screen.findByText("Skill: Cash handling")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Remove the skill filter" }));
+    expect(router.state.location.search).not.toContain("skill=");
+    expect(screen.queryByText(/^Skill:/)).not.toBeInTheDocument();
+  });
+
   it("ignores an unknown filter in the URL", async () => {
     renderAt("/admin/applicants?status=bogus");
     expect(await screen.findByText("Ana Cruz")).toBeInTheDocument();

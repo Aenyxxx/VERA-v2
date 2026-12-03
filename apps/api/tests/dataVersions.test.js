@@ -237,3 +237,76 @@ describe("HR flags (computed SQL)", () => {
     expect(sql).toContain("nr.verification_status = 'pending'");
   });
 });
+
+// ---------------------------------------------------------------- decision 50 Part B (MAT-06 inside versions)
+describe("MAT-06 in data versions (decision 50 Part B)", () => {
+  const BANK = {
+    skills: [{ skillId: "s1", name: "Handling cash" }, { skillId: "s2", name: "POS system" }],
+    aliases: [{ skillId: "s1", alias: "cash handling" }],
+  };
+  beforeEach(() => {
+    const base = pool.query.getMockImplementation();
+    const withBank = async (sql, params) => {
+      if (sql.includes('s.name from public.skill s where s.is_active')) return { rows: BANK.skills };
+      if (sql.includes("from public.skill_alias a")) return { rows: BANK.aliases };
+      return base(sql, params);
+    };
+    pool.query.mockImplementation(withBank);
+  });
+  const bankRead = () => pool.query.mock.calls.some(([sql]) => sql.includes("public.skill s where s.is_active"));
+
+  it("a skills save with an alias hit: the canonical name in the input → recompute (44 rules); applicant_skill rebuilt; unmapped recorded", async () => {
+    const plan = await prepareEdit(APPLICANT, { skills: ["cash handling", "POS system", "Barista art"] });
+    expect(plan.matchSections.skills).toBe("Handling cash, POS system, Barista art"); // alias → name; the name hit keeps its text
+    expect(matchResume).toHaveBeenCalledOnce(); // the input changed and the application is waiting_pool
+    await save(plan);
+
+    const del = find("delete from public.applicant_skill");
+    const ins = find("insert into public.applicant_skill");
+    expect(del.params).toEqual([APPLICANT]);
+    expect(ins.params).toEqual([APPLICANT, ["s1", "s2"], "v2"]); // the new version's id
+    expect(calls.indexOf(ins)).toBeGreaterThan(calls.indexOf(find("insert into public.applicant_data_version")));
+    const term = find("insert into public.unmapped_skill_term");
+    expect(term.params).toEqual(["barista art", "Barista art", 1]); // new for this applicant → occurrences + 1
+    expect(term.sql).toContain("when public.unmapped_skill_term.status = 'mapped' then 'new'");
+
+    const snapshot = JSON.parse(find("insert into public.applicant_data_version").params[4]);
+    expect(snapshot.skillMapping.mapped.map((m) => [m.text, m.via])).toEqual([["cash handling", "alias"], ["POS system", "name"]]);
+    expect(snapshot.skillMapping.unmapped).toEqual([{ term: "barista art", display: "Barista art" }]);
+  });
+
+  it("a term already in the applicant's previous version: last seen moves, occurrences do not grow", async () => {
+    state.version.snapshot.skillMapping = { mapped: [], unmapped: [{ term: "barista art", display: "Barista art" }] };
+    await save(await prepareEdit(APPLICANT, { skills: ["Barista art"] }));
+    expect(find("insert into public.unmapped_skill_term").params).toEqual(["barista art", "Barista art", 0]);
+  });
+
+  it("profile / employment saves (no skills) never read the bank, never re-map and keep applicant_skill as it is (A26)", async () => {
+    state.version.snapshot.skillMapping = { mapped: [{ text: "Cash handling", skillId: "s9", name: "Cash handling", via: "name" }], unmapped: [] };
+    const plan = await prepareEdit(APPLICANT); // a profile save
+    expect(bankRead()).toBe(false);
+    expect(plan.recompute).toBeNull();
+    await save(plan);
+    expect(statements().some((s) => s.includes("applicant_skill") || s.includes("unmapped_skill_term"))).toBe(false);
+    // the mapping of the version that built the skills is carried in the snapshot
+    expect(JSON.parse(find("insert into public.applicant_data_version").params[4]).skillMapping).toEqual(state.version.snapshot.skillMapping);
+  });
+
+  it("NAME hits only (differing by case / EXT-02 spelling) change nothing in the input: no svc call, but the skills are counted", async () => {
+    const base = pool.query.getMockImplementation();
+    pool.query.mockImplementation(async (sql, params) => {
+      if (sql.includes('s.name from public.skill s where s.is_active')) {
+        return { rows: [{ skillId: "s1", name: "CASH HANDLING" }, { skillId: "s2", name: "point of sale system" }] };
+      }
+      if (sql.includes("from public.skill_alias a")) return { rows: [] };
+      return base(sql, params);
+    });
+    const plan = await prepareEdit(APPLICANT, { skills: ["Cash handling", "POS system"] }); // the resume's own chips
+    expect(JSON.stringify(plan.matchSections)).toBe(JSON.stringify(SECTIONS));
+    expect(plan.recompute).toBeNull();
+    expect(matchResume).not.toHaveBeenCalled();
+    await save(plan);
+    expect(find("insert into public.applicant_skill").params[1]).toEqual(["s1", "s2"]);
+    expect(statements().some((s) => s.startsWith("insert into public.unmapped_skill_term"))).toBe(false);
+  });
+});

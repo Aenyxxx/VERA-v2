@@ -135,7 +135,11 @@ export async function replaceResume(userId) {
   if (await hasPendingOffer(applicantId)) throw conflict(PENDING_OFFER);
   // Decision 44: the new file is a data version (upload) with the file's own text as matching input; an application
   // still in waiting_pool / shortlisted is recomputed and switches to this resume (svc called before the transaction).
-  const plan = await prepareVersion(applicantId, { kind: DATA_VERSION_KIND.UPLOAD, resumeSections: draft.extraction?.sections ?? {} });
+  const plan = await prepareVersion(applicantId, {
+    kind: DATA_VERSION_KIND.UPLOAD,
+    resumeSections: draft.extraction?.sections ?? {},
+    mapSkills: true, // decision 50 Part B (MAT-06): a new file builds the skill list
+  });
 
   const filePath = `${applicantId}/${draft.filePath.split("/").pop()}`;
   await moveFile(BUCKET, draft.filePath, filePath);

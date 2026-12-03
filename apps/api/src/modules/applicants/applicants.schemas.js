@@ -20,6 +20,7 @@ export const accountSchema = z
 export const listApplicantsQuery = z.object({
   search: z.string().trim().max(100).optional().default(""),
   status: z.enum(APPLICANT_FILTERS, "Unknown status filter").optional(),
+  skillId: z.uuid("Unknown skill").optional(), // decision 50 Part B: "Applicants with this skill" → View all
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce
     .number()

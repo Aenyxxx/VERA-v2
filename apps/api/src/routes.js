@@ -17,7 +17,7 @@ import { earlyReapplyRouter } from "./modules/early-reapply/early-reapply.routes
 import { endorsementsRouter } from "./modules/endorsements/endorsements.routes.js";
 import { employmentRouter } from "./modules/employment/employment.routes.js";
 import { evaluationsRouter } from "./modules/evaluations/evaluations.routes.js";
-import { extractedRouter } from "./modules/extracted/extracted.routes.js";
+import { extractedRouter, skillLookupRouter } from "./modules/extracted/extracted.routes.js";
 import { geoRouter } from "./modules/geo/geo.routes.js";
 import { healthRouter } from "./modules/health/health.routes.js";
 import { adminInterviewsRouter, applicantInterviewsRouter } from "./modules/interviews/interviews.routes.js";
@@ -52,6 +52,7 @@ applicant.use("/profile/photo", applicantPhotoRouter); // decision 48: PUT/DELET
 applicant.use("/profile", applicantProfileRouter);
 applicant.use("/employment", employmentRouter); // decision 45: Employment history (GET, PUT with the declaration)
 applicant.use("/extracted", extractedRouter); // decision 44: Review extracted details (GET, PUT with the declaration)
+applicant.use("/skills", skillLookupRouter); // decision 50 Part B: POST /lookup (chip labels)
 applicant.use("/documents", documentsRouter);
 applicant.use("/document-requests", documentRequestsRouter); // FR-DOC-03 action items
 applicant.use("/vacancies", publicVacanciesRouter); // agency-branded: never company fields (rule 4)

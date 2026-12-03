@@ -1,4 +1,4 @@
-import { Plus, TriangleAlert } from "lucide-react";
+import { BookCheck, Plus, TriangleAlert } from "lucide-react";
 import { useId, useState } from "react";
 
 import { Chip } from "@/components/shared/Chip";
@@ -7,14 +7,19 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
+import { useSkillLookup } from "./api";
 import { needsCheck, skillProblem, SKILLS_MAX } from "./skills";
 
 /**
  * The applicant's skills as chips (decision 44; p2): remove (×) or add one at a time. A chip holding a word OCR was
- * unsure of is marked "Check this". Bank mapping comes with decision 50 Part B. `onChange(skills)` gets the new list.
+ * unsure of is marked "Check this". Decision 50 Part B (MAT-06): each chip says whether the skills bank knows it —
+ * "Skills bank" (its own name), "→ Cash handling" (read as that skill), or "Not in the bank" (HR reviews such terms).
+ * The labels come from the lookup; the save maps again. `onChange(skills)` gets the new list.
  */
 export function SkillChips({ skills, onChange, lowConfidenceWords = [], disabled = false }) {
   const inputId = useId();
+  const lookup = useSkillLookup(skills);
+  const bankOf = (skill) => lookup.data?.find((entry) => entry.text === skill);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState("");
 
@@ -34,12 +39,22 @@ export function SkillChips({ skills, onChange, lowConfidenceWords = [], disabled
         <ul aria-label="Skills" className="flex flex-wrap gap-2">
           {skills.map((skill) => {
             const check = needsCheck(skill, lowConfidenceWords);
+            const bank = bankOf(skill);
+            const unmapped = bank && !bank.skillName;
             return (
               <li key={skill}>
-                <Chip label={skill} onRemove={disabled ? undefined : () => onChange(skills.filter((s) => s !== skill))} className={check ? "bg-warning-soft text-warning" : undefined}>
+                <Chip
+                  label={skill}
+                  onRemove={disabled ? undefined : () => onChange(skills.filter((s) => s !== skill))}
+                  className={check ? "bg-warning-soft text-warning" : unmapped ? "bg-surface-subtle text-heading" : undefined}
+                >
                   {check && <TriangleAlert className="size-3.5" aria-hidden="true" />}
+                  {!check && bank?.skillName && <BookCheck className="size-3.5" aria-hidden="true" />}
                   {skill}
                   {check && <span className="text-label-sm font-semibold"> · Check this</span>}
+                  {bank?.via === "alias" && <span className="text-label-sm font-semibold"> → {bank.skillName}</span>}
+                  {bank?.via === "name" && <span className="text-label-sm"> · Skills bank</span>}
+                  {unmapped && <span className="text-label-sm text-muted-foreground"> · Not in the bank</span>}
                 </Chip>
               </li>
             );

@@ -1,6 +1,7 @@
 // Decision 50 Part A (p7): Skills Bank page: tiles, list with search / filters / paging in the URL, the skill side panel
 // (save asks first, wording chips, delete only when unused else deactivate, new category) and Import list (preview +
-// confirm). Part B tiles and columns (applicants, talent pool, unmapped resume terms) are not shown yet.
+// confirm). Decision 50 Part B: the applicant / unmapped-term tiles, the Applicants and Talent pool columns, the job-role
+// filter, "Applicants with this skill" in the panel, and Review terms.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -29,7 +30,15 @@ const CATEGORIES = [
   { categoryId: "c1", name: "Customer-facing", skillCount: 1 },
   { categoryId: "c2", name: "Operations", skillCount: 1 },
 ];
-const SUMMARY = { activeSkills: 64, inactiveSkills: 1, categories: 5, vacanciesUsing: 12, vacanciesNotLinked: 3 };
+const SUMMARY = {
+  activeSkills: 64, inactiveSkills: 1, categories: 5, vacanciesUsing: 12, vacanciesNotLinked: 3,
+  applicantsWithSkills: 27, unmappedTermsToReview: 4, // decision 50 Part B
+};
+const JOB_ROLES = [{ jobRoleId: "r1", name: "Cashier", isActive: true, templateCount: 1, vacancyCount: 2 }];
+const PANEL = {
+  s1: { total: 7, applicants: [{ applicantId: "p1", name: "Juan Dela Cruz", inTalentPool: true, since: "2026-12-03T02:00:00Z" }] },
+  s2: { total: 0, applicants: [] },
+};
 const DETAIL = {
   s1: { ...CASHIERING, vacancies: [{ vacancyId: "v1", jobTitle: "Cashier", companyName: "Kabayan Mart", status: "open" }] },
   s2: { ...QUALITY, vacancies: [] },
@@ -63,6 +72,9 @@ beforeEach(() => {
   api.get.mockImplementation(async (path) => {
     if (path === "/admin/skills/summary") return SUMMARY;
     if (path === "/admin/skill-categories") return CATEGORIES;
+    if (path === "/admin/job-roles?status=all") return JOB_ROLES; // decision 50 Part B: the job-role filter (51)
+    const panel = path.match(/^\/admin\/skills\/(\w+)\/applicants\?limit=5$/)?.[1];
+    if (panel) return PANEL[panel];
     const id = path.match(/^\/admin\/skills\/(\w+)$/)?.[1];
     if (id && DETAIL[id]) return DETAIL[id];
     throw new Error(`unexpected ${path}`);
@@ -70,16 +82,17 @@ beforeEach(() => {
 });
 
 describe("Skills Bank page", () => {
-  it("shows the Part A tiles (no applicant or unmapped-term tiles yet), the columns, and no page description", async () => {
+  it("shows the tiles (Part A + decision 50 Part B), the columns, and no page description", async () => {
     renderAt();
     const tiles = await screen.findByRole("region", { name: "Skills bank summary" });
     await waitFor(() => expect(tiles).toHaveTextContent("Skills in the bank64"));
     expect(tiles).toHaveTextContent("Categories5");
     expect(tiles).toHaveTextContent("Vacancies using them12");
     expect(tiles).toHaveTextContent("Vacancies not linked to the bank3");
-    for (const later of [/Applicants with skills/, /Unmapped resume terms/, /Talent pool/]) {
-      expect(screen.queryByText(later)).not.toBeInTheDocument();
-    }
+    // decision 50 Part B
+    expect(tiles).toHaveTextContent("Applicants with skills27");
+    expect(tiles).toHaveTextContent("Unmapped resume terms · Need review4");
+    expect(within(tiles).getByRole("link", { name: /Unmapped resume terms/ })).toHaveAttribute("href", "/admin/skills?review=new");
     const heading = screen.getByRole("heading", { name: "Skills Bank", level: 1 });
     expect(heading.nextElementSibling).toBeNull(); // decision 36: no description
 
@@ -92,7 +105,7 @@ describe("Skills Bank page", () => {
     expect(quality).toHaveTextContent("Not used");
     expect(within(quality).getByText("Inactive")).toBeInTheDocument();
     expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toEqual(
-      expect.arrayContaining(["Skill", "Category", "Used by vacancies", "Status"]),
+      expect.arrayContaining(["Skill", "Category", "Used by vacancies", "Applicants", "Talent pool", "Status"]),
     );
   });
 
@@ -292,5 +305,116 @@ describe("Import list", () => {
     await user.type(within(dialog).getByLabelText("Or paste the list"), "name,category");
     await user.click(within(dialog).getByRole("button", { name: "Preview" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("The first line must name the columns");
+  });
+});
+
+// ---------------------------------------------------------------- decision 50 Part B
+describe("decision 50 Part B: counts, job-role filter, applicants with a skill, Review terms", () => {
+  const TERMS = {
+    new: [
+      { term: "barista art", displayTerm: "Barista art", occurrences: 4, status: "new", lastSeenAt: "2026-12-03T02:00:00Z", mappedSkillName: null },
+      { term: "latte art", displayTerm: "Latte art", occurrences: 1, status: "new", lastSeenAt: "2026-12-02T02:00:00Z", mappedSkillName: null },
+    ],
+    ignored: [{ term: "gaming", displayTerm: "Gaming", occurrences: 2, status: "ignored", lastSeenAt: "2026-12-01T02:00:00Z", mappedSkillName: null }],
+    mapped: [],
+  };
+  beforeEach(() => {
+    api.list.mockImplementation(async (path) => {
+      const q = new URL(path, "http://x").searchParams;
+      if (path.startsWith("/admin/skills/terms")) {
+        const rows = TERMS[q.get("status")];
+        return { data: rows, meta: { page: 1, pageSize: 20, total: rows.length } };
+      }
+      return {
+        data: [{ ...CASHIERING, applicantCount: 7, talentPoolCount: 3 }, { ...QUALITY, applicantCount: 0, talentPoolCount: 0 }],
+        meta: { page: Number(q.get("page")), pageSize: Number(q.get("pageSize")), total },
+      };
+    });
+    const base = api.get.getMockImplementation();
+    api.get.mockImplementation(async (path) =>
+      path.startsWith("/admin/skills/options") ? { data: [{ skillId: "s1", name: "Cashiering", categoryName: "Customer-facing" }], meta: {} } : base(path),
+    );
+  });
+
+  it("the Applicants and Talent pool columns; the Job role filter goes to the URL and the API", async () => {
+    const user = userEvent.setup();
+    const router = renderAt();
+    const row = (await screen.findByText("Cashiering")).closest("tr");
+    const headers = screen.getAllByRole("columnheader").map((h) => h.textContent);
+    const cells = within(row).getAllByRole("cell").map((c) => c.textContent);
+    expect(cells[headers.indexOf("Applicants")]).toBe("7");
+    expect(cells[headers.indexOf("Talent pool")]).toBe("3");
+
+    await user.selectOptions(await screen.findByLabelText("Job role"), "r1");
+    expect(router.state.location.search).toContain("role=r1");
+    await waitFor(() => expect(api.list).toHaveBeenLastCalledWith(expect.stringContaining("jobRoleId=r1")));
+  });
+
+  it("the panel lists the applicants with the skill (talent pool marked) and View all opens Applicant Management filtered", async () => {
+    renderAt("/admin/skills/s1");
+    const section = await screen.findByRole("region", { name: "Applicants with this skill" });
+    await waitFor(() => expect(section).toHaveTextContent("Applicants with this skill (7)"));
+    expect(section).toHaveTextContent("Juan Dela Cruz");
+    expect(within(section).getByText("Talent pool")).toBeInTheDocument();
+    expect(within(section).getByRole("link", { name: "View all (7)" })).toHaveAttribute("href", "/admin/applicants?skill=s1");
+  });
+
+  it("a skill no applicant has: 'No applicant has this skill yet.'", async () => {
+    renderAt("/admin/skills/s2");
+    expect(await screen.findByText("No applicant has this skill yet.")).toBeInTheDocument();
+  });
+
+  it("Review terms opens from the header (?review=new), lists the terms, and switches to Ignored", async () => {
+    const user = userEvent.setup();
+    const router = renderAt();
+    await user.click(await screen.findByRole("button", { name: "Review terms" }));
+    expect(router.state.location.search).toContain("review=new");
+    const sheet = await screen.findByRole("dialog", { name: "Review terms" });
+    const items = within(await within(sheet).findByRole("list", { name: "Terms" })).getAllByRole("listitem");
+    expect(items[0]).toHaveTextContent("Barista art4 times · last seen Dec 3, 2026");
+    await user.click(within(sheet).getByRole("tab", { name: "Ignored" }));
+    expect(await within(sheet).findByText("Gaming")).toBeInTheDocument();
+    expect(router.state.location.search).toContain("review=ignored");
+  });
+
+  it("Map to a skill → choose → confirm → POST /terms/map", async () => {
+    api.post.mockResolvedValue({ term: "barista art", status: "mapped" });
+    const user = userEvent.setup();
+    renderAt("/admin/skills?review=new");
+    const sheet = await screen.findByRole("dialog", { name: "Review terms" });
+    await user.click(await within(sheet).findByRole("button", { name: "Map Barista art to a skill" }));
+    await user.selectOptions(within(sheet).getByLabelText('Read "Barista art" as'), "s1");
+    await user.click(within(sheet).getByRole("button", { name: "Map" }));
+    const confirm = await screen.findByRole("dialog", { name: "Map this term?" });
+    expect(confirm).toHaveTextContent('"Barista art" will be read as Cashiering for resumes saved from now on. Saved applicant data does not change.');
+    await user.click(within(confirm).getByRole("button", { name: "Map term" }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/admin/skills/terms/map", { term: "barista art", skillId: "s1" }));
+  });
+
+  it("Add as new skill → name + category → confirm → POST /terms/add; a 409 is shown in the confirm", async () => {
+    api.post.mockRejectedValueOnce(new ApiError(409, "CONFLICT", "A skill with this name already exists."));
+    const user = userEvent.setup();
+    renderAt("/admin/skills?review=new");
+    const sheet = await screen.findByRole("dialog", { name: "Review terms" });
+    await user.click(await within(sheet).findByRole("button", { name: "Add Latte art as a new skill" }));
+    expect(within(sheet).getByLabelText("Skill name")).toHaveValue("Latte art");
+    await user.selectOptions(within(sheet).getByLabelText("Category"), "c1");
+    await user.click(within(sheet).getByRole("button", { name: "Add skill" }));
+    const confirm = await screen.findByRole("dialog", { name: "Add this skill?" });
+    await user.click(within(confirm).getByRole("button", { name: "Add skill" }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/admin/skills/terms/add", { term: "latte art", name: "Latte art", categoryId: "c1" }));
+    expect(await within(confirm).findByText("A skill with this name already exists.")).toBeInTheDocument();
+  });
+
+  it("Ignore asks first → POST /terms/ignore", async () => {
+    api.post.mockResolvedValue({ term: "barista art", status: "ignored" });
+    const user = userEvent.setup();
+    renderAt("/admin/skills?review=new");
+    const sheet = await screen.findByRole("dialog", { name: "Review terms" });
+    await user.click(await within(sheet).findByRole("button", { name: "Ignore Barista art" }));
+    const confirm = await screen.findByRole("dialog", { name: "Ignore this term?" });
+    await user.click(within(confirm).getByRole("button", { name: "Ignore" }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/admin/skills/terms/ignore", { term: "barista art" }));
+    expect(toast.success).toHaveBeenCalledWith("Term ignored.");
   });
 });

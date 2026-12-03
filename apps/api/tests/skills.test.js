@@ -46,7 +46,7 @@ async function answer(sql, params = []) {
     return { rows: [{}] };
   }
   // reads
-  if (q.includes("limit $4 offset $5")) {
+  if (q.includes("limit $5 offset $6")) {
     const rows = bank.skills.map((s) => ({ ...skillView(s), jobTitles: s.used ? ["Cashier"] : [] }));
     return { rows };
   }
@@ -173,18 +173,18 @@ describe("reads (decision 50 Part A)", () => {
       aliases: ["cashier work", "till operation"], vacancyCount: 2, jobTitles: ["Cashier"],
     });
     expect(res.body.meta).toEqual({ page: 2, pageSize: 50, total: 3 }); // page size capped at 50
-    const [sql, params] = queryOf("limit $4 offset $5");
-    expect(params).toEqual(["%cash\\_%", CF, true, 50, 50]); // LIKE escaped
+    const [sql, params] = queryOf("limit $5 offset $6");
+    expect(params).toEqual(["%cash\\_%", CF, true, null, 50, 50]); // LIKE escaped; decision 50 Part B: $4 job role (none)
     expect(sql).toContain("s.name ilike $1");
     expect(sql).toContain("a.alias ilike $1"); // search also finds the "Also read as" wording
   });
 
   it("list: status=all (default) sends no status filter; inactive → false", async () => {
     await as("get", "/api/admin/skills");
-    expect(queryOf("limit $4 offset $5")[1].slice(0, 3)).toEqual([null, null, null]);
+    expect(queryOf("limit $5 offset $6")[1].slice(0, 3)).toEqual([null, null, null]);
     pool.query.mockClear();
     await as("get", "/api/admin/skills?status=inactive");
-    expect(queryOf("limit $4 offset $5")[1][2]).toBe(false);
+    expect(queryOf("limit $5 offset $6")[1][2]).toBe(false);
   });
 
   it("summary for the tiles", async () => {
@@ -424,5 +424,151 @@ describe("Import list (CSV: skill, category, aliases)", () => {
   it("the aliases column is optional", async () => {
     const res = await as("post", "/api/admin/skills/import/preview").send({ csv: "skill,category\nBarcode scanning,Operations" });
     expect(res.body.data.rows).toEqual([{ line: 2, skill: "Barcode scanning", category: "Operations", aliases: [], action: "add", newCategory: false }]);
+  });
+});
+
+// ---------------------------------------------------------------- decision 50 Part B
+describe("decision 50 Part B: counts, job-role filter, applicants with a skill, Review terms", () => {
+  let terms;
+  let panel;
+  /** Part B's SQL; everything else goes to the Part A bank above (which throws on any unknown query). */
+  async function partB(sql, params = []) {
+    const q = sql.replace(/\s+/g, " ").trim();
+    if (q.includes("from public.unmapped_skill_term t") && q.includes("where t.term = $1")) {
+      const t = terms.find((x) => x.term === params[0]);
+      return { rows: t ? [{ ...t, mappedSkillName: bank.skills.find((s) => s.skillId === t.mappedSkillId)?.name ?? null }] : [] };
+    }
+    if (q.includes("from public.unmapped_skill_term t") && q.includes("limit $3 offset $4")) return { rows: terms.filter((t) => t.status === params[0]) };
+    if (q.includes("from public.unmapped_skill_term t") && q.includes("count(*)::int as total")) {
+      return { rows: [{ total: terms.filter((t) => t.status === params[0]).length }] };
+    }
+    if (q.startsWith("update public.unmapped_skill_term set status")) {
+      const t = terms.find((x) => x.term === params[0]);
+      Object.assign(t, { status: params[1], mappedSkillId: params[2] });
+      writes.push(["term", params[1], params[2]]);
+      return { rows: [] };
+    }
+    if (q.includes("from public.applicant_skill x join public.applicant p")) return { rows: panel.slice(0, params[1]) };
+    if (q.startsWith("select count(*)::int as total from public.applicant_skill")) return { rows: [{ total: panel.length }] };
+    return answer(sql, params);
+  }
+
+  beforeEach(() => {
+    terms = [
+      { term: "barista art", displayTerm: "Barista art", occurrences: 4, status: "new", firstSeenAt: "2026-12-01T00:00:00Z", lastSeenAt: "2026-12-03T00:00:00Z", mappedSkillId: null },
+      { term: "cashiering", displayTerm: "CASHIERING", occurrences: 2, status: "new", firstSeenAt: "2026-12-01T00:00:00Z", lastSeenAt: "2026-12-02T00:00:00Z", mappedSkillId: null },
+      { term: "till operation", displayTerm: "Till operation", occurrences: 1, status: "new", firstSeenAt: "2026-12-01T00:00:00Z", lastSeenAt: "2026-12-02T00:00:00Z", mappedSkillId: null },
+      { term: "gaming", displayTerm: "Gaming", occurrences: 1, status: "ignored", firstSeenAt: "2026-12-01T00:00:00Z", lastSeenAt: "2026-12-02T00:00:00Z", mappedSkillId: null },
+    ];
+    panel = [
+      { applicantId: "p1", name: "Juan Dela Cruz", inTalentPool: true, since: "2026-12-03T00:00:00Z" },
+      { applicantId: "p2", name: "Ana Reyes", inTalentPool: false, since: "2026-12-02T00:00:00Z" },
+    ];
+    pool.query.mockImplementation(partB);
+    txClient.query.mockImplementation(partB);
+  });
+  const post = (path, body) => request(app).post(path).set("Authorization", "Bearer t").send(body);
+  // Review-terms decisions change the bank only: never a version, an application or a matching result (never retroactive)
+  const touchedOutsideBank = () =>
+    [...pool.query.mock.calls, ...txClient.query.mock.calls].some(
+      ([sql]) =>
+        /applicant_data_version|matching_result|public\.application\b/.test(sql) || // no version, application or score read
+        /(insert into|update|delete from) public\.applicant_skill/.test(sql), // the counts' rows are left as they are
+    );
+
+  it("the list carries Applicants and Talent pool counts; jobRoleId filters by the role's templates or vacancies", async () => {
+    const role51 = "70707070-0000-4000-8000-000000000001";
+    await as("get", `/api/admin/skills?jobRoleId=${role51}`);
+    const [sql, params] = queryOf("limit $5 offset $6");
+    expect(params[3]).toBe(role51);
+    expect(sql).toContain('as "applicantCount"');
+    expect(sql).toContain('as "talentPoolCount"');
+    expect(sql).toMatch(/tp\.removed_at is null/); // active pool entries
+    expect(sql).toMatch(/t\.job_role_id = \$4::uuid/); // templates (51)
+    expect(sql).toMatch(/v\.job_role_id = \$4::uuid/); // vacancies (51)
+  });
+
+  it("the tiles add Applicants with skills and Unmapped resume terms to review", async () => {
+    await as("get", "/api/admin/skills/summary");
+    const [sql] = queryOf('as "activeSkills"');
+    expect(sql).toContain('count(distinct applicant_id)::int from public.applicant_skill) as "applicantsWithSkills"');
+    expect(sql).toContain(`from public.unmapped_skill_term where status = 'new') as "unmappedTermsToReview"`);
+  });
+
+  it("Applicants with this skill: the top N (most recent) and the total; unknown skill 404", async () => {
+    const res = await as("get", `/api/admin/skills/${id(1)}/applicants?limit=1`);
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({ total: 2, applicants: [panel[0]] });
+    expect((await as("get", `/api/admin/skills/${id(9)}/applicants`)).status).toBe(404);
+  });
+
+  it("Review terms: one status at a time (new by default), most often added first", async () => {
+    const res = await as("get", "/api/admin/skills/terms");
+    expect(res.status).toBe(200);
+    expect(res.body.data.map((t) => t.term)).toEqual(["barista art", "cashiering", "till operation"]);
+    expect(res.body.meta.total).toBe(3);
+    const [sql] = queryOf("from public.unmapped_skill_term t");
+    expect(sql).toContain("order by t.occurrences desc, t.last_seen_at desc");
+    expect((await as("get", "/api/admin/skills/terms?status=ignored")).body.data.map((t) => t.term)).toEqual(["gaming"]);
+  });
+
+  it("map to a skill: the term as written becomes an alias (50A rules, under the lock); the term is mapped", async () => {
+    const res = await post("/api/admin/skills/terms/map", { term: "barista art", skillId: id(2) });
+    expect(res.status).toBe(200);
+    expect(writes).toEqual(["lock", ["alias", "Barista art"], ["term", "mapped", id(2)]]);
+    expect(res.body.data).toMatchObject({ term: "barista art", status: "mapped", mappedSkillName: "Customer service" });
+    expect(touchedOutsideBank()).toBe(false);
+  });
+
+  it.each([
+    ["a skill's name", "cashiering", id(2), '"CASHIERING" is a skill name, so it cannot be an alias.'],
+    ["another skill's alias", "till operation", id(2), '"Till operation" is already read as another skill.'],
+    ["this skill's own name", "cashiering", id(1), `"CASHIERING" is already this skill's name.`],
+  ])("map refused (409) when the wording is %s; nothing written", async (_label, term, skillId, message) => {
+    const res = await post("/api/admin/skills/terms/map", { term, skillId });
+    expect(res.status).toBe(409);
+    expect(res.body.error.message).toBe(message);
+    expect(writes).toEqual(["lock"]);
+  });
+
+  it("map: an inactive skill → 422; an unknown term → 404; an already mapped term → 409", async () => {
+    expect((await post("/api/admin/skills/terms/map", { term: "barista art", skillId: id(3) })).status).toBe(422);
+    expect((await post("/api/admin/skills/terms/map", { term: "nope", skillId: id(2) })).status).toBe(404);
+    terms[0].status = "mapped";
+    terms[0].mappedSkillId = id(2);
+    const again = await post("/api/admin/skills/terms/map", { term: "barista art", skillId: id(2) });
+    expect(again.status).toBe(409);
+    expect(again.body.error.message).toBe('"Barista art" is already read as Customer service.');
+  });
+
+  it("add as new skill: named as written (or as HR typed), in a category; the term is mapped to it", async () => {
+    const res = await post("/api/admin/skills/terms/add", { term: "barista art", categoryId: CF });
+    expect(res.status).toBe(201);
+    expect(writes[0]).toBe("lock");
+    expect(writes[1]).toEqual(["skill", "Barista art", "Customer-facing", USER_ID]);
+    expect(writes[2].slice(0, 2)).toEqual(["term", "mapped"]);
+    expect(bank.skills.at(-1).name).toBe("Barista art");
+    expect(touchedOutsideBank()).toBe(false);
+  });
+
+  it("add as new skill: a name already in the bank → 409; no category → 400", async () => {
+    const dup = await post("/api/admin/skills/terms/add", { term: "barista art", name: "customer SERVICE", categoryId: CF });
+    expect(dup.status).toBe(409);
+    expect(dup.body.error.message).toBe("A skill with this name already exists.");
+    expect((await post("/api/admin/skills/terms/add", { term: "barista art" })).status).toBe(400);
+  });
+
+  it("ignore: the term leaves Need review; nothing else changes", async () => {
+    const res = await post("/api/admin/skills/terms/ignore", { term: "barista art" });
+    expect(res.status).toBe(200);
+    expect(writes).toEqual([["term", "ignored", null]]);
+    expect(touchedOutsideBank()).toBe(false);
+  });
+
+  it("staff only: an applicant gets 403 on the terms and the panel", async () => {
+    role = "applicant";
+    expect((await as("get", "/api/admin/skills/terms")).status).toBe(403);
+    expect((await post("/api/admin/skills/terms/ignore", { term: "gaming" })).status).toBe(403);
+    expect((await as("get", `/api/admin/skills/${id(1)}/applicants`)).status).toBe(403);
   });
 });

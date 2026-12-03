@@ -532,9 +532,9 @@ describe("decision 44: the skills as chips on the review step", () => {
     const declaration = await screen.findByRole("dialog", { name: "Declaration" });
     await user.click(within(declaration).getByRole("checkbox", { name: DECLARATION_AGREE }));
     await user.click(within(declaration).getByRole("button", { name: "Confirm and save" }));
-    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(2));
-    const [path, body] = api.post.mock.calls[1];
-    expect(path).toBe("/applicant/profile/confirm");
+    // decision 50 Part B: the chips' bank labels are looked up too (POST /applicant/skills/lookup), so find the confirm
+    await waitFor(() => expect(api.post.mock.calls.some(([p]) => p === "/applicant/profile/confirm")).toBe(true));
+    const [, body] = api.post.mock.calls.find(([p]) => p === "/applicant/profile/confirm");
     expect(body.skills).toEqual(["Cash handling", "Inventory"]);
   });
 

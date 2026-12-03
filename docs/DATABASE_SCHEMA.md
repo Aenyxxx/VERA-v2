@@ -125,6 +125,21 @@ erDiagram
 - Replacement is **allowed during active applications**: every `application.resume_id` keeps pointing at the resume it was sent with, and HR screening, verification, interview scheduling and reused-ratings checks read **that** resume (`screening.repository.js` → `findApplicationResume`). New applications, pool matching and rematch read the current resume. Blocked while the applicant has a pending `pool_invitation` (rematch offer or job invitation), which stores matching from the current resume.
 - A new resume starts with `verification_status = 'pending'` (verification reset). Verification stays per resume row, so verifying an archived resume for its application never touches the new one.
 
+**`applicant_skill`** *(v2, decision 50 Part B; migration `20261206012000_v2_applicant_skills.sql`)* — applicant N–M skill.
+- **Columns:** `applicant_id`, `skill_id` (both cascade), `data_version_id` (the version that built it, cascade); primary key `(applicant_id, skill_id)`.
+- **Contents:** the bank skills (MAT-06 name or alias hits) of the applicant's latest version that **built the skill list** (confirm, resume replace, Review extracted details).
+- **Rebuilt** on each such version. Profile and employment saves leave it as it is. **Never retroactive** (no backfill; HR's bank edits do not touch it).
+- **Read by:** the Skills Bank counts and "Applicants with this skill", and Applicant Management `?skillId=`. It is never matching input.
+
+**`unmapped_skill_term`** *(v2, decision 50 Part B)* — resume skill terms no bank name or alias matched.
+- **Columns:**
+  - `term` (primary key; normalized: EXT-02, trimmed, lowercase; ≤ 100), `display_term` (as first written);
+  - `occurrences` (+1 when a version holds the term and the applicant's previous version did not);
+  - `status` (`new` | `mapped` | `ignored`), `mapped_skill_id` (on delete set null);
+  - `first_seen_at` / `last_seen_at`.
+- **Review terms:** map (the display term becomes the skill's alias, 50A rules), add as a new skill, or ignore.
+- **Status changes:** a `mapped` term seen unmapped again (its alias removed) goes back to `new`; `ignored` stays.
+
 **`applicant_data_version`** *(v2, decision 44; migration `20261206011000_v2_applicant_data_versions.sql`)* — applicant 1–N, resume 1–N.
 - **One row per confirmed save:** `version_number` (unique per applicant), `kind` (`data_version_kind`: `upload` = a new file, `edit` = corrected data), `resume_id` (NO ACTION, checked at statement end), `created_by`, `created_at`.
 - **`snapshot`:** the profile card, the skills (null = a backfilled v1 not reviewed yet: the resume's phrases), the employment history and gap notes, the resume, and `matchBasis`.
@@ -877,6 +892,21 @@ select (select count(*) from information_schema.tables where table_schema = 'pub
        (select count(*) from public.skill)                                                               as skills;        -- 0 until import / seed:demo
 ```
 Expected: `4`, `4`, `3`, `0`. After `pnpm --filter api seed:demo` on a reset database: 8 skills in "Retail", and each demo vacancy has 4 `job_vacancy_skill` rows whose names, in `sort_order`, equal its `required_skills` lines.
+
+**Verifying `20261206012000_v2_applicant_skills.sql`** (v2, decision 50 Part B; approved by the owner Dec 3, 2026).
+- Run it in the SQL Editor **before** starting the new API code. Confirm, replace and the Review-extracted save write `applicant_skill` and `unmapped_skill_term`.
+- Then run:
+```sql
+select (select count(*) from information_schema.tables where table_schema = 'public'
+          and table_name in ('applicant_skill', 'unmapped_skill_term'))                                  as tables,    -- 2
+       (select count(*) from pg_class where relname in ('applicant_skill', 'unmapped_skill_term')
+          and relrowsecurity)                                                                            as rls_on,    -- 2
+       (select count(*) from pg_policies where tablename in ('applicant_skill', 'unmapped_skill_term'))    as policies,  -- 0
+       (select count(*) from public.applicant_skill)                                                     as app_skills, -- 0 (never retroactive)
+       (select count(*) from public.unmapped_skill_term)                                                 as terms;     -- 0
+```
+- **Expected:** `2, 2, 0, 0, 0`.
+- **After an applicant saves skills** in Review extracted details: one `applicant_skill` row per bank skill hit (with that version's id), and new terms in `unmapped_skill_term` (status `new`).
 
 **Verifying `20261206011000_v2_applicant_data_versions.sql`** (v2, decision 44; approved by the owner Dec 3, 2026).
 - Run it in the SQL Editor **before** starting the new API code. Every save reads and writes versions, and matching reads `match_sections`.

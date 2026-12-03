@@ -66,6 +66,7 @@ export function isVersionStatement(sql) {
   return (
     s === "select 1 from public.applicant where applicant_id = $1 for update" ||
     /current_data_version_id|applicant_data_version|x\.ocr_confidence as "ocr"/.test(s) ||
+    /public\.applicant_skill|public\.unmapped_skill_term/.test(s) || // decision 50 Part B: built with the version
     /^select first_name as "firstName".* from public\.applicant where applicant_id = \$1$/.test(s) ||
     /^select job_title as "jobTitle".* order by sort_order, start_month desc$/.test(s) ||
     /^select to_char\(gap_start.* from public\.employment_gap_note where applicant_id = \$1 order by gap_start$/.test(s)

@@ -1,6 +1,6 @@
 import { requestEvidence } from "../consents/consents.repository.js";
 
-import { getExtracted, saveExtracted } from "./extracted.service.js";
+import { getExtracted, lookupSkills, saveExtracted } from "./extracted.service.js";
 
 // GET /api/applicant/extracted (decision 44)
 export async function show(req, res) {
@@ -11,4 +11,9 @@ export async function show(req, res) {
 export async function save(req, res) {
   const { skills, educationLevel, contactNumber } = req.valid.body;
   res.json({ data: await saveExtracted({ userId: req.auth.userId, skills, educationLevel, contactNumber, evidence: requestEvidence(req) }) });
+}
+
+// POST /api/applicant/skills/lookup { skills } (decision 50 Part B)
+export async function lookup(req, res) {
+  res.json({ data: await lookupSkills(req.valid.body) });
 }

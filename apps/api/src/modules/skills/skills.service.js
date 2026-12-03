@@ -20,12 +20,16 @@ import {
   insertCategory,
   insertSkill,
   listCategories,
+  findTerm,
+  listSkillApplicants,
   listSkillOptions,
   listSkills,
   listSkillVacancies,
+  listTerms,
   loadBank,
   lockSkillsBank,
   setSkillActive,
+  setTermStatus,
   skillNamesIn,
   skillsSummary,
   updateSkill,
@@ -330,4 +334,77 @@ export async function importSkills({ csv }, userId) {
   } catch (error) {
     throw uniqueViolation(error);
   }
+}
+
+// ---------------------------------------------------------------- decision 50 Part B: applicants and Review terms
+// Review-terms decisions change the bank only (skill, skill_alias, unmapped_skill_term). They never touch a data
+// version, an application or a matching result: a new alias reaches an applicant at their next skills save (MAT-06,
+// never retroactive).
+
+/** GET /api/admin/skills/:id/applicants → { total, applicants: [{ applicantId, name, inTalentPool, since }] } */
+export async function getSkillApplicants(skillId, { limit }) {
+  if (!(await findSkill(skillId))) throw notFound("Skill not found.");
+  return listSkillApplicants(skillId, limit);
+}
+
+/** GET /api/admin/skills/terms → { data, meta } */
+export async function searchTerms(query) {
+  const { rows, total } = await listTerms(query);
+  return { data: rows, meta: { page: query.page, pageSize: query.pageSize, total } };
+}
+
+async function openTerm(client, term) {
+  const row = await findTerm(client, term);
+  if (!row) throw notFound("This term is no longer in the list. Refresh the page.");
+  if (row.status === "mapped") throw conflict(`"${row.displayTerm}" is already read as ${row.mappedSkillName ?? "a skill"}.`);
+  return row;
+}
+
+/** Map to a skill: the term (as written) becomes one of the skill's "Also read as" wordings — 50A rules apply. */
+export async function mapTermToSkill({ term, skillId }, userId) {
+  try {
+    await withTransaction(userId, async (client) => {
+      await lockSkillsBank(client);
+      const row = await openTerm(client, term);
+      const skill = await findSkill(skillId, client);
+      if (!skill) throw notFound("Skill not found.");
+      if (!skill.isActive) throw businessRule("Choose an active skill.");
+      const alias = cleanName(row.displayTerm);
+      if (key(alias) === key(skill.name)) throw conflict(`"${alias}" is already this skill's name.`);
+      if ((await skillNamesIn(client, [key(alias)])).length > 0) throw conflict(`"${alias}" is a skill name, so it cannot be an alias.`);
+      if ((await aliasesIn(client, [key(alias)])).length > 0) throw conflict(`"${alias}" is already read as another skill.`);
+      await insertAliases(client, skillId, [alias]);
+      await setTermStatus(client, term, "mapped", skillId);
+    });
+  } catch (error) {
+    throw uniqueViolation(error);
+  }
+  return findTerm(undefined, term);
+}
+
+/** Add as a new skill (name = the term as written unless HR changes it) — 50A rules apply. */
+export async function addTermAsSkill({ term, name, categoryId, newCategory }, userId) {
+  try {
+    await withTransaction(userId, async (client) => {
+      await lockSkillsBank(client);
+      const row = await openTerm(client, term);
+      const skillName = cleanName(name ?? row.displayTerm);
+      await assertNamesFree(client, { name: skillName, aliases: [] });
+      const category = await resolveCategory(client, { categoryId, newCategory });
+      const skillId = await insertSkill(client, { name: skillName, categoryId: category, createdBy: userId });
+      await setTermStatus(client, term, "mapped", skillId);
+    });
+  } catch (error) {
+    throw uniqueViolation(error);
+  }
+  return findTerm(undefined, term);
+}
+
+/** Ignore: the term leaves "Need review" (it is kept, with its count, under Ignored). */
+export async function ignoreTerm({ term }, userId) {
+  await withTransaction(userId, async (client) => {
+    await openTerm(client, term);
+    await setTermStatus(client, term, "ignored");
+  });
+  return findTerm(undefined, term);
 }

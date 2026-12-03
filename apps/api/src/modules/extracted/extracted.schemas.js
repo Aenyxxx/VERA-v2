@@ -32,3 +32,8 @@ export const extractedBodySchema = z.strictObject({
     .pipe(z.string().regex(/^[0-9+()\-\s]{7,20}$/, "Enter a valid contact number")),
   declarationAccepted,
 });
+
+// POST /api/applicant/skills/lookup (decision 50 Part B): which chips the skills bank knows, for their labels.
+export const skillLookupSchema = z.strictObject({
+  skills: z.array(z.string().trim().min(1).max(100)).max(SKILLS_MAX, `List at most ${SKILLS_MAX} skills.`),
+});

@@ -17,6 +17,7 @@ import { freePoolEntry } from "../../domain/pool.js";
 const escapeLike = (text) => text.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 
 // $1 search pattern · $2 BLOCKS_APPLYING_STATUSES · $3 status set of the chosen tile (or null) · $4 applicant-pool filter
+// · $5 skill (decision 50 Part B: the skill is in the applicant's applicant_skill, or null)
 const FROM_WHERE = `
   with cur as (
     select distinct on (a.applicant_id)
@@ -33,7 +34,9 @@ const FROM_WHERE = `
    where (concat_ws(' ', p.first_name, p.middle_name, p.last_name, p.suffix) ilike $1 or u.email ilike $1)
      and ($3::public.application_status[] is null or cur.status = any($3::public.application_status[]))
      and (not $4::boolean or exists (select 1 from public.talent_pool tp
-                                      where tp.applicant_id = p.applicant_id and ${freePoolEntry("tp", "$2")}))`;
+                                      where tp.applicant_id = p.applicant_id and ${freePoolEntry("tp", "$2")}))
+     and ($5::uuid is null or exists (select 1 from public.applicant_skill x
+                                        where x.applicant_id = p.applicant_id and x.skill_id = $5::uuid))`;
 
 const COLUMNS = `p.applicant_id as "applicantId",
          trim(concat_ws(' ', p.first_name, p.middle_name, p.last_name, p.suffix)) as "applicantName",
@@ -44,15 +47,16 @@ const COLUMNS = `p.applicant_id as "applicantId",
 
 /**
  * One page of applicants with their current application, and the total.
- * @param {{ search: string, statuses: string[]|null, poolOnly: boolean, page: number, pageSize: number }} query
+ * @param {{ search: string, statuses: string[]|null, poolOnly: boolean, skillId?: string|null, page: number,
+ *           pageSize: number }} query
  */
-export async function listApplicants({ search, statuses, poolOnly, page, pageSize }, db = pool) {
-  const filters = [`%${escapeLike(search)}%`, BLOCKS_APPLYING_STATUSES, statuses, poolOnly];
+export async function listApplicants({ search, statuses, poolOnly, skillId = null, page, pageSize }, db = pool) {
+  const filters = [`%${escapeLike(search)}%`, BLOCKS_APPLYING_STATUSES, statuses, poolOnly, skillId];
   const [{ rows }, { rows: totals }] = await Promise.all([
     db.query(
       `${FROM_WHERE.replace("%COLUMNS%", COLUMNS)}
         order by "lastUpdate" desc, p.applicant_id
-        limit $5 offset $6`,
+        limit $6 offset $7`,
       [...filters, pageSize, (page - 1) * pageSize],
     ),
     db.query(FROM_WHERE.replace("%COLUMNS%", "count(*)::int as total"), filters),

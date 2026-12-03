@@ -3,6 +3,7 @@ import { History, Search, UserCheck, UserX } from "lucide-react";
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
+import { Chip } from "@/components/shared/Chip";
 import { DataTable } from "@/components/shared/DataTable";
 import { SELECT_CLASS } from "@/components/shared/fieldClasses";
 import { PageHeader } from "@/components/shared/PageHeader";
@@ -121,11 +122,12 @@ export default function Applicants() {
   const [params, setParams] = useSearchParams();
   const urlSearch = params.get("search") ?? "";
   const status = APPLICANT_FILTERS.includes(params.get("status")) ? params.get("status") : "";
+  const skillId = params.get("skill") ?? ""; // decision 50 Part B: Skills Bank → Applicants with this skill → View all
   const page = Math.max(1, Number.parseInt(params.get("page") ?? "", 10) || 1);
 
   const [search, setSearch] = useState(urlSearch);
   const debouncedSearch = useDebounce(urlSearch.trim());
-  const applicants = useApplicants({ search: debouncedSearch, status, page, pageSize: PAGE_SIZE });
+  const applicants = useApplicants({ search: debouncedSearch, status, skillId, page, pageSize: PAGE_SIZE });
   const rows = applicants.data?.data ?? [];
   const meta = applicants.data?.meta;
   const [changing, setChanging] = useState(null); // decision 39-4: the row whose account is being changed
@@ -182,6 +184,11 @@ export default function Applicants() {
             </option>
           ))}
         </select>
+        {skillId && (
+          <Chip label="the skill filter" onRemove={() => update({ skill: null, page: null })}>
+            Skill: {meta?.skillName ?? "…"}
+          </Chip>
+        )}
       </div>
 
       <DataTable
@@ -191,7 +198,7 @@ export default function Applicants() {
         isLoading={applicants.isPending}
         isError={applicants.isError}
         onRetry={() => applicants.refetch()}
-        isFiltered={Boolean(debouncedSearch || status)}
+        isFiltered={Boolean(debouncedSearch || status || skillId)}
         empty={{ title: "No applicants yet", description: "Applicants appear here once they sign up and confirm their profile." }}
         footer={
           rows.length > 0 && (

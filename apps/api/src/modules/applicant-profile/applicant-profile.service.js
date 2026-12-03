@@ -39,7 +39,12 @@ export async function confirmProfile({ userId, profile, skills = null, evidence 
   if (!draft) throw businessRule("Upload your resume first.");
 
   const applicantId = randomUUID();
-  const plan = await prepareVersion(null, { kind: DATA_VERSION_KIND.UPLOAD, resumeSections: draft.extraction?.sections ?? {}, skills });
+  const plan = await prepareVersion(null, {
+    kind: DATA_VERSION_KIND.UPLOAD,
+    resumeSections: draft.extraction?.sections ?? {},
+    skills,
+    mapSkills: true, // decision 50 Part B (MAT-06): Setup builds the skill list
+  });
   const filePath = `${applicantId}/${draft.filePath.split("/").pop()}`;
   await moveFile(BUCKET, draft.filePath, filePath);
 

@@ -11,11 +11,12 @@ function useRefreshSkills() {
 }
 
 /** GET /api/admin/skills → { data, meta } (server paging). */
-export function useSkills({ search, categoryId, status, page, pageSize }) {
+export function useSkills({ search, categoryId, jobRoleId, status, page, pageSize }) {
   const query = new URLSearchParams({ search, status, page: String(page), pageSize: String(pageSize) });
   if (categoryId) query.set("categoryId", categoryId);
+  if (jobRoleId) query.set("jobRoleId", jobRoleId); // decision 50 Part B: skills the job role uses (51)
   return useQuery({
-    queryKey: ["skills", "list", { search, categoryId, status, page, pageSize }],
+    queryKey: ["skills", "list", { search, categoryId, jobRoleId, status, page, pageSize }],
     queryFn: () => api.list(`/admin/skills?${query}`),
     placeholderData: keepPreviousData,
   });
@@ -84,4 +85,31 @@ export function useImportPreview() {
 export function useImportSkills() {
   const refresh = useRefreshSkills();
   return useMutation({ mutationFn: (csv) => api.post("/admin/skills/import", { csv }), onSuccess: refresh });
+}
+
+// ---------------------------------------------------------------- decision 50 Part B
+
+/** GET /api/admin/skills/:id/applicants?limit=5 → { total, applicants: [{ applicantId, name, inTalentPool, since }] }. */
+export function useSkillApplicants(skillId) {
+  return useQuery({
+    queryKey: ["skills", "applicants", skillId],
+    queryFn: () => api.get(`/admin/skills/${skillId}/applicants?limit=5`),
+    enabled: Boolean(skillId),
+  });
+}
+
+/** GET /api/admin/skills/terms?status=&page= → { data, meta } (Review terms). */
+export function useSkillTerms({ status, page, enabled = true }) {
+  return useQuery({
+    enabled, // only while Review terms is open
+    queryKey: ["skills", "terms", { status, page }],
+    queryFn: () => api.list(`/admin/skills/terms?${new URLSearchParams({ status, page: String(page), pageSize: "20" })}`),
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** POST /api/admin/skills/terms/map | add | ignore — the bank, its tiles and the terms are read again after. */
+export function useTermAction(action) {
+  const refresh = useRefreshSkills();
+  return useMutation({ mutationFn: (body) => api.post(`/admin/skills/terms/${action}`, body), onSuccess: refresh });
 }

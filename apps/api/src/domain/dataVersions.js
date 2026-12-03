@@ -40,6 +40,8 @@ import {
   readCurrentResume,
   readEmploymentForSnapshot,
   readProfileCard,
+  recordUnmappedTerm,
+  replaceApplicantSkills,
   replaceMatchingResult,
 } from "../modules/data-versions/data-versions.repository.js";
 import { lockVacancy } from "../modules/vacancies/vacancies.repository.js";
@@ -47,6 +49,7 @@ import { lockVacancy } from "../modules/vacancies/vacancies.repository.js";
 import { notify } from "./notify.js";
 import { addToPool } from "./pool.js";
 import { asSystem, meetsThreshold, refreshShortlist, storedMatchingScore } from "./shortlist.js";
+import { mapChips } from "./skillMapping.js";
 import { transition } from "./statusMachine.js";
 
 /** A1: only these statuses are recomputed; from the interview on the score is frozen. */
@@ -73,12 +76,26 @@ export const workHistoryEditedIn = (version) => version?.snapshot?.matchBasis?.e
  * Before the transaction: the new version's matching input and, when it changed and an ongoing application can still
  * be recomputed, the svc result for it.
  * @param {string} applicantId
+ * Decision 50 Part B (MAT-06): `mapSkills` = this save builds the skill list (confirm, resume replace, Review extracted
+ * details; owner), so the chips are mapped with the skills bank as it is now: an ALIAS hit becomes the skill's name in
+ * the matching input, a NAME hit keeps the chip's own text (owner). Other saves keep the previous version's skills and
+ * mapping, so they never change the matching input through the bank (A26).
  * @param {{ kind: "upload" | "edit", resumeSections: object, skills?: string[] | null, workHistoryEdited?: boolean,
- *           jobs?: object[] }} change  skills null = the resume's own phrases (an unedited upload)
+ *           jobs?: object[], mapSkills?: boolean }} change  skills null = the resume's own phrases (an unedited upload)
  */
-export async function prepareVersion(applicantId, { kind, resumeSections, skills = null, workHistoryEdited = false, jobs = [] }) {
+export async function prepareVersion(
+  applicantId,
+  { kind, resumeSections, skills = null, workHistoryEdited = false, jobs = [], mapSkills = false },
+) {
   const previous = applicantId ? await findCurrentVersion(pool, applicantId) : null;
-  const { sections, matchBasis } = matchSectionsFor({ resumeSections, skills, workHistoryEdited, jobs });
+  let chips = skills ?? skillPhrases(resumeSections?.skills);
+  let skillMapping = previous?.snapshot?.skillMapping ?? null;
+  if (mapSkills) {
+    const result = await mapChips(chips);
+    chips = result.skills;
+    skillMapping = { mapped: result.mapped, unmapped: result.unmapped };
+  }
+  const { sections, matchBasis } = matchSectionsFor({ resumeSections, skills: chips, workHistoryEdited, jobs });
 
   let recompute = null;
   if (previous && !sameSections(sections, previous.matchSections)) {
@@ -99,7 +116,9 @@ export async function prepareVersion(applicantId, { kind, resumeSections, skills
     applicantId,
     kind,
     previousVersionId: previous?.dataVersionId ?? null,
-    skills: skills ?? skillPhrases(resumeSections?.skills),
+    skills: chips,
+    skillMapping,
+    mapSkills,
     matchSections: sections,
     matchBasis,
     recompute,
@@ -123,6 +142,7 @@ export async function prepareEdit(applicantId, { skills, jobs } = {}) {
     skills: skills ?? (previous ? versionSkills(previous) : null),
     workHistoryEdited,
     jobs: jobs ?? previousJobs,
+    mapSkills: skills !== undefined, // MAT-06 only when this save builds the skills (owner); profile / employment keep them
   });
 }
 
@@ -151,6 +171,7 @@ export async function commitVersion(client, plan, { actorId, applicantId = plan.
     ...(await readEmploymentForSnapshot(client, applicantId)),
     resume: { resumeId: resume.resumeId, fileName: resume.fileName },
     matchBasis: plan.matchBasis,
+    skillMapping: plan.skillMapping, // decision 50 Part B: { mapped, unmapped } of the version that built the skills
   };
   const changedFields = previous ? diffSnapshots({ ...previous.snapshot, skills: versionSkills(previous) }, snapshot) : [];
   const versionNumber = (previous?.versionNumber ?? 0) + 1;
@@ -165,6 +186,8 @@ export async function commitVersion(client, plan, { actorId, applicantId = plan.
     createdBy: actorId,
   });
 
+  if (plan.mapSkills) await recordSkillMapping(client, { applicantId, dataVersionId, previous, skillMapping: plan.skillMapping });
+
   const recomputed = plan.recompute
     ? await applyRecompute(client, plan.recompute, {
         dataVersionId,
@@ -172,6 +195,18 @@ export async function commitVersion(client, plan, { actorId, applicantId = plan.
       })
     : false;
   return { dataVersionId, versionNumber, changedFields, recomputed };
+}
+
+/**
+ * Decision 50 Part B, inside the save: applicant_skill = this version's bank skills (counts), and its unmapped terms for
+ * HR's Review terms (occurrences grow only when a term is new for the applicant). Never touches other versions.
+ */
+async function recordSkillMapping(client, { applicantId, dataVersionId, previous, skillMapping }) {
+  await replaceApplicantSkills(client, applicantId, dataVersionId, [...new Set(skillMapping.mapped.map((m) => m.skillId))]);
+  const before = new Set((previous?.snapshot?.skillMapping?.unmapped ?? []).map((u) => u.term));
+  for (const { term, display } of skillMapping.unmapped) {
+    await recordUnmappedTerm(client, { term, display, newForApplicant: !before.has(term) });
+  }
 }
 
 /**

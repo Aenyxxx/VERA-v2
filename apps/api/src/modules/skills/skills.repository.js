@@ -15,18 +15,27 @@ const SKILL_COLUMNS = `
   s.is_active as "isActive",
   coalesce((select array_agg(a.alias order by lower(a.alias)) from public.skill_alias a where a.skill_id = s.skill_id),
            '{}') as aliases,
-  (select count(*)::int from public.job_vacancy_skill j where j.skill_id = s.skill_id) as "vacancyCount"`;
+  (select count(*)::int from public.job_vacancy_skill j where j.skill_id = s.skill_id) as "vacancyCount",
+  -- decision 50 Part B: applicants whose latest skill-mapping version has the skill, and those with an active pool entry
+  (select count(*)::int from public.applicant_skill x where x.skill_id = s.skill_id) as "applicantCount",
+  (select count(*)::int from public.applicant_skill x
+    where x.skill_id = s.skill_id
+      and exists (select 1 from public.talent_pool tp where tp.applicant_id = x.applicant_id and tp.removed_at is null))
+    as "talentPoolCount"`;
 
 /**
  * One page of skills (name or alias contains the search, ignoring case) with their category, aliases, how many
  * vacancies use them and up to 3 of those job titles.
- * @param {{ search: string, categoryId?: string, status: "active"|"inactive"|"all", page: number, pageSize: number }} q
+ * Decision 50 Part B: jobRoleId = skills used by the role's templates or by its vacancies (51).
+ * @param {{ search: string, categoryId?: string, jobRoleId?: string, status: "active"|"inactive"|"all", page: number,
+ *           pageSize: number }} q
  */
 export async function listSkills(q, db = pool) {
   const filters = [
     q.search ? `%${escapeLike(q.search)}%` : null,
     q.categoryId ?? null,
     q.status === "all" ? null : q.status === "active",
+    q.jobRoleId ?? null,
   ];
   const where = `
      from public.skill s
@@ -34,7 +43,14 @@ export async function listSkills(q, db = pool) {
     where ($1::text is null or s.name ilike $1
            or exists (select 1 from public.skill_alias a where a.skill_id = s.skill_id and a.alias ilike $1))
       and ($2::uuid is null or s.skill_category_id = $2::uuid)
-      and ($3::boolean is null or s.is_active = $3::boolean)`;
+      and ($3::boolean is null or s.is_active = $3::boolean)
+      and ($4::uuid is null
+           or exists (select 1 from public.vacancy_template_skill ts
+                        join public.vacancy_template t on t.vacancy_template_id = ts.vacancy_template_id
+                       where ts.skill_id = s.skill_id and t.job_role_id = $4::uuid)
+           or exists (select 1 from public.job_vacancy_skill j
+                        join public.job_vacancy v on v.job_vacancy_id = j.job_vacancy_id
+                       where j.skill_id = s.skill_id and v.job_role_id = $4::uuid))`;
   const [page, count] = await Promise.all([
     db.query(
       `select ${SKILL_COLUMNS},
@@ -45,7 +61,7 @@ export async function listSkills(q, db = pool) {
                      order by t.job_title limit 3) as "jobTitles"
        ${where}
         order by lower(s.name)
-        limit $4 offset $5`,
+        limit $5 offset $6`,
       [...filters, q.pageSize, (q.page - 1) * q.pageSize],
     ),
     db.query(`select count(*)::int as total ${where}`, filters),
@@ -63,7 +79,10 @@ export async function skillsSummary(db = pool) {
             (select count(*)::int from public.job_vacancy v
               where v.status <> $1::public.vacancy_status
                 and not exists (select 1 from public.job_vacancy_skill j where j.job_vacancy_id = v.job_vacancy_id))
-              as "vacanciesNotLinked"`,
+              as "vacanciesNotLinked",
+            -- decision 50 Part B
+            (select count(distinct applicant_id)::int from public.applicant_skill) as "applicantsWithSkills",
+            (select count(*)::int from public.unmapped_skill_term where status = 'new') as "unmappedTermsToReview"`,
     [VACANCY_STATUS.ARCHIVED],
   );
   return rows[0];
@@ -224,4 +243,67 @@ export async function loadBank(db = pool) {
     db.query(`select skill_category_id as "categoryId", name from public.skill_category`),
   ]);
   return { skills: skills.rows, aliases: aliases.rows, categories: categories.rows };
+}
+
+// ---------------------------------------------------------------- decision 50 Part B
+
+/** "Applicants with this skill": the most recent first (the version that mapped it), and the total. */
+export async function listSkillApplicants(skillId, limit, db = pool) {
+  const [{ rows }, { rows: totals }] = await Promise.all([
+    db.query(
+      `select p.applicant_id as "applicantId", trim(concat_ws(' ', p.first_name, p.last_name)) as "name",
+              exists (select 1 from public.talent_pool tp where tp.applicant_id = p.applicant_id and tp.removed_at is null)
+                as "inTalentPool",
+              v.created_at as "since"
+         from public.applicant_skill x
+         join public.applicant p on p.applicant_id = x.applicant_id
+         join public.applicant_data_version v on v.data_version_id = x.data_version_id
+        where x.skill_id = $1
+        order by v.created_at desc, p.applicant_id
+        limit $2`,
+      [skillId, limit],
+    ),
+    db.query(`select count(*)::int as total from public.applicant_skill where skill_id = $1`, [skillId]),
+  ]);
+  return { applicants: rows, total: totals[0].total };
+}
+
+const TERM_COLUMNS = `t.term, t.display_term as "displayTerm", t.occurrences, t.status,
+  t.first_seen_at as "firstSeenAt", t.last_seen_at as "lastSeenAt",
+  t.mapped_skill_id as "mappedSkillId", s.name as "mappedSkillName"`;
+
+/** Review terms: one page of a status, most often added first. */
+export async function listTerms({ status, search, page, pageSize }, db = pool) {
+  const filters = [status, search ? `%${escapeLike(search.toLowerCase())}%` : null];
+  const where = `
+     from public.unmapped_skill_term t
+     left join public.skill s on s.skill_id = t.mapped_skill_id
+    where t.status = $1 and ($2::text is null or t.term like $2)`;
+  const [{ rows }, { rows: totals }] = await Promise.all([
+    db.query(`select ${TERM_COLUMNS} ${where} order by t.occurrences desc, t.last_seen_at desc, t.term limit $3 offset $4`, [
+      ...filters,
+      pageSize,
+      (page - 1) * pageSize,
+    ]),
+    db.query(`select count(*)::int as total ${where}`, filters),
+  ]);
+  return { rows, total: totals[0].total };
+}
+
+export async function findTerm(db = pool, term) {
+  const { rows } = await db.query(
+    `select ${TERM_COLUMNS} from public.unmapped_skill_term t left join public.skill s on s.skill_id = t.mapped_skill_id
+      where t.term = $1`,
+    [term],
+  );
+  return rows[0] ?? null;
+}
+
+/** A term HR decided on: mapped (to the skill it now reads as) or ignored. */
+export async function setTermStatus(client, term, status, mappedSkillId = null) {
+  await client.query(`update public.unmapped_skill_term set status = $2, mapped_skill_id = $3 where term = $1`, [
+    term,
+    status,
+    mappedSkillId,
+  ]);
 }

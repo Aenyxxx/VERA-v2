@@ -1,16 +1,21 @@
 import {
+  addTermAsSkill,
   changeSkillStatus,
   createCategory,
   createSkill,
   editSkill,
   getCategories,
   getSkill,
+  getSkillApplicants,
   getSkillOptions,
   getSkillsSummary,
+  ignoreTerm,
   importSkills,
+  mapTermToSkill,
   previewImport,
   removeSkill,
   searchSkills,
+  searchTerms,
 } from "./skills.service.js";
 
 // GET /api/admin/skills
@@ -72,4 +77,31 @@ export async function categories(req, res) {
 // POST /api/admin/skill-categories
 export async function addCategory(req, res) {
   res.status(201).json({ data: await createCategory(req.valid.body, req.auth.userId) });
+}
+
+// ---------------------------------------------------------------- decision 50 Part B
+
+// GET /api/admin/skills/:id/applicants?limit=5
+export async function applicants(req, res) {
+  res.json({ data: await getSkillApplicants(req.valid.params.id, req.valid.query) });
+}
+
+// GET /api/admin/skills/terms?status=new|ignored|mapped
+export async function terms(req, res) {
+  res.json(await searchTerms(req.valid.query));
+}
+
+// POST /api/admin/skills/terms/map { term, skillId }
+export async function mapTerm(req, res) {
+  res.json({ data: await mapTermToSkill(req.valid.body, req.auth.userId) });
+}
+
+// POST /api/admin/skills/terms/add { term, name?, categoryId | newCategory }
+export async function addTerm(req, res) {
+  res.status(201).json({ data: await addTermAsSkill(req.valid.body, req.auth.userId) });
+}
+
+// POST /api/admin/skills/terms/ignore { term }
+export async function ignore(req, res) {
+  res.json({ data: await ignoreTerm(req.valid.body, req.auth.userId) });
 }

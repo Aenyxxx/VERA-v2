@@ -105,3 +105,63 @@ describe("an edit that does not touch skills or work history keeps the input (no
     expect(matchResume).not.toHaveBeenCalled();
   });
 });
+
+// ---------------------------------------------------------------- decision 50 Part B (MAT-06)
+describe("MAT-06 identity: only an ALIAS hit changes the matching input (owner)", () => {
+  const BANK_SKILL = 'select s.skill_id as "skillId", s.name from public.skill s where s.is_active';
+  const BANK_ALIAS = 'select a.skill_id as "skillId", a.alias from public.skill_alias a';
+  function bank({ skills = [], aliases = [] }) {
+    pool.query.mockImplementation(async (sql) => {
+      if (sql.includes(BANK_SKILL)) return { rows: skills };
+      if (sql.includes(BANK_ALIAS)) return { rows: aliases };
+      return { rows: [] }; // a first version: nothing before it
+    });
+  }
+  beforeEach(() => vi.clearAllMocks());
+
+  // each golden resume's chips, and bank names equal to them except for case / spacing / EXT-02 spelling
+  const nameVariants = {
+    "one_column.pdf": [["Cash handling", "CASH HANDLING"], ["POS system", "point of sale system"], ["MS Office", "ms   office"]],
+    "two_column.pdf": [["Customer service", "customer SERVICE"], ["Stock counting", "Stock  Counting"], ["Cash handling", "cash handling"]],
+  };
+
+  it.each(RESUMES)("%s: empty bank, unrelated bank, exact names, and names differing only by case/spacing/EXT-02 → byte-identical, no svc call", async (name, golden) => {
+    const chips = skillPhrases(golden.sections.skills);
+    const banks = {
+      empty: { skills: [], aliases: [] },
+      unrelated: { skills: [{ skillId: "x1", name: "Forklift operation" }], aliases: [{ skillId: "x1", alias: "Forklift" }] },
+      exactNames: { skills: chips.map((c, i) => ({ skillId: `e${i}`, name: c })), aliases: [] },
+      nameVariants: { skills: nameVariants[name].map(([, variant], i) => ({ skillId: `n${i}`, name: variant })), aliases: [] },
+    };
+    for (const [label, b] of Object.entries(banks)) {
+      bank(b);
+      const plan = await prepareVersion(null, { kind: "upload", resumeSections: golden.sections, mapSkills: true });
+      expect(JSON.stringify(plan.matchSections), label).toBe(JSON.stringify(golden.sections));
+      expect(plan.skills, label).toEqual(chips);
+      if (label === "exactNames" || label === "nameVariants") {
+        expect(plan.skillMapping.mapped.map((m) => m.via), label).toEqual(chips.map(() => "name")); // recorded, labelled mapped
+        expect(plan.skillMapping.unmapped, label).toEqual([]);
+      }
+    }
+    expect(matchResume).not.toHaveBeenCalled();
+  });
+
+  it("an ALIAS hit replaces that chip with the skill's name: only `skills` changes, every other section verbatim", async () => {
+    const [, golden] = RESUMES[0];
+    bank({ skills: [{ skillId: "s1", name: "Handling cash" }], aliases: [{ skillId: "s1", alias: "cash handling" }] });
+    const plan = await prepareVersion(null, { kind: "upload", resumeSections: golden.sections, mapSkills: true });
+    expect(plan.matchSections.skills).toBe("Handling cash, POS system, MS Office");
+    expect({ ...plan.matchSections, skills: golden.sections.skills }).toEqual(golden.sections);
+    expect(plan.matchBasis.skills).toBe("confirmed");
+    expect(plan.skillMapping.mapped).toEqual([{ text: "Cash handling", skillId: "s1", name: "Handling cash", via: "alias" }]);
+    expect(plan.skillMapping.unmapped.map((u) => u.term)).toEqual(["pos system", "ms office"]);
+  });
+
+  it("without mapSkills (profile / employment saves) the bank is not even read", async () => {
+    const [, golden] = RESUMES[0];
+    bank({ skills: [{ skillId: "s1", name: "Handling cash" }], aliases: [{ skillId: "s1", alias: "cash handling" }] });
+    const plan = await prepareVersion(null, { kind: "upload", resumeSections: golden.sections });
+    expect(JSON.stringify(plan.matchSections)).toBe(JSON.stringify(golden.sections));
+    expect(pool.query.mock.calls.some(([sql]) => sql.includes("public.skill"))).toBe(false);
+  });
+});

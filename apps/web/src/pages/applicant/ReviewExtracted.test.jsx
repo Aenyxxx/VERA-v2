@@ -6,7 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/lib/apiClient", async (importOriginal) => ({ ...(await importOriginal()), api: { get: vi.fn(), put: vi.fn() } }));
+vi.mock("@/lib/apiClient", async (importOriginal) => ({ ...(await importOriginal()), api: { get: vi.fn(), put: vi.fn(), post: vi.fn() } }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 const { api, ApiError } = await import("@/lib/apiClient");
@@ -136,5 +136,27 @@ describe("Review extracted details (decision 44)", () => {
     expect(await screen.findByText("Your details could not be loaded")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("list", { name: "Skills" })).toBeInTheDocument();
+  });
+});
+
+describe("decision 50 Part B: chips say whether the skills bank knows them", () => {
+  it("'Skills bank' for a name hit, '→ Cash handling' for an alias, 'Not in the bank' otherwise", async () => {
+    api.get.mockResolvedValue({ ...DATA, skills: ["Cash handling", "Cashiering", "Barista art"], lowConfidenceWords: [] });
+    api.post.mockImplementation(async (path, body) => {
+      expect(path).toBe("/applicant/skills/lookup");
+      const bank = { "Cash handling": ["Cash handling", "name"], Cashiering: ["Cash handling", "alias"] };
+      return body.skills.map((text) => ({ text, skillName: bank[text]?.[0] ?? null, via: bank[text]?.[1] ?? null }));
+    });
+    renderPage();
+    await waitFor(() => expect(chips()).toEqual(["Cash handling · Skills bank", "Cashiering → Cash handling", "Barista art · Not in the bank"]));
+    expect(api.post).toHaveBeenCalledWith("/applicant/skills/lookup", { skills: ["Cash handling", "Cashiering", "Barista art"] });
+  });
+
+  it("without an answer from the lookup the chips show no bank label", async () => {
+    api.post.mockRejectedValue(new Error("offline"));
+    api.get.mockResolvedValue({ ...DATA, lowConfidenceWords: [] });
+    renderPage();
+    await screen.findByRole("list", { name: "Skills" });
+    expect(chips()).toEqual(["Cash handling", "POS system", "Kabayam inventory"]);
   });
 });

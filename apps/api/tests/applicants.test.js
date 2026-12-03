@@ -28,7 +28,7 @@ const ROW = {
 let role;
 let total;
 
-const pageCall = () => pool.query.mock.calls.find(([sql]) => sql.includes("limit $5 offset $6"));
+const pageCall = () => pool.query.mock.calls.find(([sql]) => sql.includes("limit $6 offset $7"));
 const countCall = () => pool.query.mock.calls.find(([sql]) => sql.includes("count(*)::int as total"));
 const list = (query = {}) => request(app).get("/api/admin/applicants").query(query).set("Authorization", "Bearer t");
 
@@ -39,7 +39,7 @@ beforeEach(() => {
   supabaseAdmin.auth.getUser.mockResolvedValue({ data: { user: { id: USER_ID } }, error: null });
   pool.query.mockImplementation(async (sql) => {
     if (sql.includes("from public.user_account\n") && sql.includes("where user_account_id = $1")) return { rows: [account({ role })] };
-    if (sql.includes("limit $5 offset $6")) return { rows: [ROW] };
+    if (sql.includes("limit $6 offset $7")) return { rows: [ROW] };
     if (sql.includes("count(*)::int as total")) return { rows: [{ total }] };
     throw new Error(`unexpected query: ${sql}`);
   });
@@ -49,7 +49,7 @@ describe("GET /api/admin/applicants (FR-ADM-02)", () => {
   it("decision 48: selects p.photo_path and returns it only as a signed photoUrl (one storage call)", async () => {
     const base = pool.query.getMockImplementation();
     pool.query.mockImplementation(async (sql, params) =>
-      sql.includes("limit $5 offset $6") ? { rows: [{ ...ROW, photoPath: "p1/x.jpg" }, { ...ROW, applicantId: "p2", photoPath: null }] } : base(sql, params),
+      sql.includes("limit $6 offset $7") ? { rows: [{ ...ROW, photoPath: "p1/x.jpg" }, { ...ROW, applicantId: "p2", photoPath: null }] } : base(sql, params),
     );
     signedUrls.mockResolvedValue(new Map([["p1/x.jpg", "https://storage.test/photos/p1/x.jpg"]]));
     const res = await list();
@@ -66,8 +66,8 @@ describe("GET /api/admin/applicants (FR-ADM-02)", () => {
     const res = await list();
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ data: [{ ...ROW, photoUrl: null }], meta: { page: 1, pageSize: 20, total: 37 } }); // decision 48: no photo → null
-    expect(pageCall()[1]).toEqual(["%%", ONGOING_AND_HIRED, null, false, 20, 0]);
-    expect(countCall()[1]).toEqual(["%%", ONGOING_AND_HIRED, null, false]);
+    expect(pageCall()[1]).toEqual(["%%", ONGOING_AND_HIRED, null, false, null, 20, 0]); // decision 50 Part B: $5 skill (none)
+    expect(countCall()[1]).toEqual(["%%", ONGOING_AND_HIRED, null, false, null]);
   });
 
   it("search escapes %, _ and \\ and matches name or email with ILIKE", async () => {
@@ -82,7 +82,7 @@ describe("GET /api/admin/applicants (FR-ADM-02)", () => {
     const res = await list({ page: 3, pageSize: 500 });
     expect(res.status).toBe(200);
     expect(res.body.meta).toEqual({ page: 3, pageSize: 50, total: 1 });
-    expect(pageCall()[1].slice(4)).toEqual([50, 100]);
+    expect(pageCall()[1].slice(5)).toEqual([50, 100]);
   });
 
   it("the status filter uses the dashboard tile's statuses; applicantPool uses the pool-view condition", async () => {
@@ -136,3 +136,24 @@ describe("GET /api/admin/applicants (FR-ADM-02)", () => {
     expect(anonymous.body.error.code).toBe("UNAUTHENTICATED");
   });
 });
+
+describe("decision 50 Part B: Applicant Management filtered by skill (Applicants with this skill → View all)", () => {
+  const SKILL = "5c5c5c5c-0000-4000-8000-000000000001";
+  it("skillId goes to SQL as $5 (applicant_skill) and the skill name comes back in meta", async () => {
+    const base = pool.query.getMockImplementation();
+    pool.query.mockImplementation(async (sql, params) =>
+      sql.includes("where s.skill_id = $1::uuid") ? { rows: [{ skillId: SKILL, name: "Cash handling" }] } : base(sql, params),
+    );
+    const res = await list({ skillId: SKILL });
+    expect(res.status).toBe(200);
+    expect(res.body.meta).toMatchObject({ skillName: "Cash handling" });
+    expect(pageCall()[1][4]).toBe(SKILL);
+    expect(countCall()[1][4]).toBe(SKILL);
+    expect(pageCall()[0].replace(/\s+/g, " ")).toContain("where x.applicant_id = p.applicant_id and x.skill_id = $5::uuid");
+  });
+
+  it("a malformed skill id → 400", async () => {
+    expect((await list({ skillId: "nope" })).status).toBe(400);
+  });
+});
+

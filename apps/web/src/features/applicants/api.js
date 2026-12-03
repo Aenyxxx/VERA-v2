@@ -6,13 +6,14 @@ import { api } from "@/lib/apiClient";
  * GET /api/admin/applicants?search=&status=&page=&pageSize= → { data, meta: { page, pageSize, total } } (FR-ADM-02, S18).
  * `status` is a tile key from APPLICANT_FILTERS (or empty for every applicant). The server pages the list.
  */
-export function useApplicants({ search, status, page, pageSize }) {
+export function useApplicants({ search, status, skillId, page, pageSize }) {
   const query = new URLSearchParams({ search });
   if (status) query.set("status", status);
+  if (skillId) query.set("skillId", skillId); // decision 50 Part B: applicants with this skill
   query.set("page", String(page));
   query.set("pageSize", String(pageSize));
   return useQuery({
-    queryKey: ["applicants", "list", { search, status, page, pageSize }],
+    queryKey: ["applicants", "list", { search, status, skillId, page, pageSize }],
     queryFn: () => api.list(`/admin/applicants?${query}`),
     placeholderData: keepPreviousData, // keep the rows visible while the next page or search loads
   });

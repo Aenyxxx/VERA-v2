@@ -64,6 +64,7 @@ flowchart TD
 | `MAT-02` | Skills score | implemented | `app/matchers/scoring.py` → `skills_score` | `algorithm.py` → `skills_score` | §3.3 matching score | `tests/test_matcher_math.py` |
 | `MAT-03` | Experience score = relevance (no minimum years, decision 11; years worked are shown, never scored) | implemented | `app/matchers/experience.py` → `experience_score` | `algorithm.py` → `experience_score` (`rules.py` → `total_years` is informational, no block) | §3.3 matching score | `tests/test_matcher_math.py` |
 | `MAT-04` | Weighted combination by applicant type | implemented | `app/matchers/scoring.py` → `run_algorithm` | `algorithm.py` → `run_algorithm`; weights per type in `packages/shared/src/matching.js` → `MATCHING_WEIGHTS`, `resolveMatchingWeights` (sent by the API, S11) | §3.3 matching score | `tests/test_matcher_math.py`, `tests/test_match_endpoint.py`, `apps/api/tests/applications.test.js` (TC-32/33), `apps/api/tests/matchingWeights.test.js` |
+| `MAT-06` | Alias mapping of the applicant's skill chips to the skills bank (v2 decision 50 Part B); only an alias hit changes the matching input | implemented | `packages/shared/src/skillMapping.js` → `normalizeSkillTerm`, `buildSkillIndex`, `mapSkills` (EXT-02 port: `packages/shared/src/standardize.js`) | new (v2); `apps/api/src/domain/skillMapping.js` loads the active bank; `domain/dataVersions.js` → `prepareVersion({ mapSkills })` | §3.3 input representation | `apps/api/tests/skillMapping.test.js`, `matchInput.test.js`, `dataVersions.test.js` |
 | `MAT-05` | Explainability: matched and missing skills | implemented | `app/matchers/scoring.py` → `explain` | `algorithm.py` → `explain` | §3.3 explainability | `tests/test_matcher_math.py`, `tests/test_match_endpoint.py` |
 | `RANK-01` | Prescreen hard filters (age, gender, education, height, location — v2 decision 47) | implemented | `apps/api/src/domain/prescreen.js` → `prescreen` | same (S11); called by `modules/applications/applications.service.js`, pool matching (RANK-05), the rematch scan (RANK-04) and both offer accepts | §3.3 / PRD FR-APP-03 | `apps/api/tests/prescreen.test.js` |
 | `RANK-02` | Matching threshold and shortlist ranking per applicant type | implemented | `apps/api/src/domain/shortlist.js` → `refreshShortlist` | `shortlist.js` → `storedMatchingScore`, `meetsThreshold`, `compareCandidates`, `selectShortlist`, `refreshShortlist` (S11); rematch applications left out of the occupied count (S15, BR-23) | PRD BR-01, BR-05, BR-11, BR-12, BR-23; *(v2, decision 44)* also after a recompute before the interview (`apps/api/src/domain/dataVersions.js` → `applyRecompute`) | `apps/api/tests/shortlist.test.js`, `apps/api/tests/dataVersions.test.js` |
@@ -227,6 +228,25 @@ no experience criterion (experience text blank):  w_s = 1, w_e = 0 for every app
 The result is rounded to 2 decimals, **half-up on the decimal value** (`round2`: `Decimal(repr(x))` quantized with `ROUND_HALF_UP`, the same rule as the API's `roundHundredths`, so 71.125 → 71.13 and 39.995 → 40.00; Python's own `round` would give 71.12 and 39.99) (`matching_result.matching_score` is `numeric(5,2)`). This combination is itself a Weighted Sum Model over two criteria (skills, experience), the same WSM described in Chapter 3 §3.3.5. The API chooses the weights with `resolveMatchingWeights(applicantType, vacancy)` (`packages/shared/src/matching.js`) from the applicant's radio-button choice, sends them to `/match`, and stores the weights actually used in `matching_result.weights`.
 
 **Why the no-experience rule:** a vacancy without experience text gives the svc nothing to compare, so `S_exp = 1.0` (MAT-03). At 0.5 / 0.5 that would hand every Experienced applicant a free 50-point floor (`matching = 50 + 0.5 · S_skills`): they could never fall below a threshold of 40, and they would outrank First-time applicants with the same skills. Matching such a vacancy on skills only scores both groups by the one criterion the job actually states. A vacancy with experience text keeps 0.5 / 0.5. (Minimum years no longer exist, decision 11; `job_vacancy.min_years_experience` is unused and dropped in the final cleanup.)
+
+### MAT-06 — Alias mapping to the skills bank *(v2, decision 50 Part B)*
+```
+key(t) = lowercase( trim+collapse spaces( EXT-02(t) ) )
+alias hit:  key(chip) = key(alias of an active skill)   → the chip becomes the skill's name in the matching input
+name hit:   key(chip) = key(an active skill's name)      → the chip keeps its own text (no input change); recorded as the skill
+no hit:     the chip stays as written; recorded as an unmapped term for HR's Review terms
+```
+- **What it does:** a resume or applicant wording the agency has listed as "Also read as" (e.g. "Cashiering" for **Cash handling**) is matched as the skill itself, so a job requiring "Cash handling" finds it as an exact phrase (cosine ≈ 1.0).
+- **A name hit changes nothing** (owner). The chip already says the skill, only in another case, spacing or EXT-02 spelling, so its text is kept byte for byte. The skill is still counted (`applicant_skill`) and labelled "Skills bank".
+- **Index rules:**
+  - only **active** skills and their aliases;
+  - a key that is both a name and an alias (EXT-02 can merge "node js" / "nodejs") belongs to the **name**;
+  - a skill name MAT-01 would split (a "," or ";", or under 3 characters) is not put into the input; the chip keeps its text, and the skill is recorded.
+- **When it runs:** only when a data version **builds the skill list**: confirm (Setup), resume replace (upload), Review extracted details (owner). Profile and employment-history saves keep the previous version's skills and mapping, so A26 holds.
+- **Never retroactive.** HR adding an alias, mapping a term, renaming or deactivating a skill changes no version, no `match_sections`, no `matching_result` and no ongoing application. The applicant meets the new alias at their next skills save or new file.
+- **Identity:**
+  - With an empty bank, no hit, or only name hits, `match_sections` stays byte-identical and svc is not called. This is proven on both golden resumes: empty bank, unrelated bank, exact names, and names differing only by case / spacing / EXT-02.
+  - An alias hit changes `skills` (the canonical list joined by ", ") **for that version only**, and decision 44's recompute rules apply.
 
 ### MAT-05 — Explainability
 ```
@@ -412,6 +432,7 @@ order: final DESC, then matching DESC, then applied_at ASC, then application_id 
 | `LOW_CONFIDENCE` | 60 (an OCR word with confidence < 60 is highlighted as low confidence; at most 200 listed) | `EXT-05` | v2 decision 43 (p2): the applicant checks those words before the review |
 | `OCR_DPI`, language, mode | 300 dpi for scanned PDF pages; Tesseract `eng`, `--psm 3` (automatic page layout) | `EXT-05` | v2 decision 43; English only (A29) |
 | DOCX limits | ≤ 500 zip entries, ≤ 20 MB per XML part, no DTD / entities | `EXT-06` | v2 decision 43 (owner): a hostile or zip-bomb file is refused before it is expanded |
+| Alias mapping (MAT-06) | key = lowercase(trim(collapse spaces(EXT-02(text)))); only an **alias** hit replaces the chip (with the skill's name); a name hit keeps the chip's text; active skills only; a name wins a key it shares with an alias; canonical names MAT-01 would split are not substituted; unmapped terms ≤ 100 characters recorded | `MAT-06` | v2 decision 50 Part B (owner: name hits never change the input); runs only on saves that build the skills, never retroactively |
 | Work history limits, separators | ≤ 20 jobs, ≤ 2,000 characters of duties; title / employer split at " - ", " – ", " — ", " \| ", " at ", ", " | `EXT-07` | v2 decision 45; informational (the applicant corrects the entries) |
 | Employment gap | ≥ 2 months between jobs (`GAP_MIN_MONTHS`, `@vera/shared` employment.js; not a VERA-ALGO step, never scored) | — | v2 decision 45 (p4): the applicant may add a note |
 | Reapply rule default | 1 year from the result date, any failed result, early reapply off (`system_setting` `default_reapply_rule`; per client in `company_reapply_rule`; copied into each vacancy) | `RANK-06` | v2 decision 52 (A3): replaces decision 5's fixed 1 year; months are clamped at month end like Postgres intervals |
@@ -422,6 +443,8 @@ Changing any value = update this table, the CHANGELOG, and the tests in the same
 ---
 
 ## 6. Worked example (use it as the unit-test fixture)
+
+*(v2, decision 50 Part B: unchanged — the fixture has no skills bank and no aliases, so MAT-06 changes nothing in it.)*
 
 Vacancy **Cashier**. Required skills: *Cash handling · POS system operation · Customer service · Issuing receipts*. Experience: *Cashier · Process cash and cashless payments · Balance the cash drawer*. Section weights: A 30%, B 30%, C 40%. Passing score 75.
 
@@ -501,6 +524,7 @@ Print `docs/ALGORITHM_CODE.md` (`pnpm algo:snippets`) as the handout.
 | Why are skills taken only from the Skills section? | Decision 26 (Oct 19, 2026): a skill counts when the applicant lists it. A duty line ("Processed cash and issued receipts") is experience evidence and is scored in MAT-03; counting it again as a skill would score the same line twice. Without a Skills heading the whole resume is used (decision 12). |
 | What if the resume has no Skills or Experience heading? | The missing section is replaced by the whole resume text (decision 12), so a resume is never scored 0 just for its layout; a detected section is used as is. |
 | Why no minimum years of experience? | Decision 11: the experience score is how relevant the experience is (`S_exp = R`). Years are shown to HR but never scored, so a long but unrelated work history earns nothing and a short relevant one is not penalized. |
+| Does adding an alias in the Skills Bank change existing scores? | v2 decision 50 Part B: no. Mapping (MAT-06) runs only when an applicant's data version builds the skill list (Setup, a new resume file, Review extracted details). Saved versions, scores and ongoing applications never change when HR edits the bank; the applicant meets the new alias at their next skills save, and then decision 44's recompute rules apply. A chip that only spells a skill's name differently keeps its own text, so it never changes a score. |
 | Does my reason for leaving or a gap in my work history affect my score? | v2 decision 45: no. Employment history (jobs, reasons for leaving, total experience, gap notes) is information for HR during screening. The matching score still compares the resume's skills and experience text with the job (MAT-03 unchanged). |
 | Can the applicant change the resume after applying? | v2 decision 44: yes, until the interview is scheduled. Every confirmed save is a version (HR sees the history and what changed). If the skills or the work history changed while the application is still waiting or shortlisted, its matching is recomputed from the stored data and the shortlist refreshed; a locked slot keeps its place. From the interview on, the score is frozen and HR sees "Changed after interview scheduled". An unedited upload gives exactly the same score. |
 | Can I upload a Word file or a photo of my resume? | v2 decision 43: yes: a PDF, Word (DOCX), JPG or PNG. Photos and scanned PDFs are read by OCR (Tesseract 5, English), and the Capture check highlights the words it was unsure of before you review the details. A text PDF is read exactly as before. |

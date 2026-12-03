@@ -45,6 +45,7 @@ export const skillParams = z.object({ id: z.uuid("Skill not found") });
 export const listSkillsQuery = z.object({
   search: z.string().trim().max(100).optional().default(""),
   categoryId: z.uuid().optional(),
+  jobRoleId: z.uuid().optional(), // decision 50 Part B: skills the job role uses (51)
   status: z.enum(["active", "inactive", "all"]).default("all"),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce
@@ -61,3 +62,37 @@ export const skillOptionsQuery = z.object({ search: z.string().trim().max(100).o
 export const importBodySchema = z.object({
   csv: z.string("Choose a CSV file").min(1, "The file is empty").max(200_000, "The file is larger than 200 KB"),
 });
+
+// ---------------------------------------------------------------- decision 50 Part B
+
+export const TERM_STATUSES = ["new", "ignored", "mapped"];
+export const skillApplicantsQuery = z.object({ limit: z.coerce.number().int().min(1).max(20).default(5) });
+
+export const termsQuery = z.object({
+  status: z.enum(TERM_STATUSES).default("new"),
+  search: z.string().trim().max(100).optional().default(""),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .default(20)
+    .transform((n) => Math.min(n, SKILLS_PAGE_MAX)),
+});
+
+// the normalized term (the row's key) travels in the body, never in the URL
+const termKey = z.string("Choose a term").trim().min(1, "Choose a term").max(100);
+export const termBodySchema = z.strictObject({ term: termKey });
+export const termMapSchema = z.strictObject({ term: termKey, skillId: z.uuid("Choose a skill") });
+export const termAddSchema = z
+  .strictObject({
+    term: termKey,
+    name: skillName.optional(), // defaults to the term as it was written
+    categoryId: z.uuid("Choose a category").optional(),
+    newCategory: categoryName.optional(),
+  })
+  .superRefine((body, ctx) => {
+    if (!body.categoryId === !body.newCategory) {
+      ctx.addIssue({ code: "custom", path: ["categoryId"], message: "Choose a category" });
+    }
+  });
