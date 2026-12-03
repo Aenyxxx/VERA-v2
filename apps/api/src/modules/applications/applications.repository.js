@@ -8,17 +8,21 @@ import { BLOCKS_APPLYING_STATUSES, reapplyBlock, REAPPLY_SCOPES_PARAM } from "..
  * Profile fields for prescreen + the current resume and its stored extraction, or null before setup. Decision 46 /
  * A9: addressComplete (province, city, barangay and ZIP set) from applicant, since v_applicant_profile has no codes.
  * Decision 47: cityCode for the RANK-01 location condition.
+ * Decision 44: sections = the current data version's match_sections (the confirmed data; for unedited data the stored
+ * extraction's sections, byte for byte), else the extraction; dataVersionId is stored on the new application.
  */
 export async function findApplicantForApply(userId, db = pool) {
   const { rows } = await db.query(
     `select p.applicant_id as "applicantId", p.age, p.gender, p.education_level as "educationLevel",
-            p.height_cm::float as "heightCm", r.resume_id as "resumeId", x.sections, a.city_code as "cityCode",
+            p.height_cm::float as "heightCm", r.resume_id as "resumeId", coalesce(dv.match_sections, x.sections) as sections,
+            a.current_data_version_id as "dataVersionId", a.city_code as "cityCode",
             (a.province_code is not null and a.city_code is not null and a.barangay_code is not null
              and a.zip_code is not null) as "addressComplete"
        from public.v_applicant_profile p
        join public.applicant a on a.applicant_id = p.applicant_id
        left join public.resume r on r.applicant_id = p.applicant_id and r.is_current
        left join public.resume_extraction x on x.resume_id = r.resume_id
+       left join public.applicant_data_version dv on dv.data_version_id = a.current_data_version_id
       where p.user_account_id = $1`,
     [userId],
   );
@@ -103,12 +107,16 @@ export async function hasApplied(applicantId, vacancyId, db = pool) {
  * New application row. The history trigger logs it with the applicant as actor (vera.actor_id). `source` is
  * `talent_pool` for an accepted job invitation (Phase 3), else `direct`.
  */
-export async function insertApplication(client, { applicantId, vacancyId, resumeId, applicantType, status, reason, source = APPLICATION_SOURCE.DIRECT }) {
+export async function insertApplication(
+  client,
+  { applicantId, vacancyId, resumeId, applicantType, status, reason, source = APPLICATION_SOURCE.DIRECT, dataVersionId = null },
+) {
   const { rows } = await client.query(
-    `insert into public.application (applicant_id, job_vacancy_id, resume_id, applicant_type, status, status_reason, application_source)
-     values ($1, $2, $3, $4, $5, $6, $7::public.application_source)
+    `insert into public.application (applicant_id, job_vacancy_id, resume_id, applicant_type, status, status_reason,
+                                     application_source, data_version_id)
+     values ($1, $2, $3, $4, $5, $6, $7::public.application_source, $8)
      returning application_id as "applicationId"`,
-    [applicantId, vacancyId, resumeId, applicantType, status, reason, source],
+    [applicantId, vacancyId, resumeId, applicantType, status, reason, source, dataVersionId],
   );
   return rows[0].applicationId;
 }

@@ -347,6 +347,10 @@ Hired count = slots → vacancy `filled`.
 
 ## 5. State machines
 
+*(v2, decision 44 / A1)* While an application is `waiting_pool` or `shortlisted`, a new data version whose skills or work history changed recomputes its matching (svc `/match` before the transaction), then the threshold and the shortlist refresh run again. A locked shortlist slot keeps its place. From `interview_confirmed` on, nothing is recomputed. New screens:
+- **Review extracted details** `/applicant/review` (from My Profile → Edit extracted data);
+- **Resume history** `/admin/screening/:vacancyId/:applicationId/history` (from the review sheet → Resume history).
+
 ### 5.1 Application
 ```mermaid
 stateDiagram-v2
@@ -357,6 +361,8 @@ stateDiagram-v2
   waiting_pool --> shortlisted: shortlist refresh
   waiting_pool --> not_selected: vacancy filled / archived
   shortlisted --> waiting_pool: displaced (not locked)
+  waiting_pool --> below_threshold: recompute below threshold (v2, decision 44)
+  shortlisted --> below_threshold: recompute below threshold, not locked (v2, decision 44)
   shortlisted --> dropped: verification failed / request expired / HR drop
   shortlisted --> passed: all verified, reused ratings, final >= passing
   shortlisted --> did_not_pass: all verified, reused ratings, final < passing

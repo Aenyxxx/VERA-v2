@@ -11,6 +11,7 @@ import { useConfirmProfile, useParseResume, useUploadProfilePhoto } from "@/feat
 import { initials } from "@/features/profile/initials";
 import { ProfileForm } from "@/features/profile/ProfileForm";
 import { ProfilePhotoPicker } from "@/features/profile/ProfilePhotoPicker";
+import { SkillChips } from "@/features/extracted/SkillChips";
 import { CaptureCheck } from "@/features/resume/CaptureCheck";
 import { useAuth } from "@/hooks/useAuth";
 import { useMe } from "@/hooks/useMe";
@@ -50,6 +51,7 @@ export default function Setup() {
   const uploadPhoto = useUploadProfilePhoto();
   const [parsed, setParsed] = useState(null);
   const [checked, setChecked] = useState(false); // decision 43: the Capture check was passed
+  const [skills, setSkills] = useState(null); // decision 44: the chips as the applicant corrected them (null = as read)
   const [photo, setPhoto] = useState(null); // the prepared photo (Blob) or null
   const profile = parsed?.profile ?? null; // filled from the resume only (decision 42 owner change 2: no sign-up pre-fill)
   const reviewing = Boolean(parsed) && (checked || !parsed.capture); // an older API answer has no capture: straight to review
@@ -57,13 +59,16 @@ export default function Setup() {
   function startOver() {
     setParsed(null);
     setChecked(false);
+    setSkills(null);
     setPhoto(null);
     parse.reset();
     confirm.reset();
   }
 
   function handleConfirm(values) {
-    confirm.mutate(values, {
+    // decision 44: the reviewed chips go with the profile (v1 of the applicant's data); an older parse answer has none
+    const reviewed = skills ?? parsed?.skills;
+    confirm.mutate(reviewed ? { ...values, skills: reviewed } : values, {
       onSuccess: async () => {
         queryClient.setQueryData(["me", session.user.id], (current) => ({ ...current, hasProfile: true }));
         toast.success("Profile confirmed");
@@ -123,6 +128,21 @@ export default function Setup() {
                   ))}
                 </ul>
               </div>
+            )}
+            {parsed.skills && (
+              // decision 44 (p2): the skills VERA read, as chips the applicant corrects before confirming
+              <section aria-labelledby="setup-skills-title" className="mb-6 flex flex-col gap-3">
+                <h2 id="setup-skills-title" className="font-heading text-card-title font-bold text-heading">
+                  Skills
+                </h2>
+                <p className="text-body-sm text-muted-foreground">These are matched to each job's required skills. Remove what is wrong and add what is missing.</p>
+                <SkillChips
+                  skills={skills ?? parsed.skills}
+                  onChange={setSkills}
+                  lowConfidenceWords={(parsed.capture?.ocr?.lowConfidenceWords ?? []).map((w) => w.text)}
+                  disabled={confirm.isPending}
+                />
+              </section>
             )}
             {parsed.capture?.jobsFound > 0 && (
               // decision 45: the resume's jobs are saved with the profile, as the Employment history on My Profile

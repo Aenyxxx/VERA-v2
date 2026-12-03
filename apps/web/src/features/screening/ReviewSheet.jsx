@@ -470,6 +470,17 @@ export function ReviewSheet({ applicationId, onClose }) {
                 {formatDateTime(data.reusableEvaluation.ratedAt)}. This applicant is not interviewed again.
               </p>
             )}
+            {/* decision 44: computed flags (a recompute switched to a new resume; data changed after the interview) */}
+            {data.application.newResumeToVerify && (
+              <p role="status" className="rounded-md bg-warning-soft px-3 py-2 text-body-sm text-warning">
+                New resume, needs verification: the application now uses the applicant's latest file. Verify it below.
+              </p>
+            )}
+            {data.application.changedAfterInterview && (
+              <p role="status" className="rounded-md bg-warning-soft px-3 py-2 text-body-sm text-warning">
+                Changed after interview scheduled: the matching score stays as it was. See the resume history.
+              </p>
+            )}
             {!inScreening && (
               <p role="status" className="rounded-md bg-surface-subtle px-3 py-2 text-body-sm text-muted-foreground">
                 This application is no longer in screening, so verification actions are closed.
@@ -532,7 +543,18 @@ export function ReviewSheet({ applicationId, onClose }) {
               )}
             </Section>
 
-            <Section title="Resume">
+            <Section
+              title="Resume"
+              action={
+                // decision 44 (p6): every version of the applicant's data, with the diff and the files
+                <Link
+                  to={`/admin/screening/${data.vacancy.vacancyId}/${data.application.applicationId}/history`}
+                  className="text-body-sm font-semibold text-primary hover:underline"
+                >
+                  Resume history
+                </Link>
+              }
+            >
               {data.resume ? (
                 <ul>
                   <FileRow

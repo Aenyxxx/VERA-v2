@@ -75,7 +75,7 @@ describe("statusMachine", () => {
   });
 
   it("decision 37: no applicant confirmation; interview_scheduled is never entered again (old rows only)", () => {
-    expect(ALLOWED[A.SHORTLISTED]).toEqual([A.WAITING_POOL, A.DROPPED, A.INTERVIEW_CONFIRMED, A.PASSED, A.DID_NOT_PASS, A.NOT_SELECTED, A.ARCHIVED]);
+    expect(ALLOWED[A.SHORTLISTED]).toEqual([A.WAITING_POOL, A.BELOW_THRESHOLD, A.DROPPED, A.INTERVIEW_CONFIRMED, A.PASSED, A.DID_NOT_PASS, A.NOT_SELECTED, A.ARCHIVED]);
     expect(ALLOWED[A.INTERVIEW_CONFIRMED]).toEqual([A.DROPPED, A.PASSED, A.DID_NOT_PASS, A.NOT_SELECTED, A.ARCHIVED]);
     // old rows: an approved reschedule sets them (→ interview_confirmed); no-show and close-out still work
     expect(ALLOWED[A.INTERVIEW_SCHEDULED]).toEqual([A.INTERVIEW_CONFIRMED, A.DROPPED, A.NOT_SELECTED, A.ARCHIVED]);
@@ -169,5 +169,15 @@ describe("statusMachine", () => {
       code: "BUSINESS_RULE",
     });
     expect(client.query).not.toHaveBeenCalled();
+  });
+});
+
+describe("decision 44 (A1): a recompute before the interview", () => {
+  it("waiting_pool and shortlisted may go below the threshold; nothing after the interview may", () => {
+    expect(canTransition(A.WAITING_POOL, A.BELOW_THRESHOLD)).toBe(true);
+    expect(canTransition(A.SHORTLISTED, A.BELOW_THRESHOLD)).toBe(true);
+    for (const from of [A.INTERVIEW_CONFIRMED, A.INTERVIEW_SCHEDULED, A.PASSED, A.BELOW_THRESHOLD]) {
+      expect(canTransition(from, A.BELOW_THRESHOLD)).toBe(false);
+    }
   });
 });

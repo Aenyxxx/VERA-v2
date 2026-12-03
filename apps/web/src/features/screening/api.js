@@ -63,3 +63,12 @@ export function useDropApplication() {
     api.post(`/admin/applications/${applicationId}/drop`, { reason, ...(remarks ? { remarks } : {}) }),
   );
 }
+
+/** GET /api/admin/applications/:id/history → tiles, flags, timeline, whatChanged (decision 44, p6). */
+export function useResumeHistory(applicationId) {
+  return useQuery({
+    queryKey: [...screeningKey, "history", applicationId],
+    queryFn: () => api.get(`/admin/applications/${applicationId}/history`),
+    enabled: Boolean(applicationId),
+  });
+}

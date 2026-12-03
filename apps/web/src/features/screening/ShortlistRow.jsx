@@ -1,5 +1,5 @@
 import { VERIFICATION_STATUS_LABELS } from "@vera/shared";
-import { CheckCircle2, ChevronRight, FileClock, History, Lock, Upload } from "lucide-react";
+import { CheckCircle2, ChevronRight, FileClock, FileWarning, History, Lock, TriangleAlert, Upload } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import { PhotoDisc } from "@/components/shared/PhotoDisc";
@@ -7,6 +7,7 @@ import { ScoreBar } from "@/components/shared/ScoreBar";
 import { ScoreChip } from "@/components/shared/ScoreChip";
 import { TONE_CLASSES } from "@/components/shared/tones";
 import { Badge } from "@/components/ui/badge";
+import { formatDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 /** Small labelled marker on a shortlist row (icon + text, never color alone). */
@@ -17,6 +18,12 @@ function Marker({ icon: Icon, tone, children, title }) {
       {children}
     </Badge>
   );
+}
+
+/** Decision 44: "Dec 1, 2026 · edited" / "· new file" / "No changes" (since the first version). */
+function lastChangeText(lastChange) {
+  if (!lastChange) return "No changes";
+  return `${formatDate(lastChange.at)} · ${lastChange.kind === "upload" ? "new file" : "edited"}`;
 }
 
 /**
@@ -55,6 +62,10 @@ export function ShortlistRow({ entry, to }) {
             Resume: {VERIFICATION_STATUS_LABELS[entry.resumeStatus]?.label ?? "Missing"} · Documents{" "}
             {entry.documentsVerified} of {entry.documentsTotal} verified
           </span>
+          {/* decision 44: when the resume was uploaded and when the applicant last changed their data */}
+          <span className="text-body-sm text-muted-foreground">
+            Resume uploaded {formatDate(entry.resumeUploadedAt) || "—"} · Last changed {lastChangeText(entry.lastChange)}
+          </span>
           <div className="flex flex-wrap gap-1.5 empty:hidden">
             {entry.fullyVerified && (
               <Marker icon={CheckCircle2} tone="success">
@@ -74,6 +85,16 @@ export function ShortlistRow({ entry, to }) {
             {entry.ratingsOnFile && (
               <Marker icon={History} tone="info">
                 Ratings on file
+              </Marker>
+            )}
+            {entry.newResumeToVerify && (
+              <Marker icon={FileWarning} tone="warning" title="The application now uses the applicant's new resume (decision 44)">
+                New resume, needs verification
+              </Marker>
+            )}
+            {entry.changedAfterInterview && (
+              <Marker icon={TriangleAlert} tone="warning" title="The applicant changed their data after the interview was scheduled">
+                Changed after interview scheduled
               </Marker>
             )}
           </div>

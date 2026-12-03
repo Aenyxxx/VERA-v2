@@ -205,6 +205,34 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 
 ### 44 — Review and correct extracted data; every upload or edit = a version; HR history, diff, flag; matching recomputed (A1)
 
+**Status: built (Dec 3, 2026).**
+- **Migration** `20261206011000_v2_applicant_data_versions.sql` (the rest of #19d; owner yes):
+  - the enum, `applicant_data_version`, `applicant.current_data_version_id`, `application.data_version_id`;
+  - **NO ACTION instead of RESTRICT** (owner): checked at statement end, so a cascading delete still works;
+  - the v1 backfill with the `set_updated_at` trigger off (`initial_schema.sql:654`).
+- **Owner answers (Dec 3, 2026):**
+  - a locked slot below the threshold after a recompute **keeps its place** with the new score;
+  - a new file that recomputes **becomes the application's resume** (unverified), shown to HR as **"New resume, needs verification"** on the screening row and the review sheet (computed: the application's resume was uploaded after it applied and is still pending).
+- **Matching input:**
+  - `match_sections` = the resume's stored sections **verbatim** for unedited data. This is proven byte for byte on the svc golden snapshot.
+  - Changed chips → `skills` = the chips joined by ", ". The JS split equals svc `_lines`; one shared fixture passes both.
+  - Edited job content (decision 45) → `experience` = one line per job.
+  - Recompute when the input differs; svc is called before the transaction.
+- **Saves that add a version:**
+  - confirm (v1, upload, with the Setup chips);
+  - profile edit (edit, never recomputes);
+  - employment history save (edit);
+  - Review extracted details save (edit);
+  - resume replace (upload).
+- **Applicant:**
+  - Setup's review step has the **Skills** chips;
+  - My Profile → **Edit extracted data** → `/applicant/review` (chips, education, contact, OCR words marked; declaration).
+- **HR:**
+  - **Resume history** page (tiles, flags, timeline, What changed, Download v1 / latest, Open latest resume);
+  - screening rows: **Resume uploaded**, **Last changed**, and the badges **Changed after interview scheduled** / **New resume, needs verification**.
+- **Status machine:** `waiting_pool → below_threshold`, `shortlisted → below_threshold` (recompute; unlocked only).
+- **Not done:** bank mapping of the chips comes with 50 Part B.
+
 **Current state**
 - First upload: Setup step 2 shows `ProfileForm` pre-filled from `extract.profile` and confirms (`apps/api/src/modules/applicant-profile/applicant-profile.service.js:26-54` inserts applicant + resume + `resume_extraction`, deletes `resume_draft`). Skills and experience are **not reviewable**; they stay as extracted text in `resume_extraction.sections`.
 - Replacement: `resumes.service.js:72-102` (blocked while a pool invitation is pending; old resume archived; new resume starts `pending`). Ongoing applications keep `application.resume_id` (`initial_schema.sql:368`) and their matching (CLAUDE.md rule 5). Matching always reads stored sections (`applications.repository.js:8-18`).
@@ -821,7 +849,7 @@ New dependencies to approve: `pytesseract`, `Pillow`, `python-docx` (svc) · `@d
 | 41 Brevo SMTP + 6-digit code — **built (Dec 2, 2026); dashboard settings: owner** | S | no (Supabase settings) | 42, 55 |
 | 42 3-step sign-up + consent evidence — **built (Dec 2, 2026)** | M | yes (`20261205000000_v2_applicant_consent.sql`) | 41, 49 |
 | 43 PDF/DOCX/JPG/PNG + OCR + capture check — **built (Dec 3, 2026)** | L | yes (`20261206009500_v2_resume_formats.sql`) | — |
-| 44 Review, versions, diff, flag, recompute | L | yes | 43, 45, 49, 50 |
+| 44 Review, versions, diff, flag, recompute — **built (Dec 3, 2026)** | L | yes (`20261206011000_v2_applicant_data_versions.sql`) | 43, 45, 49 (50 Part B maps the chips later) |
 | 45 Employment history — **built (Dec 3, 2026)** | M | yes (`20261206010000_v2_employment_history.sql`) | 43, 49 (44 later snapshots it) |
 | 46 PSGC address — **built (Dec 2, 2026)** | M | yes (`20261205006000_v2_applicant_address.sql`) | — |
 | 47 Vacancy cities + location prescreen + job filters — **built (Dec 2, 2026)** | M | yes (`20261206007000_v2_vacancy_cities.sql`) | 46, 51 |
@@ -855,7 +883,7 @@ Each file needs the owner's yes before it is written; the owner applies it in th
 | 19c | `20261205006000_v2_applicant_address.sql` (**written Dec 2, 2026; owner yes**) | `applicant.province_code, city_code, barangay_code, barangay, zip_code` (ZIP check `^[0-9]{4}$`), index `applicant_city_code_idx` | Day 2 (46) |
 | 19d (43) | `20261206009500_v2_resume_formats.sql` (**written Dec 3, 2026; owner yes**; sorts after #20d) | `resume_extraction.extraction_source` (check), `resume_extraction.ocr_confidence` (OCR only, check); bucket `resumes` mime types (PDF, DOCX, JPG, PNG) (decision 43) | Day 5 (43) |
 | 19d (45) | `20261206010000_v2_employment_history.sql` (**written Dec 3, 2026; owner yes**; sorts after 19d (43)) | `employment_history` (A11 reason check, `source` resume/applicant, 3 integrity checks), `employment_gap_note` (unique per applicant + gap); RLS on, no policies (decision 45) | Day 6 (45) |
-| 19d (rest) | planned with 44 (a new file sorting after the last applied one) | enum `data_version_kind`; `applicant.current_data_version_id`; `applicant_data_version` (+ v1 backfill); `application.data_version_id` | Day 6 (44) |
+| 19d (44) | `20261206011000_v2_applicant_data_versions.sql` (**written Dec 3, 2026; owner yes; #19d complete**) | enum `data_version_kind`; `applicant.current_data_version_id`; `applicant_data_version` (+ v1 backfill); `application.data_version_id` | Day 6 (44) |
 | 20a | `20261206000000_v2_skills_bank.sql` (**written Dec 2, 2026; owner yes**) | `skill_category`, `skill`, `skill_alias`, `job_vacancy_skill` (decision 50 Part A; no seed rows, no `audit_log`) | Day 3 (50 Part A) |
 | 20b | `20261206005000_v2_job_roles_templates.sql` (**written Dec 2, 2026; owner yes**) | `job_role`, `vacancy_template`, `vacancy_template_skill`; `job_vacancy.job_role_id, created_from_template_id` (decision 51; no reapply columns, no seed rows) | Day 3 (51) |
 | 20c | `20261206007000_v2_vacancy_cities.sql` (**written Dec 2, 2026; owner yes**) | `job_vacancy_city` (decision 47; no backfill: no rows = any location) | Day 4 (47) |
@@ -877,7 +905,7 @@ Each day = one or more tasks (plan → approval → build → tests → lint →
 | 3 | 50 skills bank (+ MAT-06 mapping, import; **Part A built Dec 2, 2026**, MAT-06 with 44); 51 job roles + templates + past postings; settings page shell (tabs) (**built Dec 2, 2026**) | #20a, #20b (written), #20c |
 | 4 | 47 vacancy cities + RANK-01 location + applicant job filters (**built Dec 2, 2026**); 52 reapply rules (RANK-06, settings tab, vacancy fields, early reapply) (**built Dec 2, 2026**) | #20c, #20d (written), #20e |
 | 5 | 43 svc multi-format extraction (EXT-05 OCR, EXT-06 DOCX) + capture check screen (**built Dec 3, 2026**; OCR did not slip) (OCR moves to Day 9 morning if the Tesseract setup slips, A24); 45 svc work-history extraction (EXT-07) (**built Dec 3, 2026**) | — |
-| 6 | 44 review extracted data, versions, diff, HR resume history, recompute before interview; 45 employment history page (**built Dec 3, 2026**) | — |
+| 6 | 44 review extracted data, versions, diff, HR resume history, recompute before interview (**built Dec 3, 2026**); 45 employment history page (**built Dec 3, 2026**) | — |
 | 7 | 53 Google Calendar (OAuth, settings tab, schedule page, Meet, .ics, reschedule sync, dashboard Join); 55 templates tab + email log; 54 competency profile page | #21 |
 | 8 | 56 score sheet (page + PDF); 57 reports builder + CSV export (no saved reports, no PDF; A24); 58 board, simplified (desktop drag + phone "Move to"; A24); 59 data side only (A24); 61 remaining mobile cards | #17, #22 |
 | 9 | 43's OCR in the morning if it slipped from Day 5 (A24). **Full test**: `pnpm test`, `pnpm lint`, `pnpm algo:check` / `algo:map` / `algo:snippets`; edit check scripts (s11–s18, p1–p4 + new `check-v2-*.ps1` for email outbox, reapply, recompute, board moves) — owner runs them on a throwaway reset; manual mobile pass (p15 widths) | — |

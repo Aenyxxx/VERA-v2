@@ -1,0 +1,201 @@
+// Applicant data versions and the recompute before the interview (v2 decision 44; A1, A26, A27).
+//
+// Every confirmed save (profile, employment history, review of extracted data, resume replace; v1 = first confirm)
+// adds a version: a snapshot of the confirmed data + the exact sections svc /match receives (MAT-01) + the changed
+// fields. When the new version's matching input differs from the previous one (= the skills or the work history
+// changed) and the applicant's ongoing application is still waiting_pool or shortlisted, its matching is recomputed:
+// svc /match BEFORE the transaction (CLAUDE.md rule 7), then under the vacancy lock the result is replaced, the
+// threshold re-checked and the shortlist refreshed (RANK-02). From the interview on the score is frozen. The
+// applicant is never told about a score change (A27); a status change uses the existing notifications.
+//
+// Use: const plan = await prepareVersion(applicantId, change);           // before the transaction (svc call)
+//      withTransaction(actor, async (client) => {
+//        await lockForVersion(client, plan);                             // first: vacancy → applicant locks
+//        …the caller's own writes…
+//        await commitVersion(client, plan, { actorId });                  // last: vN+1 + recompute
+//      });
+import {
+  APPLICATION_STATUS as A,
+  DATA_VERSION_KIND,
+  NOTIFICATION_TYPE as N,
+  POOL_REASON,
+  diffSnapshots,
+  jobContentChanged,
+  matchSectionsFor,
+  resolveMatchingWeights,
+  skillPhrases,
+} from "@vera/shared";
+
+import { pool } from "../db/pool.js";
+import { conflict } from "../lib/errors.js";
+import { matchResume } from "../lib/svcClient.js";
+import { lockApplicant } from "../modules/applications/applications.repository.js";
+import {
+  findCurrentVersion,
+  findCurrentVersionId,
+  findRecomputableApplication,
+  insertVersion,
+  linkApplicationToVersion,
+  lockApplicationForRecompute,
+  readCurrentResume,
+  readEmploymentForSnapshot,
+  readProfileCard,
+  replaceMatchingResult,
+} from "../modules/data-versions/data-versions.repository.js";
+import { lockVacancy } from "../modules/vacancies/vacancies.repository.js";
+
+import { notify } from "./notify.js";
+import { addToPool } from "./pool.js";
+import { asSystem, meetsThreshold, refreshShortlist, storedMatchingScore } from "./shortlist.js";
+import { transition } from "./statusMachine.js";
+
+/** A1: only these statuses are recomputed; from the interview on the score is frozen. */
+export const RECOMPUTE_STATUSES = Object.freeze([A.WAITING_POOL, A.SHORTLISTED]);
+export const STALE_VERSION = "Your details were just changed. Reload and try again.";
+
+/** JSON with sorted keys, so sections read from jsonb (Postgres orders keys) compare with sections built in JS. */
+function stable(value) {
+  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
+  if (value && typeof value === "object") {
+    return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${stable(value[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(value ?? null);
+}
+export const sameSections = (a, b) => stable(a ?? {}) === stable(b ?? {});
+
+/** A version's skill list; a v1 from the backfill (not reviewed yet) has the resume's own phrases. */
+export const versionSkills = (version) => version?.snapshot?.skills ?? skillPhrases(version?.matchSections?.skills);
+
+/** Whether the version's matching reads the applicant's edited work history (decision 45 jobs) instead of the file text. */
+export const workHistoryEditedIn = (version) => version?.snapshot?.matchBasis?.experience === "jobs";
+
+/**
+ * Before the transaction: the new version's matching input and, when it changed and an ongoing application can still
+ * be recomputed, the svc result for it.
+ * @param {string} applicantId
+ * @param {{ kind: "upload" | "edit", resumeSections: object, skills?: string[] | null, workHistoryEdited?: boolean,
+ *           jobs?: object[] }} change  skills null = the resume's own phrases (an unedited upload)
+ */
+export async function prepareVersion(applicantId, { kind, resumeSections, skills = null, workHistoryEdited = false, jobs = [] }) {
+  const previous = applicantId ? await findCurrentVersion(pool, applicantId) : null;
+  const { sections, matchBasis } = matchSectionsFor({ resumeSections, skills, workHistoryEdited, jobs });
+
+  let recompute = null;
+  if (previous && !sameSections(sections, previous.matchSections)) {
+    const application = await findRecomputableApplication(applicantId);
+    if (application) {
+      // the weights the application was matched with (MAT-04); an older row without them resolves them again
+      const weights = application.weights ?? resolveMatchingWeights(application.applicantType, application);
+      const match = await matchResume({
+        sections,
+        job: { skills: application.requiredSkills, experience: application.experienceRequirement ?? "" },
+        weights,
+      });
+      recompute = { application, matching: { match, weights, matchingScore: storedMatchingScore(match.matchScore) } };
+    }
+  }
+
+  return {
+    applicantId,
+    kind,
+    previousVersionId: previous?.dataVersionId ?? null,
+    skills: skills ?? skillPhrases(resumeSections?.skills),
+    matchSections: sections,
+    matchBasis,
+    recompute,
+  };
+}
+
+/**
+ * prepareVersion for an edit (profile, employment history, review of extracted data): what is not changed comes from the
+ * current version, so a profile-only edit has the same matching input and never recomputes. `jobs` given = the
+ * employment history being saved: it becomes matching's experience once its job content differs (decision 45 jobs;
+ * stays so until the next upload).
+ */
+export async function prepareEdit(applicantId, { skills, jobs } = {}) {
+  const previous = await findCurrentVersion(pool, applicantId);
+  const resume = await readCurrentResume(pool, applicantId);
+  const previousJobs = previous?.snapshot?.employment ?? [];
+  const workHistoryEdited = workHistoryEditedIn(previous) || (jobs !== undefined && jobContentChanged(previousJobs, jobs));
+  return prepareVersion(applicantId, {
+    kind: DATA_VERSION_KIND.EDIT,
+    resumeSections: resume?.sections ?? {},
+    skills: skills ?? (previous ? versionSkills(previous) : null),
+    workHistoryEdited,
+    jobs: jobs ?? previousJobs,
+  });
+}
+
+/**
+ * First in the caller's transaction: the locks in the documented order (job_vacancy → applicant → application;
+ * the vacancy only when recomputing), then a save from another tab since prepareVersion → 409.
+ * At confirm (no applicant row yet) there is nothing to lock or compare.
+ */
+export async function lockForVersion(client, plan) {
+  if (plan.recompute) await lockVacancy(client, plan.recompute.application.vacancyId);
+  if (!plan.applicantId) return;
+  await lockApplicant(client, plan.applicantId);
+  if ((await findCurrentVersionId(client, plan.applicantId)) !== plan.previousVersionId) throw conflict(STALE_VERSION);
+}
+
+/**
+ * Last in the caller's transaction: the snapshot of what is now saved, vN+1 with its changed fields, and the
+ * recompute. `applicantId` overrides plan.applicantId at confirm (the row was just inserted).
+ */
+export async function commitVersion(client, plan, { actorId, applicantId = plan.applicantId }) {
+  const previous = plan.previousVersionId ? await findCurrentVersion(client, applicantId) : null;
+  const resume = await readCurrentResume(client, applicantId);
+  const snapshot = {
+    profile: await readProfileCard(client, applicantId),
+    skills: plan.skills,
+    ...(await readEmploymentForSnapshot(client, applicantId)),
+    resume: { resumeId: resume.resumeId, fileName: resume.fileName },
+    matchBasis: plan.matchBasis,
+  };
+  const changedFields = previous ? diffSnapshots({ ...previous.snapshot, skills: versionSkills(previous) }, snapshot) : [];
+  const versionNumber = (previous?.versionNumber ?? 0) + 1;
+  const { dataVersionId } = await insertVersion(client, {
+    applicantId,
+    versionNumber,
+    kind: plan.kind,
+    resumeId: resume.resumeId,
+    snapshot,
+    matchSections: plan.matchSections,
+    changedFields,
+    createdBy: actorId,
+  });
+
+  const recomputed = plan.recompute
+    ? await applyRecompute(client, plan.recompute, {
+        dataVersionId,
+        resumeId: plan.kind === DATA_VERSION_KIND.UPLOAD ? resume.resumeId : null, // owner: a new file becomes the application's resume
+      })
+    : false;
+  return { dataVersionId, versionNumber, changedFields, recomputed };
+}
+
+/**
+ * A1 recompute under the locks: still waiting_pool / shortlisted (else frozen: the interview was scheduled meanwhile),
+ * the matching result replaced, the application linked to the version, RANK-02's threshold re-checked and the
+ * shortlist refreshed. Below the threshold an unlocked application takes the below-threshold path; a locked slot
+ * stays shortlisted with its new score (owner; rule 3). Status changes run as the system, like the shortlist refresh.
+ */
+async function applyRecompute(client, { application: planned, matching }, { dataVersionId, resumeId }) {
+  const app = await lockApplicationForRecompute(client, planned.applicationId);
+  if (!app || !RECOMPUTE_STATUSES.includes(app.status)) return false;
+
+  await replaceMatchingResult(client, app.applicationId, matching);
+  await linkApplicationToVersion(client, app.applicationId, { dataVersionId, resumeId });
+
+  const lockedSlot = app.status === A.SHORTLISTED && app.verificationStartedAt !== null;
+  if (!meetsThreshold(matching.matchingScore, planned.matchingThreshold) && !lockedSlot) {
+    const reason = `Matching score ${matching.matchingScore} is below the threshold ${planned.matchingThreshold}.`;
+    await asSystem(client, async () => {
+      await transition(client, app, A.BELOW_THRESHOLD, reason);
+      await addToPool(client, { applicantId: app.applicantId, applicationId: app.applicationId, reason: POOL_REASON.BELOW_THRESHOLD });
+      await notify(client, { userId: app.userId, type: N.BELOW_THRESHOLD, applicationId: app.applicationId, vars: { jobTitle: planned.jobTitle } });
+    });
+  }
+  await refreshShortlist(client, app.vacancyId, app.applicantType);
+  return true;
+}

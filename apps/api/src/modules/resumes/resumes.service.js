@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
 
+import { DATA_VERSION_KIND, skillPhrases } from "@vera/shared";
+
+import { commitVersion, lockForVersion, prepareVersion } from "../../domain/dataVersions.js";
 import { RESUME_TYPES } from "../../lib/fileTypes.js";
 
 import { withTransaction } from "../../db/tx.js";
@@ -8,7 +11,6 @@ import { logger } from "../../lib/logger.js";
 import { moveFile, removeFiles, signedUrl, uploadFile } from "../../lib/storage.js";
 import { extractResume } from "../../lib/svcClient.js";
 import { insertExtraction, insertResume } from "../applicant-profile/applicant-profile.repository.js";
-import { lockApplicant } from "../applications/applications.repository.js";
 import { findApplicantId } from "../documents/documents.repository.js";
 import { listJobs } from "../employment/employment.repository.js";
 import { reasonsComplete } from "../employment/employment.service.js";
@@ -110,6 +112,7 @@ export async function parseResume({ userId, email, file, fileType = RESUME_TYPES
     fileName: file.originalname,
     yearsExperience: extraction.yearsExperience ?? 0,
     capture: captureOf(file, fileType, extraction, await reasonForLeavingFound(userId, replacing, extraction)), // decisions 43, 45
+    skills: skillPhrases(extraction.sections?.skills), // decision 44: the chips reviewed at Setup (MAT-01 phrases)
   };
   if (replacing) return result;
   // The account email is the login and cannot be changed here (FR-PROF-05); the resume's email is ignored.
@@ -130,13 +133,16 @@ export async function replaceResume(userId) {
   const draft = await findDraft(userId);
   if (!draft) throw businessRule("Upload your new resume first.");
   if (await hasPendingOffer(applicantId)) throw conflict(PENDING_OFFER);
+  // Decision 44: the new file is a data version (upload) with the file's own text as matching input; an application
+  // still in waiting_pool / shortlisted is recomputed and switches to this resume (svc called before the transaction).
+  const plan = await prepareVersion(applicantId, { kind: DATA_VERSION_KIND.UPLOAD, resumeSections: draft.extraction?.sections ?? {} });
 
   const filePath = `${applicantId}/${draft.filePath.split("/").pop()}`;
   await moveFile(BUCKET, draft.filePath, filePath);
 
   try {
     await withTransaction(userId, async (client) => {
-      await lockApplicant(client, applicantId); // serializes with apply and a second replace
+      await lockForVersion(client, plan); // vacancy (when recomputing) → applicant: serializes with apply and a second replace
       if (await hasPendingOffer(applicantId, client)) throw conflict(PENDING_OFFER);
       await archiveCurrentResume(client, applicantId);
       const resumeId = await insertResume(client, {
@@ -147,6 +153,7 @@ export async function replaceResume(userId) {
       });
       await insertExtraction(client, resumeId, draft.extraction); // matching reads it; the PDF is never re-sent
       await deleteDraft(userId, client);
+      await commitVersion(client, plan, { actorId: userId });
     });
   } catch (error) {
     await moveFile(BUCKET, filePath, draft.filePath).catch(() => logger.error("resume file not moved back to drafts"));

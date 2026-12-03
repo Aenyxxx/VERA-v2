@@ -24,7 +24,10 @@ export async function listPoolCandidates(vacancyId, db = pool) {
   const { rows } = await db.query(
     `select tp.talent_pool_id as "talentPoolId", tp.applicant_id as "applicantId", p.user_account_id as "userId",
             sa.applicant_type as "applicantType", p.age, p.gender, p.education_level as "educationLevel",
-            p.height_cm::float as "heightCm", r.resume_id as "resumeId", x.sections,
+            p.height_cm::float as "heightCm", r.resume_id as "resumeId",
+            coalesce((select dv.match_sections from public.applicant ap2
+                        join public.applicant_data_version dv on dv.data_version_id = ap2.current_data_version_id
+                       where ap2.applicant_id = tp.applicant_id), x.sections) as sections, -- decision 44: confirmed data
             ua.talent_pool_opt_in as "talentPoolOptIn",
             (select ap.city_code from public.applicant ap where ap.applicant_id = tp.applicant_id) as "cityCode"
        from public.talent_pool tp

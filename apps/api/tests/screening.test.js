@@ -558,3 +558,32 @@ describe("decision 46: the review sheet address", () => {
     expect(res.body.data.applicant).toMatchObject({ barangay: null, zipCode: null });
   });
 });
+
+describe("decision 44: Resume uploaded, Last changed and the HR flags", () => {
+  it("screening rows carry the application's resume date, the latest change after v1 and both flags", async () => {
+    screeningRows = [
+      row({ applicationId: "a1", matchingScore: 70, resumeUploadedAt: "2026-11-01T02:00:00Z", lastChangeAt: "2026-12-01T03:00:00Z", lastChangeKind: "edit" }),
+      row({ applicationId: "a2", matchingScore: 80, resumeUploadedAt: "2026-12-02T02:00:00Z", lastChangeAt: "2026-12-02T02:00:00Z", lastChangeKind: "upload", newResumeToVerify: true }),
+      row({ applicationId: "a3", status: "waiting_pool", matchingScore: 60, resumeUploadedAt: "2026-10-01T02:00:00Z", lastChangeAt: null, changedAfterInterview: true }),
+    ];
+    const res = await hr("get", `/api/admin/screening/${VACANCY_ID}`);
+    const { shortlisted, waitingPool } = res.body.data.groups.experienced;
+    expect(shortlisted.find((s) => s.applicationId === "a1")).toMatchObject({
+      resumeUploadedAt: "2026-11-01T02:00:00Z", lastChange: { at: "2026-12-01T03:00:00Z", kind: "edit" }, changedAfterInterview: false, newResumeToVerify: false,
+    });
+    expect(shortlisted.find((s) => s.applicationId === "a2")).toMatchObject({ lastChange: { kind: "upload" }, newResumeToVerify: true });
+    expect(waitingPool[0]).toMatchObject({ lastChange: null, changedAfterInterview: true }); // "No changes"
+    const [sql] = pool.query.mock.calls.find(([s]) => s.includes('as "documentStatuses"'));
+    expect(sql).toContain('as "resumeUploadedAt"');
+    expect(sql).toContain('as "changedAfterInterview"');
+    expect(sql).toContain('as "newResumeToVerify"');
+  });
+
+  it("the review sheet carries both flags (computed in the same query)", async () => {
+    appRow = hrApp({ changedAfterInterview: true, newResumeToVerify: true });
+    const res = await hr("get", `/api/admin/applications/${APP_ID}`);
+    expect(res.body.data.application).toMatchObject({ changedAfterInterview: true, newResumeToVerify: true });
+    const [sql] = pool.query.mock.calls.find(([s]) => s.includes("join public.v_applicant_profile p"));
+    expect(sql).toMatch(/nr\.uploaded_at > a\.applied_at/);
+  });
+});

@@ -266,7 +266,7 @@ describe("POST /api/applicant/applications", () => {
     });
     expect(matchResume).not.toHaveBeenCalled();
     const [insert] = txSql("insert into public.application ");
-    expect(insert.params).toEqual([APPLICANT_ID, VACANCY_ID, RESUME_ID, "experienced", "prescreen_failed", "Age must be between 18 and 35 (you are 40).", "direct"]);
+    expect(insert.params).toEqual([APPLICANT_ID, VACANCY_ID, RESUME_ID, "experienced", "prescreen_failed", "Age must be between 18 and 35 (you are 40).", "direct", null]); // decision 44: no version in this fixture
     expect(txSql("insert into public.matching_result")).toHaveLength(0);
     // Decision 17: kept in the applicant pool ("Waiting"); the earlier active entry is closed first (domain/pool.js)
     const closeIndex = txCalls.findIndex((c) => c.sql.startsWith("update public.talent_pool set removed_at = now()"));

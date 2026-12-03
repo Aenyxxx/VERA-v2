@@ -1,0 +1,14 @@
+{
+  "_about": "Decision 44: the same Skills text through svc MAT-01 _lines(split_commas=True) and @vera/shared skillPhrases must give the same phrases (tests/test_skill_phrases.py and apps/api/tests/matchInput.test.js).",
+  "cases": [
+    { "text": "Cash handling, POS system, MS Office", "phrases": ["Cash handling", "POS system", "MS Office"] },
+    { "text": "- Customer service\n- Stock counting\n- Cash handling", "phrases": ["Customer service", "Stock counting", "Cash handling"] },
+    { "text": "• Inventory; Food safety\n* Forklift operation.", "phrases": ["Inventory", "Food safety", "Forklift operation"] },
+    { "text": "Cash handling, cash HANDLING, Cash handling.", "phrases": ["Cash handling"] },
+    { "text": "Go, C#, SQL, Excel", "phrases": ["SQL", "Excel"] },
+    { "text": "March 2022 - Present\nTeamwork\n2019 - 2021\nJan 2020 to Dec 2020", "phrases": ["Teamwork"] },
+    { "text": "...Typing...,  Data entry  ,", "phrases": ["Typing", "Data entry"] },
+    { "text": "", "phrases": [] },
+    { "text": "\n\n  \n", "phrases": [] }
+  ]
+}

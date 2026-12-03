@@ -2,6 +2,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { geoResponse } from "@/test/geo";
@@ -52,9 +53,10 @@ const routes = (profile = PROFILE, photoUrl = null) => async (path) =>
 function renderCard() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
+    <MemoryRouter>
     <QueryClientProvider client={queryClient}>
       <ProfileCard />
-    </QueryClientProvider>,
+    </QueryClientProvider></MemoryRouter>,
   );
 }
 
@@ -75,9 +77,10 @@ describe("ProfileCard", () => {
   it("decision 31/35: initials avatar (first + last name) and no Upload photo in view mode", async () => {
     api.get.mockImplementation(routes({ ...PROFILE, firstName: "Ana Marie", lastName: "Santos" }));
     const { container } = render(
+      <MemoryRouter>
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <ProfileCard />
-      </QueryClientProvider>,
+      </QueryClientProvider></MemoryRouter>,
     );
     expect(await screen.findByRole("heading", { name: "Ana Marie Santos" })).toBeInTheDocument();
     expect(screen.getByText("AS")).toBeInTheDocument(); // first + last, not the first two words ("AM")
@@ -95,9 +98,10 @@ describe("ProfileCard", () => {
   it("decision 48: the header avatar shows the saved photo instead of the initials", async () => {
     api.get.mockImplementation(routes(PROFILE, "https://storage.test/photos/p1/x.jpg"));
     const { container } = render(
+      <MemoryRouter>
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <ProfileCard />
-      </QueryClientProvider>,
+      </QueryClientProvider></MemoryRouter>,
     );
     expect(await screen.findByRole("heading", { name: "Juan Dela Cruz" })).toBeInTheDocument();
     await waitFor(() => expect(container.querySelector("img")).toHaveAttribute("src", "https://storage.test/photos/p1/x.jpg"));
@@ -282,5 +286,13 @@ describe("ProfileCard", () => {
     renderCard();
     expect(await screen.findByText("Your profile could not be loaded")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+  });
+});
+
+describe("decision 44: Edit extracted data", () => {
+  it("the view mode links to Review extracted details", async () => {
+    api.get.mockImplementation(routes());
+    renderCard();
+    expect(await screen.findByRole("link", { name: "Edit extracted data" })).toHaveAttribute("href", "/applicant/review");
   });
 });

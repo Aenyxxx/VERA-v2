@@ -11,11 +11,13 @@ import { companiesRouter } from "./modules/companies/companies.routes.js";
 import { competenciesRouter } from "./modules/competencies/competencies.routes.js";
 import { consentsRouter } from "./modules/consents/consents.routes.js";
 import { dashboardRouter } from "./modules/dashboard/dashboard.routes.js";
+import { dataVersionsRouter } from "./modules/data-versions/data-versions.routes.js";
 import { documentRequestsRouter, documentsRouter } from "./modules/documents/documents.routes.js";
 import { earlyReapplyRouter } from "./modules/early-reapply/early-reapply.routes.js";
 import { endorsementsRouter } from "./modules/endorsements/endorsements.routes.js";
 import { employmentRouter } from "./modules/employment/employment.routes.js";
 import { evaluationsRouter } from "./modules/evaluations/evaluations.routes.js";
+import { extractedRouter } from "./modules/extracted/extracted.routes.js";
 import { geoRouter } from "./modules/geo/geo.routes.js";
 import { healthRouter } from "./modules/health/health.routes.js";
 import { adminInterviewsRouter, applicantInterviewsRouter } from "./modules/interviews/interviews.routes.js";
@@ -49,6 +51,7 @@ applicant.use("/resume", resumesRouter);
 applicant.use("/profile/photo", applicantPhotoRouter); // decision 48: PUT/DELETE photo, GET own signed URL
 applicant.use("/profile", applicantProfileRouter);
 applicant.use("/employment", employmentRouter); // decision 45: Employment history (GET, PUT with the declaration)
+applicant.use("/extracted", extractedRouter); // decision 44: Review extracted details (GET, PUT with the declaration)
 applicant.use("/documents", documentsRouter);
 applicant.use("/document-requests", documentRequestsRouter); // FR-DOC-03 action items
 applicant.use("/vacancies", publicVacanciesRouter); // agency-branded: never company fields (rule 4)
@@ -78,6 +81,7 @@ admin.use("/vacancies", vacanciesRouter);
 admin.use("/vacancies", adminRankingRouter); // /:id/ranking, /:id/notify (S15)
 admin.use("/vacancies", adminInvitationsRouter); // /:id/invitations, /:id/pool-matching (Phase 3)
 admin.use(screeningRouter); // /screening, /applications/:id, /resumes|documents/:id/verification, /document-requests
+admin.use(dataVersionsRouter); // decision 44: /applications/:id/history[/resume-url] (Resume history, p6)
 admin.use(adminInterviewsRouter); // /interviewers, /interviews (S13)
 admin.use(evaluationsRouter); // /applications/:id/evaluation[/reuse] (S14)
 admin.use(endorsementsRouter); // /endorsements, /endorsement-items/:id/outcome, /advance, /training-failed (S16, decision 37C)

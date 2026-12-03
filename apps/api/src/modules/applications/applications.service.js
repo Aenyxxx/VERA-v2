@@ -146,6 +146,7 @@ export async function applyToVacancy(userId, { vacancyId, applicantType, attachD
         applicantType,
         status,
         reason,
+        dataVersionId: applicant.dataVersionId ?? null, // decision 44: the version its matching used
       });
       await consumeReapplyException(client, { applicantId: applicant.applicantId, vacancyId, applicationId }); // decision 52
       // Decision 16: kept for every outcome, so HR sees what was sent even for a pool entry.

@@ -12,6 +12,7 @@ import Dashboard from "@/pages/applicant/Dashboard";
 import Documents from "@/pages/applicant/Documents";
 import JobDetailPage from "@/pages/applicant/JobDetailPage";
 import Jobs from "@/pages/applicant/Jobs";
+import ReviewExtracted from "@/pages/applicant/ReviewExtracted";
 import Setup from "@/pages/applicant/Setup";
 import Applicants from "@/pages/admin/Applicants";
 import Companies from "@/pages/admin/Companies";
@@ -23,6 +24,7 @@ import InterviewEvaluation from "@/pages/admin/InterviewEvaluation";
 import Interviews from "@/pages/admin/Interviews";
 import Screening from "@/pages/admin/Screening";
 import Reports from "@/pages/admin/Reports";
+import ResumeHistory from "@/pages/admin/ResumeHistory";
 import ScreeningVacancy from "@/pages/admin/ScreeningVacancy";
 import Settings from "@/pages/admin/Settings";
 import SkillsBank from "@/pages/admin/SkillsBank";
@@ -74,6 +76,7 @@ export const routes = [
                   { path: "/applicant/jobs", element: <Jobs /> },
                   { path: "/applicant/jobs/:vacancyId", element: <JobDetailPage /> },
                   { path: "/applicant/documents", element: <Documents /> },
+                  { path: "/applicant/review", element: <ReviewExtracted /> }, // decision 44: Review extracted details
                   { path: "/applicant/notifications", element: <Notifications /> },
                 ],
               },
@@ -99,6 +102,7 @@ export const routes = [
               { path: "/admin/screening", element: <Screening /> },
               { path: "/admin/screening/:vacancyId", element: <ScreeningVacancy /> },
               { path: "/admin/screening/:vacancyId/:applicationId", element: <ScreeningVacancy /> },
+              { path: "/admin/screening/:vacancyId/:applicationId/history", element: <ResumeHistory /> }, // decision 44 (p6)
               { path: "/admin/interviews", element: <Interviews /> },
               { path: "/admin/interviews/:vacancyId", element: <Interviews /> },
               { path: "/admin/interviews/:vacancyId/:applicationId", element: <InterviewEvaluation /> },

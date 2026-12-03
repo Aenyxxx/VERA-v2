@@ -3,6 +3,7 @@
 import { MULTI_DOCUMENT_TYPES, REQUEST_STATUS, VERIFICATION_STATUS } from "@vera/shared";
 
 import { pool } from "../../db/pool.js";
+import { changedAfterInterviewSql, lastChangeSql, newResumeToVerifySql } from "../data-versions/data-versions.repository.js";
 
 /**
  * "New upload to verify": a current supporting document that is pending AND either replaced an earlier copy of the
@@ -74,7 +75,12 @@ export async function listScreeningApplications(vacancyId, statuses, db = pool) 
               where q.application_id = a.application_id and q.status = '${REQUEST_STATUS.PENDING}') as "pendingRequests",
             exists (select 1 from public.final_evaluation fe
                      join public.application x on x.application_id = fe.application_id
-                    where x.applicant_id = a.applicant_id and x.application_id <> a.application_id) as "ratingsOnFile"
+                    where x.applicant_id = a.applicant_id and x.application_id <> a.application_id) as "ratingsOnFile",
+            -- decision 44: Resume uploaded (the application's resume), Last changed, and the two HR flags
+            (select r.uploaded_at from public.resume r where r.resume_id = a.resume_id) as "resumeUploadedAt",
+            ${lastChangeSql("a")},
+            ${changedAfterInterviewSql("a")} as "changedAfterInterview",
+            ${newResumeToVerifySql("a")} as "newResumeToVerify"
        from public.application a
        join public.applicant p on p.applicant_id = a.applicant_id
        left join public.matching_result m on m.application_id = a.application_id
@@ -101,7 +107,9 @@ export async function findApplicationForHr(applicationId, db = pool) {
             m.experience_score::float as "experienceScore", m.years_experience::float as "yearsExperience",
             m.matched_skills as "matchedSkills", m.missing_skills as "missingSkills",
             m.skill_matches as "skillMatches", m.experience_matches as "experienceMatches",
-            m.weights, m.model_name as "modelName", m.warnings
+            m.weights, m.model_name as "modelName", m.warnings,
+            ${changedAfterInterviewSql("a")} as "changedAfterInterview", -- decision 44
+            ${newResumeToVerifySql("a")} as "newResumeToVerify"
        from public.application a
        join public.job_vacancy v on v.job_vacancy_id = a.job_vacancy_id
        join public.company c on c.company_id = v.company_id

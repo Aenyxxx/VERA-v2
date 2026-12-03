@@ -12,3 +12,5 @@ export * from "./photos.js";
 export * from "./skills.js";
 export * from "./reapply.js";
 export * from "./employment.js";
+export * from "./matchInput.js";
+export * from "./dataVersions.js";

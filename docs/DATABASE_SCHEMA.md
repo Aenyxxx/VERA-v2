@@ -125,6 +125,15 @@ erDiagram
 - Replacement is **allowed during active applications**: every `application.resume_id` keeps pointing at the resume it was sent with, and HR screening, verification, interview scheduling and reused-ratings checks read **that** resume (`screening.repository.js` → `findApplicationResume`). New applications, pool matching and rematch read the current resume. Blocked while the applicant has a pending `pool_invitation` (rematch offer or job invitation), which stores matching from the current resume.
 - A new resume starts with `verification_status = 'pending'` (verification reset). Verification stays per resume row, so verifying an archived resume for its application never touches the new one.
 
+**`applicant_data_version`** *(v2, decision 44; migration `20261206011000_v2_applicant_data_versions.sql`)* — applicant 1–N, resume 1–N.
+- **One row per confirmed save:** `version_number` (unique per applicant), `kind` (`data_version_kind`: `upload` = a new file, `edit` = corrected data), `resume_id` (NO ACTION, checked at statement end), `created_by`, `created_at`.
+- **`snapshot`:** the profile card, the skills (null = a backfilled v1 not reviewed yet: the resume's phrases), the employment history and gap notes, the resume, and `matchBasis`.
+- **`match_sections`:** the exact sections svc `/match` receives. Unedited data = `resume_extraction.sections` byte for byte.
+- **`changed_fields`:** field keys changed vs the previous version.
+- **Links:** `applicant.current_data_version_id` = the latest version (on delete set null); `application.data_version_id` = the version its matching used (NO ACTION; null = before decision 44).
+- **Recompute (A1):** a version whose `match_sections` differ, while the application is `waiting_pool` / `shortlisted`, replaces `matching_result` (`computed_at`), sets `data_version_id` (and `resume_id` for a new file) and re-checks the threshold.
+- **Computed flags, not stored:** "Changed after interview scheduled" = a version newer than the application's first `interview_schedule.created_at`; "New resume, needs verification" = the application's resume was uploaded after `applied_at` and is `pending`.
+
 **`employment_history`** *(v2, decision 45; migration `20261206010000_v2_employment_history.sql`)* — applicant 1–N: the applicant's jobs (live data; decision 44 will snapshot it).
 - **Job:** `job_title`, `employer` (`''` allowed only for a resume row not yet corrected); `start_month` / `end_month` (dates on the 1st; `end_month` null = current job, `end_month ≥ start_month`); `duties`.
 - **Reason:** `reason_for_leaving` (A11: `still_employed`, `end_of_contract`, `better_opportunity`, `resigned_personal`, `relocation`, `health`, `company_closed`, `other`; `still_employed` only when `end_month` is null); `reason_detail` ≤ 500.
@@ -869,6 +878,25 @@ select (select count(*) from information_schema.tables where table_schema = 'pub
 ```
 Expected: `4`, `4`, `3`, `0`. After `pnpm --filter api seed:demo` on a reset database: 8 skills in "Retail", and each demo vacancy has 4 `job_vacancy_skill` rows whose names, in `sort_order`, equal its `required_skills` lines.
 
+**Verifying `20261206011000_v2_applicant_data_versions.sql`** (v2, decision 44; approved by the owner Dec 3, 2026).
+- Run it in the SQL Editor **before** starting the new API code. Every save reads and writes versions, and matching reads `match_sections`.
+- The backfill switches off `set_updated_at` on `applicant` (`20261006000000_initial_schema.sql:654`) while it sets `current_data_version_id`.
+- Then run:
+```sql
+select (select count(*) from pg_type where typname = 'data_version_kind')                                as enum_kind,         -- 1
+       (select relrowsecurity from pg_class where relname = 'applicant_data_version')                    as rls_on,            -- true
+       (select count(*) from public.applicant a
+          where exists (select 1 from public.resume r where r.applicant_id = a.applicant_id and r.is_current)
+            and a.current_data_version_id is null)                                                       as without_version,   -- 0
+       (select count(*) from public.applicant_data_version where version_number = 1)                     as v1_rows,           -- = applicants with a resume
+       (select count(*) from public.applicant_data_version v
+          join public.resume_extraction x on x.resume_id = v.resume_id
+         where v.match_sections is distinct from x.sections)                                            as changed_inputs,    -- 0
+       (select count(*) from public.application where data_version_id is not null)                      as linked_apps;       -- 0
+```
+- **Expected:** `1, true, 0, N, 0, 0`.
+- **After an applicant edits skills** (Review extracted details): v2 (`edit`, `changed_fields = ["skills"]`). If the application was `waiting_pool` / `shortlisted`, its `matching_result.computed_at` moves and `data_version_id` points to v2.
+
 **Verifying `20261206010000_v2_employment_history.sql`** (v2, decision 45; approved by the owner Dec 3, 2026).
 - Run it in the SQL Editor **before** starting the new API code. Confirm writes `employment_history` rows, and My Profile reads them.
 - Then run:
@@ -998,6 +1026,7 @@ A transaction may skip a level, but never locks an earlier level after a later o
 | Verify / reject resume or document (S12) | job_vacancy → application | `screening.service.js` → `withShortlistedApplication` |
 | Document request (S12) | job_vacancy → application | same |
 | Drop (S12) | job_vacancy → applicant → application, then `refreshShortlist` (vacancy already held) | `screening.service.js` → `dropApplication` |
+| Data version save + recompute (v2, decision 44) | job_vacancy (only when recomputing) → applicant (`lockForVersion`, first in the save) → application (`lockApplicationForRecompute`), then `refreshShortlist`; svc `/match` ran before the transaction | `domain/dataVersions.js` |
 | Schedule interview / edit time / applicant confirm (S13) | job_vacancy → application; the attempt is read again after the application lock | `interviews.service.js` |
 | Mark no-show (S13) | the Drop transaction above (job_vacancy → applicant → application); its `checkLocked` hook re-reads and closes the attempt under those locks | `interviews.service.js` → `markNoShow` |
 | Evaluate (S14) | job_vacancy → applicant (the `talent_pool` entry is per applicant) → application; the latest attempt (with `scheduled_at <= now()`) and the application's matching/passing scores are read again after the application lock; then `competency_rating` × 15, `final_evaluation`, attempt → `completed`, status change, pool entry | `evaluations.service.js` → `evaluateApplication` |

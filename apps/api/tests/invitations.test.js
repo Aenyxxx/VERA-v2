@@ -339,7 +339,7 @@ describe("POST /api/applicant/offers/:id/accept | /decline for a job invitation 
     expect(withTransaction.mock.calls[0][0]).toBe(USER_ID);
 
     const [insert] = txSql("insert into public.application ");
-    expect(insert.params).toEqual(["p1", VACANCY, "r1-new", "experienced", "waiting_pool", "Accepted job invitation", "talent_pool"]);
+    expect(insert.params).toEqual(["p1", VACANCY, "r1-new", "experienced", "waiting_pool", "Accepted job invitation", "talent_pool", null]);
     expect(txSql("insert into public.matching_result")[0].params.slice(0, 2)).toEqual([NEW_APP, 71.15]);
     expect(txSql("update public.pool_invitation set status")[0].params).toEqual([OFFER, "pending", "accepted", NEW_APP]);
     expect(txSql("update public.talent_pool set removed_at = now(), availability")[0].params).toEqual(["tp1", "reapplied"]);

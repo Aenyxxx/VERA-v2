@@ -506,3 +506,45 @@ describe("decision 45: the resume's jobs on the review step", () => {
   });
 });
 
+
+describe("decision 44: the skills as chips on the review step", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    api.get.mockImplementation(
+      async (path) => geoResponse(path) ?? { userId: "u1", email: "juan@vera.test", role: "applicant", hasProfile: false },
+    );
+  });
+
+  it("the parse's skills show as chips; a removed and an added skill go with Confirm profile", async () => {
+    api.post.mockResolvedValueOnce({ ...PARSED, skills: ["Cash handling", "POS system"] });
+    const user = userEvent.setup();
+    renderSetup();
+    await user.upload(screen.getByLabelText("Choose your resume file"), resumePdf());
+    const list = await screen.findByRole("list", { name: "Skills" });
+    expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Cash handling", "POS system"]);
+    await user.click(screen.getByRole("button", { name: "Remove POS system" }));
+    await user.type(screen.getByLabelText("Add a skill"), "Inventory{Enter}");
+    expect(within(screen.getByRole("list", { name: "Skills" })).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Cash handling", "Inventory"]);
+
+    await completeAddress(user);
+    api.post.mockResolvedValueOnce({ applicantId: "a1" });
+    await user.click(screen.getByRole("button", { name: "Confirm profile" }));
+    const declaration = await screen.findByRole("dialog", { name: "Declaration" });
+    await user.click(within(declaration).getByRole("checkbox", { name: DECLARATION_AGREE }));
+    await user.click(within(declaration).getByRole("button", { name: "Confirm and save" }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(2));
+    const [path, body] = api.post.mock.calls[1];
+    expect(path).toBe("/applicant/profile/confirm");
+    expect(body.skills).toEqual(["Cash handling", "Inventory"]);
+  });
+
+  it("an older parse answer without skills shows no chips and sends none", async () => {
+    api.post.mockResolvedValueOnce(PARSED);
+    const user = userEvent.setup();
+    renderSetup();
+    await user.upload(screen.getByLabelText("Choose your resume file"), resumePdf());
+    await screen.findByLabelText("First name");
+    expect(screen.queryByRole("list", { name: "Skills" })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Add a skill")).not.toBeInTheDocument();
+  });
+});

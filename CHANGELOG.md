@@ -16,6 +16,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`f119a32` in this repository's history, Oct 27, 2026). Everything from **[Unreleased]** below downward is v1; v2 changes go in this section.
 
 ### Database
+- Decision 44 (v2, Dec 3, 2026; owner yes): migration `20261206011000_v2_applicant_data_versions.sql` (the rest of #19d).
+  - **Schema:** enum `data_version_kind`; table `applicant_data_version` (snapshot, match_sections, changed_fields; unique per applicant + number; RLS on, no policies); `applicant.current_data_version_id`; `application.data_version_id`.
+  - **FKs:** NO ACTION instead of RESTRICT (owner), checked at statement end.
+  - **Backfill:** v1 per applicant from the current resume's extraction, with the `set_updated_at` trigger off.
+  - **Not yet applied:** the owner runs it before starting the new API code.
 - Decision 45 (v2, Dec 3, 2026; owner yes): migration `20261206010000_v2_employment_history.sql` (45's part of #19d).
   - **`employment_history`:** the applicant's jobs; months on the 1st; end null = current job; `reason_for_leaving` from the A11 list; `reason_detail` ≤ 500; `source` resume / applicant; `sort_order`; `set_updated_at`.
   - **`employment_gap_note`:** a note per gap, unique per applicant + gap.
@@ -78,6 +83,16 @@ v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`
   - ERD: entity `email_template`, attribute `notification.email_attempts`.
 
 ### Added
+- Decision 44 (v2, Dec 3, 2026): **data versions, Review extracted details, Resume history, recompute before the interview** (p2, p6, p15; A1, A26, A27).
+  - **Shared:** `matchInput.js` (MAT-01: the same skill split as svc, a shared fixture), `dataVersions.js`.
+  - **API:**
+    - every confirmed save adds a version (`domain/dataVersions.js`);
+    - the recompute of an application still in `waiting_pool` / `shortlisted` (svc before the transaction, vacancy → applicant → application locks, threshold, shortlist refresh, a locked slot kept, a new file becomes the application's resume);
+    - `GET` / `PUT /api/applicant/extracted`;
+    - `GET /api/admin/applications/:id/history` and `/history/resume-url`;
+    - screening rows: `resumeUploadedAt`, `lastChange`, `changedAfterInterview`, `newResumeToVerify`;
+    - the parse response's `skills` and confirm's `skills`.
+  - **Web:** the Setup skill chips, Review extracted details, Resume history, the screening row columns and badges, the review sheet flags and link.
 - Decision 45 (v2, Dec 3, 2026): **Employment history** (p4).
   - **svc:** **EXT-07** `workHistory` from the experience section (title, employer, start / end month, duties); informational, never scored.
   - **API:**
@@ -184,6 +199,9 @@ v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`
   - Nothing new is sent or stored; Part B (API + `consent_record`) comes with decision 42.
 
 ### Changed
+- Decision 44: **CLAUDE.md rule 5 amended.** Ongoing applications in `waiting_pool` / `shortlisted` follow the applicant's latest data version (recompute); from the interview on they keep their resume and score.
+- Decision 44: apply, pool invitations and rematch read the current version's `match_sections` (the same text as before for unedited data).
+- Decision 44: new status moves `waiting_pool → below_threshold` and `shortlisted → below_threshold` (recompute; unlocked only).
 - Decision 45: the svc `extractorVersion` is 1.2.0 (`/extract` adds `workHistory`). Text PDFs are otherwise unchanged: the identity snapshot gained only that key.
 - Decision 43: EXT-01 is renamed "File validation and PDF text extraction". A text PDF gives byte-identical text and identical scores (snapshot test). The svc `extractorVersion` is 1.1.0. Multer's size message no longer says PDF.
 - Decision 43: python-docx (approved) was **not** kept. Its lxml dependency was blocked by Windows Application Control, so DOCX is read with the standard library (owner, Dec 3, 2026).

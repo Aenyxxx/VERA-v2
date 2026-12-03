@@ -576,3 +576,50 @@ describe("decision 45: Employment history on the review sheet (HR only)", () => 
     expect(within(dialog).getByText("No employment history on file.")).toBeInTheDocument();
   });
 });
+
+describe("decision 44: Resume uploaded, Last changed and the HR flags", () => {
+  it("each row says when the resume was uploaded and when the data last changed; the two flags are badges", async () => {
+    const view = structuredClone(VIEW);
+    view.groups.experienced.shortlisted = [
+      entry({ applicationId: "a1", applicantName: "Juan Dela Cruz", resumeUploadedAt: "2026-11-01T02:00:00Z", lastChange: { at: "2026-12-01T03:00:00Z", kind: "edit" } }),
+      entry({ applicationId: "a2", applicantName: "Ana Cruz", resumeUploadedAt: "2026-12-02T02:00:00Z", lastChange: { at: "2026-12-02T02:00:00Z", kind: "upload" }, newResumeToVerify: true }),
+    ];
+    view.groups.experienced.waitingPool = [
+      entry({ applicationId: "a3", applicantName: "Ben Reyes", resumeUploadedAt: "2026-10-01T02:00:00Z", lastChange: null, changedAfterInterview: true }),
+    ];
+    api.get.mockImplementation(async (path) => (path === `/admin/screening/${V}` ? view : null));
+    renderAt(`/admin/screening/${V}`);
+    const juan = await screen.findByRole("link", { name: "Review Juan Dela Cruz" });
+    expect(juan).toHaveTextContent("Resume uploaded Nov 1, 2026 · Last changed Dec 1, 2026 · edited");
+    const ana = screen.getByRole("link", { name: "Review Ana Cruz" });
+    expect(ana).toHaveTextContent("Last changed Dec 2, 2026 · new file");
+    expect(within(ana).getByText("New resume, needs verification")).toBeInTheDocument();
+    expect(within(juan).queryByText("New resume, needs verification")).not.toBeInTheDocument();
+  });
+
+  it("the waiting pool row: 'No changes' and the 'Changed after interview scheduled' badge", async () => {
+    const view = structuredClone(VIEW);
+    view.groups.experienced.waitingPool = [entry({ applicationId: "a3", applicantName: "Ben Reyes", resumeUploadedAt: "2026-10-01T02:00:00Z", lastChange: null, changedAfterInterview: true })];
+    api.get.mockImplementation(async (path) => (path === `/admin/screening/${V}` ? view : null));
+    renderAt(`/admin/screening/${V}`);
+    const ben = await screen.findByRole("link", { name: "Review Ben Reyes" });
+    expect(ben).toHaveTextContent("Last changed No changes");
+    expect(within(ben).getByText("Changed after interview scheduled")).toBeInTheDocument();
+  });
+
+  it("the review sheet: the two flag lines and the Resume history link", async () => {
+    review = sheet({ application: { ...sheet().application, newResumeToVerify: true, changedAfterInterview: true } });
+    renderAt(`/admin/screening/${V}/a1`);
+    const dialog = await openSheet();
+    expect(within(dialog).getByText(/^New resume, needs verification/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/^Changed after interview scheduled/)).toBeInTheDocument();
+    expect(within(dialog).getByRole("link", { name: "Resume history" })).toHaveAttribute("href", `/admin/screening/${V}/a1/history`);
+  });
+
+  it("the review sheet without flags shows neither line", async () => {
+    renderAt(`/admin/screening/${V}/a1`);
+    const dialog = await openSheet();
+    expect(within(dialog).queryByText(/^New resume, needs verification/)).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(/^Changed after interview scheduled/)).not.toBeInTheDocument();
+  });
+});

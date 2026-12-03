@@ -2,6 +2,7 @@ import { EDUCATION_LEVELS, GENDER } from "@vera/shared";
 import { z } from "zod";
 
 import { declarationAccepted } from "../consents/consents.schemas.js";
+import { skillsSchema } from "../extracted/extracted.schemas.js";
 import { findBarangayName, findCity, findProvince } from "../geo/geo.data.js";
 
 const required = (label, max = 100) => z.string().trim().min(1, `Enter your ${label}`).max(max);
@@ -74,3 +75,9 @@ export const profileSchema = profileFields.superRefine(checkAddress).transform(w
 
 // Decision 49 Part B: confirm and edit also need the applicant's declaration (stored as a consent_record).
 export const profileBodySchema = profileFields.extend({ declarationAccepted }).superRefine(checkAddress).transform(withAddressNames);
+
+// Decision 44: confirm also takes the skills the applicant reviewed at Setup (absent = the resume's own phrases).
+export const confirmBodySchema = profileFields
+  .extend({ declarationAccepted, skills: skillsSchema.optional() })
+  .superRefine(checkAddress)
+  .transform(withAddressNames);

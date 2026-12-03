@@ -10,6 +10,7 @@ import {
 
 import { pool } from "../../db/pool.js";
 import { withTransaction } from "../../db/tx.js";
+import { commitVersion, lockForVersion, prepareEdit } from "../../domain/dataVersions.js";
 import { businessRule, notFound, validationError } from "../../lib/errors.js";
 import { insertDeclaration } from "../consents/consents.repository.js";
 import { findApplicantId } from "../documents/documents.repository.js";
@@ -52,6 +53,8 @@ export async function getEmployment(userId) {
  * out are deleted, kept jobs updated (their source stays), new jobs inserted (source applicant), the order saved, the
  * gap notes replaced, and the applicant's declaration stored (decision 49, consent_record source profile).
  * A note must belong to a gap the submitted jobs have (≥ 2 months between jobs), else 422.
+ * Decision 44: the save is a data version (edit). Once the job content differs, matching's experience is the job list,
+ * so an application still in waiting_pool / shortlisted is recomputed (svc called before the transaction; A1).
  */
 export async function saveEmployment({ userId, jobs, gapNotes, evidence = {} }) {
   const applicantId = await findApplicantId(userId);
@@ -65,7 +68,9 @@ export async function saveEmployment({ userId, jobs, gapNotes, evidence = {} }) 
     if (!gaps.some((gap) => gap.start === note.gapStart && gap.end === note.gapEnd)) throw businessRule(GAP_GONE);
   }
 
+  const plan = await prepareEdit(applicantId, { jobs });
   await withTransaction(userId, async (client) => {
+    await lockForVersion(client, plan); // vacancy (when recomputing) → applicant, then the job rows
     const ownIds = await lockJobIds(client, applicantId);
     if (sentIds.some((id) => !ownIds.includes(id))) throw notFound("A job you edited was not found. Reload the page.");
     await deleteJobsExcept(client, applicantId, sentIds);
@@ -75,6 +80,7 @@ export async function saveEmployment({ userId, jobs, gapNotes, evidence = {} }) 
     }
     await replaceGapNotes(client, applicantId, gapNotes);
     await insertDeclaration(client, { userId, source: "profile", evidence });
+    await commitVersion(client, plan, { actorId: userId });
   });
 
   return employmentOf(applicantId);

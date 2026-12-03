@@ -104,6 +104,11 @@ export async function getScreeningVacancy(vacancyId) {
     locked: isLocked(row),
     ratingsOnFile: row.ratingsOnFile,
     ...verificationSummary(row),
+    // decision 44: Resume uploaded · Last changed ("edited" / "new file"; null = no change since v1) · HR flags
+    resumeUploadedAt: row.resumeUploadedAt ?? null,
+    lastChange: row.lastChangeAt ? { at: row.lastChangeAt, kind: row.lastChangeKind } : null,
+    changedAfterInterview: row.changedAfterInterview ?? false,
+    newResumeToVerify: row.newResumeToVerify ?? false,
   });
   const group = (type) => ({
     quota: vacancy.quota,
@@ -164,6 +169,9 @@ export async function getApplicationForHr(applicationId) {
       applicationSource: app.applicationSource,
       appliedAt: app.appliedAt,
       locked: isLocked(app),
+      // decision 44: computed HR flags (A1; owner: a recompute switched to a new, unverified resume)
+      changedAfterInterview: app.changedAfterInterview ?? false,
+      newResumeToVerify: app.newResumeToVerify ?? false,
     },
     vacancy: { vacancyId: app.vacancyId, jobTitle: app.jobTitle, companyName: app.companyName },
     applicant: {

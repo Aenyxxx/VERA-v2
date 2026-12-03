@@ -167,13 +167,17 @@ export async function countCommitted(client, vacancyId) {
   return rows[0].committed;
 }
 
-/** The accepted offer's application: source rematch, straight to for_endorsement (BR-23; assertInitial checks it). */
+/**
+ * The accepted offer's application: source rematch, straight to for_endorsement (BR-23; assertInitial checks it).
+ * Decision 44: data_version_id = the applicant's current version (the confirmed data the offer was matched on).
+ */
 export async function insertRematchApplication(client, { applicantId, vacancyId, resumeId, applicantType }) {
   const { rows } = await client.query(
     `insert into public.application
-       (applicant_id, job_vacancy_id, resume_id, applicant_type, status, status_reason, application_source)
+       (applicant_id, job_vacancy_id, resume_id, applicant_type, status, status_reason, application_source, data_version_id)
      values ($1::uuid, $2::uuid, $3::uuid, $4::public.applicant_type, $5::public.application_status, $6::text,
-             $7::public.application_source)
+             $7::public.application_source,
+             (select current_data_version_id from public.applicant where applicant_id = $1::uuid))
      returning application_id as "applicationId"`,
     [applicantId, vacancyId, resumeId, applicantType, A.FOR_ENDORSEMENT, "Accepted rematch offer", APPLICATION_SOURCE.REMATCH],
   );

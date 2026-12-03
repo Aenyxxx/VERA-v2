@@ -15,7 +15,7 @@ import {
 import request from "supertest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { account, USER_ID } from "./helpers.js";
+import { account, isVersionStatement, USER_ID, versionQueries } from "./helpers.js";
 
 const txClient = { query: vi.fn() };
 vi.mock("../src/db/pool.js", () => ({ pool: { query: vi.fn() } }));
@@ -42,6 +42,8 @@ const SAVED = [
 let state;
 function routeQueries(sql) {
   if (sql.includes("from public.user_account")) return { rows: state.account ? [state.account] : [] };
+  const version = versionQueries({ applicantId: state.applicantId })(sql); // decision 44: every save is a data version
+  if (version) return version;
   if (sql.includes("from public.employment_history")) return { rows: state.jobs };
   if (sql.includes("from public.employment_gap_note")) return { rows: state.notes };
   if (sql.includes("from public.applicant")) return { rows: state.applicantId ? [{ applicantId: state.applicantId }] : [] };
@@ -54,7 +56,11 @@ const job = (overrides = {}) => ({
   jobTitle: "Cashier", employer: "Kabayan Mart", startMonth: "2022-03", endMonth: null, reasonForLeaving: null,
   reasonDetail: "", duties: "", ...overrides,
 });
-const txSql = () => txClient.query.mock.calls.map(([sql, params]) => [sql.replace(/\s+/g, " ").trim(), params]);
+// the employment statements in order (decision 44's version statements are checked in dataVersions.test.js)
+const txSql = () =>
+  txClient.query.mock.calls
+    .filter(([sql]) => !isVersionStatement(sql))
+    .map(([sql, params]) => [sql.replace(/\s+/g, " ").trim(), params]);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -64,9 +70,11 @@ beforeEach(() => {
   state = { account: account(), applicantId: APPLICANT_ID, jobs: SAVED, notes: [] };
   supabaseAdmin.auth.getUser.mockResolvedValue({ data: { user: { id: USER_ID } }, error: null });
   pool.query.mockImplementation(async (sql) => routeQueries(sql));
-  txClient.query.mockImplementation(async (sql) =>
-    sql.includes("for update") ? { rows: state.jobs.map(({ employmentId }) => ({ employmentId })) } : { rows: [] },
-  );
+  txClient.query.mockImplementation(async (sql) => {
+    const version = versionQueries({ applicantId: state.applicantId })(sql);
+    if (version) return version;
+    return sql.includes("for update") ? { rows: state.jobs.map(({ employmentId }) => ({ employmentId })) } : { rows: [] };
+  });
 });
 afterEach(() => vi.useRealTimers());
 
@@ -272,6 +280,21 @@ describe("PUT /api/applicant/employment", () => {
   it("roles: HR gets 403", async () => {
     state.account = account({ role: "hr" });
     expect((await put(body([job()]))).status).toBe(403);
+  });
+});
+
+describe("decision 44: an employment save is a data version", () => {
+  it("an edit version, last in the transaction after the declaration", async () => {
+    const res = await request(app)
+      .put("/api/applicant/employment")
+      .set("Authorization", "Bearer token")
+      .send({ jobs: [{ employmentId: JOB_1, jobTitle: "Cashier", employer: "Kabayan Mart", startMonth: "2022-03", endMonth: null }], gapNotes: [], declarationAccepted: true });
+    expect(res.status).toBe(200);
+    const all = txClient.query.mock.calls.map(([sql, params]) => [sql.replace(/\s+/g, " ").trim(), params]);
+    const consent = all.findIndex(([s]) => s.startsWith("insert into public.consent_record"));
+    const version = all.findIndex(([s]) => s.startsWith("insert into public.applicant_data_version"));
+    expect(version).toBeGreaterThan(consent);
+    expect(all[version][1][2]).toBe("edit");
   });
 });
 

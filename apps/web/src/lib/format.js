@@ -29,3 +29,10 @@ const manilaDateTime = new Intl.DateTimeFormat("en-US", {
 export function formatDateTime(iso) {
   return iso ? manilaDateTime.format(new Date(iso)) : "";
 }
+
+const manilaDate = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Manila", month: "short", day: "numeric", year: "numeric" });
+
+/** "Dec 1, 2026" in Philippine time (decision 44: Resume uploaded, Last changed). */
+export function formatDate(iso) {
+  return iso ? manilaDate.format(new Date(iso)) : "";
+}

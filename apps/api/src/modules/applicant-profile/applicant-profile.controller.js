@@ -2,12 +2,18 @@ import { requestEvidence } from "../consents/consents.repository.js";
 
 import { confirmProfile, editProfile, getProfile } from "./applicant-profile.service.js";
 
-// The validated body minus the declaration flag (decision 49 Part B: it is stored as a consent_record, not a profile field).
-const profileOf = ({ declarationAccepted: _accepted, ...profile }) => profile;
+// The validated body minus the declaration flag (decision 49 Part B: it is stored as a consent_record, not a profile field)
+// and the reviewed skills (decision 44: they go to the data version, not the applicant row).
+const profileOf = ({ declarationAccepted: _accepted, skills: _skills, ...profile }) => profile;
 
 // POST /api/applicant/profile/confirm
 export async function confirm(req, res) {
-  const result = await confirmProfile({ userId: req.auth.userId, profile: profileOf(req.valid.body), evidence: requestEvidence(req) });
+  const result = await confirmProfile({
+    userId: req.auth.userId,
+    profile: profileOf(req.valid.body),
+    skills: req.valid.body.skills ?? null,
+    evidence: requestEvidence(req),
+  });
   res.status(201).json({ data: result });
 }
 

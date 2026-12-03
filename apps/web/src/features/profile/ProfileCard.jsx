@@ -1,10 +1,11 @@
 import { AlertCircle, Pencil, TriangleAlert } from "lucide-react";
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { toast } from "sonner";
 
 import { EmptyState } from "@/components/shared/EmptyState";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 
 import { useProfile, useProfilePhoto, useUpdateProfile } from "./api";
@@ -78,10 +79,16 @@ export function ProfileCard() {
           <p className="text-body-sm text-muted-foreground">Personal information</p>
         </div>
         {!editing && (
-          <Button variant="secondary" onClick={() => setEditing(true)}>
-            <Pencil aria-hidden="true" />
-            Edit profile
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            {/* decision 44: skills, education and contact as VERA read them from the resume */}
+            <Link to="/applicant/review" className={buttonVariants({ variant: "secondary" })}>
+              Edit extracted data
+            </Link>
+            <Button variant="secondary" onClick={() => setEditing(true)}>
+              <Pencil aria-hidden="true" />
+              Edit profile
+            </Button>
+          </div>
         )}
       </div>
 

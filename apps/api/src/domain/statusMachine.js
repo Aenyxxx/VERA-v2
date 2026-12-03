@@ -22,9 +22,11 @@ export const INITIAL_STATUSES = Object.freeze([
 // Decision 39-4: every ongoing status may also → archived when HR deactivates the applicant's account (neutral: no
 // pool entry, no company block). hired (Deployed) is not ongoing and stays (Q4-a).
 const MOVES = {
-  [A.WAITING_POOL]: [A.SHORTLISTED, A.NOT_SELECTED, A.ARCHIVED], // shortlist refresh; vacancy filled/archived (BR-22); 39-4
+  // Decision 44 (A1): a recompute before the interview can put an unlocked application below the threshold.
+  [A.WAITING_POOL]: [A.SHORTLISTED, A.NOT_SELECTED, A.ARCHIVED, A.BELOW_THRESHOLD], // shortlist refresh; vacancy filled/archived (BR-22); 39-4
   [A.SHORTLISTED]: [
     A.WAITING_POOL, // displaced (not locked)
+    A.BELOW_THRESHOLD, // decision 44: recomputed below the threshold (not locked; a locked slot keeps its place)
     A.DROPPED,
     A.INTERVIEW_CONFIRMED, // decision 37: HR schedules → the interview is set (notify only, no applicant confirmation)
     A.PASSED, // reused ratings (BR-21) after verification

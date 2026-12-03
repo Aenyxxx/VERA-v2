@@ -64,6 +64,7 @@ describe("POST /api/applicant/resume/parse", () => {
       warnings: [],
       fileName: "resume.pdf",
       yearsExperience: 2.5,
+      skills: ["Cash handling"], // decision 44: the chips reviewed at Setup (MAT-01 phrases of the Skills section)
       capture: {
         fileName: "resume.pdf", fileSizeBytes: PDF.length, mimeType: "application/pdf", source: "pdf_text", pageCount: 1,
         text: "JUAN DELA CRUZ ...", ocr: null,
@@ -151,7 +152,7 @@ describe("POST /api/applicant/resume/parse", () => {
     const res = await upload();
     expect(res.status).toBe(200);
     expect(res.body.data).toEqual({
-      warnings: [], fileName: "resume.pdf", yearsExperience: 2.5,
+      warnings: [], fileName: "resume.pdf", yearsExperience: 2.5, skills: ["Cash handling"],
       capture: {
         fileName: "resume.pdf", fileSizeBytes: PDF.length, mimeType: "application/pdf", source: "pdf_text", pageCount: 1,
         text: "JUAN DELA CRUZ ...", ocr: null,

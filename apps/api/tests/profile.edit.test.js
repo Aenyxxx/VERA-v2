@@ -2,7 +2,7 @@
 import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { account, USER_ID } from "./helpers.js";
+import { account, USER_ID, versionQueries } from "./helpers.js";
 
 vi.mock("../src/db/pool.js", () => ({ pool: { query: vi.fn() } }));
 vi.mock("../src/lib/supabaseAdmin.js", () => ({ supabaseAdmin: { auth: { getUser: vi.fn() } } }));
@@ -69,6 +69,8 @@ beforeEach(() => {
   consents = [];
   pool.query.mockImplementation(async (sql, params) => {
     if (sql.includes("from public.user_account") && !sql.includes("join")) return { rows: [account()] };
+    const version = versionQueries({ applicantId: profileRow ? "a1" : null })(sql); // decision 44
+    if (version) return version;
     if (sql.includes("update public.applicant")) {
       updates.push({ sql, params });
       return { rowCount: profileRow ? 1 : 0, rows: [] };
@@ -181,5 +183,24 @@ describe("GET /api/me for an applicant", () => {
   it("uses the profile name for the header", async () => {
     const res = await request(app).get("/api/me").set("Authorization", "Bearer t");
     expect(res.body.data).toMatchObject({ fullName: "Juan Dela Cruz", hasProfile: true });
+  });
+});
+
+describe("decision 44: a profile edit is a data version", () => {
+  it("an edit version, written last in the same transaction, without a recompute (profile fields are not matching input)", async () => {
+    const calls = [];
+    const base = pool.query.getMockImplementation();
+    pool.query.mockImplementation(async (sql, params) => {
+      calls.push(sql.replace(/\s+/g, " ").trim());
+      return base(sql, params);
+    });
+    const res = await patch(EDIT);
+    expect(res.status).toBe(200);
+    const update = calls.findIndex((s) => s.startsWith("update public.applicant set first_name"));
+    const consent = calls.findIndex((s) => s.startsWith("insert into public.consent_record"));
+    const version = calls.findIndex((s) => s.startsWith("insert into public.applicant_data_version"));
+    expect(update).toBeGreaterThan(calls.indexOf("select 1 from public.applicant where applicant_id = $1 for update"));
+    expect(version).toBeGreaterThan(consent);
+    expect(calls.some((s) => s.includes("insert into public.matching_result"))).toBe(false);
   });
 });

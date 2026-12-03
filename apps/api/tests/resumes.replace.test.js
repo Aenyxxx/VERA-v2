@@ -2,7 +2,7 @@
 import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { account, USER_ID } from "./helpers.js";
+import { account, USER_ID, versionQueries } from "./helpers.js";
 
 const txClient = { query: vi.fn() };
 vi.mock("../src/db/pool.js", () => ({ pool: { query: vi.fn() } }));
@@ -61,7 +61,8 @@ beforeEach(() => {
   supabaseAdmin.auth.getUser.mockResolvedValue({ data: { user: { id: USER_ID } }, error: null });
   pool.query.mockImplementation(async (sql) => {
     if (sql.includes("from public.user_account")) return { rows: [account({ role })] };
-    if (sql.includes('select applicant_id as "applicantId" from public.applicant')) return { rows: applicantId ? [{ applicantId }] : [] };
+    const version = versionQueries({ applicantId })(sql); // decision 44: the replace is a data version (upload)
+    if (version) return version;
     if (sql.includes("from public.resume_draft")) return { rows: draft ? [draft] : [] };
     if (sql.includes("from public.pool_invitation")) return { rows: pendingOffer ? [{}] : [] };
     if (sql.includes("from public.resume r")) return { rows: [CURRENT_VIEW] };
@@ -69,6 +70,8 @@ beforeEach(() => {
   });
   txClient.query.mockImplementation(async (sql, params) => {
     txCalls.push({ sql: sql.replace(/\s+/g, " ").trim(), params });
+    const version = versionQueries({ applicantId })(sql);
+    if (version) return version;
     if (sql.includes("from public.pool_invitation")) {
       const seen = pendingInTx === undefined ? pendingOffer : pendingInTx;
       return { rows: seen ? [{}] : [] };
@@ -111,8 +114,11 @@ describe("POST /api/applicant/resume/replace", () => {
     expect(txCalls[order[3]].params).toEqual([APPLICANT_ID, `${APPLICANT_ID}/abc.pdf`, "Juan_2026.pdf", 4096, "application/pdf"]);
     expect(txCalls[order[4]].params[0]).toBe(NEW_RESUME);
 
-    // Profile unchanged; existing applications untouched (they keep application.resume_id).
-    expect(txCalls.some((c) => c.sql.startsWith("update public.applicant"))).toBe(false);
+    // Profile unchanged (decision 44: only the applicant's current version moves); with no application in
+    // waiting_pool / shortlisted nothing is recomputed, so no application changes (they keep application.resume_id).
+    expect(txCalls.filter((c) => c.sql.startsWith("update public.applicant")).map((c) => c.sql)).toEqual([
+      "update public.applicant set current_data_version_id = $2 where applicant_id = $1",
+    ]);
     expect(txCalls.some((c) => c.sql.startsWith("update public.application"))).toBe(false);
     expect(storage.moveFile).toHaveBeenCalledTimes(1); // never moved back
   });
@@ -169,5 +175,16 @@ describe("POST /api/applicant/resume/replace", () => {
     const res = await replace();
     expect(res.status).toBe(403);
     expect(withTransaction).not.toHaveBeenCalled();
+  });
+});
+
+describe("decision 44: a resume replace is a data version", () => {
+  it("an upload version, last in the replace transaction, with the new file's own sections as matching input", async () => {
+    const res = await replace();
+    expect(res.status).toBe(200);
+    const insert = txCalls.find((c) => c.sql.startsWith("insert into public.applicant_data_version"));
+    expect(txCalls.indexOf(insert)).toBeGreaterThan(txCalls.findIndex((c) => c.sql.startsWith("delete from public.resume_draft")));
+    expect(insert.params[2]).toBe("upload");
+    expect(JSON.parse(insert.params[5])).toEqual(DRAFT.extraction.sections ?? {});
   });
 });

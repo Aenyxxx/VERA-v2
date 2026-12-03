@@ -2,7 +2,7 @@
 import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { fakeQueries, USER_ID } from "./helpers.js";
+import { fakeQueries, isVersionStatement, USER_ID, versionQueries } from "./helpers.js";
 
 const txClient = { query: vi.fn() };
 vi.mock("../src/db/pool.js", () => ({ pool: { query: vi.fn() } }));
@@ -59,16 +59,18 @@ const PROFILE = {
 const confirm = (body = PROFILE) =>
   request(app).post("/api/applicant/profile/confirm").set("Authorization", "Bearer token").send({ declarationAccepted: true, ...body });
 
-const txStatements = () => txClient.query.mock.calls.map(([sql]) => sql.replace(/\s+/g, " ").trim());
+// the confirm statements in order; decision 44's v1 (written last) is checked in dataVersions.test.js
+const txStatements = () =>
+  txClient.query.mock.calls.filter(([sql]) => !isVersionStatement(sql)).map(([sql]) => sql.replace(/\s+/g, " ").trim());
+const confirmTx = async (sql) =>
+  versionQueries()(sql) ?? (sql.includes("insert into public.resume ") ? { rows: [{ resumeId: "r-1" }] } : { rows: [] });
 
 describe("POST /api/applicant/profile/confirm", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     supabaseAdmin.auth.getUser.mockResolvedValue({ data: { user: { id: USER_ID } }, error: null });
     pool.query.mockImplementation(fakeQueries({ draft: DRAFT }));
-    txClient.query.mockImplementation(async (sql) =>
-      sql.includes("insert into public.resume ") ? { rows: [{ resumeId: "r-1" }] } : { rows: [] },
-    );
+    txClient.query.mockImplementation(confirmTx);
   });
 
   it("saves applicant, resume, and extraction together and deletes the draft (TC-13)", async () => {
@@ -244,10 +246,50 @@ describe("POST /api/applicant/profile/confirm", () => {
       vi.clearAllMocks();
       pool.query.mockImplementation(fakeQueries({ draft: DRAFT }));
       supabaseAdmin.auth.getUser.mockResolvedValue({ data: { user: { id: USER_ID } }, error: null });
-      txClient.query.mockImplementation(async (sql) => (sql.includes("insert into public.resume ") ? { rows: [{ resumeId: "r-1" }] } : { rows: [] }));
+      txClient.query.mockImplementation(confirmTx);
       res = await confirm({ ...PROFILE, provinceCode: "0305400000", cityCode: "0330100000", barangayCode: "0330100001", zipCode: "2009" });
       expect(res.status).toBe(201);
       expect(txClient.query.mock.calls[0][1].slice(11, 13)).toEqual(["Angeles City", "Pampanga"]);
     });
+  });
+});
+
+describe("decision 44: confirm writes v1 of the applicant's data versions", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    supabaseAdmin.auth.getUser.mockResolvedValue({ data: { user: { id: USER_ID } }, error: null });
+    pool.query.mockImplementation(fakeQueries({ draft: DRAFT }));
+    txClient.query.mockImplementation(confirmTx);
+  });
+  const versionInsert = () => txClient.query.mock.calls.find(([sql]) => sql.includes("insert into public.applicant_data_version"));
+
+  it("v1 (upload) last in the confirm transaction, after the declaration; skills = the resume's phrases when none sent", async () => {
+    const res = await confirm();
+    expect(res.status).toBe(201);
+    const sql = txClient.query.mock.calls.map(([s]) => s.replace(/\s+/g, " ").trim());
+    const consent = sql.findIndex((s) => s.startsWith("insert into public.consent_record"));
+    const version = sql.findIndex((s) => s.startsWith("insert into public.applicant_data_version"));
+    expect(version).toBeGreaterThan(consent);
+    const [applicantId, versionNumber, kind, , snapshot, matchSections, changed, createdBy] = versionInsert()[1];
+    expect([applicantId, versionNumber, kind, changed, createdBy]).toEqual([res.body.data.applicantId, 1, "upload", "[]", USER_ID]);
+    expect(JSON.parse(matchSections)).toEqual(DRAFT.extraction.sections); // the stored text, unchanged
+    expect(JSON.parse(snapshot).skills).toEqual(["Cash handling"]);
+  });
+
+  it("the chips reviewed at Setup become v1's skills and the matching input", async () => {
+    const res = await confirm({ ...PROFILE, skills: ["Cash handling", "Inventory", "cash handling"] });
+    expect(res.status).toBe(201);
+    const [, , , , snapshot, matchSections] = versionInsert()[1];
+    expect(JSON.parse(snapshot).skills).toEqual(["Cash handling", "Inventory"]); // duplicates dropped, as MAT-01 does
+    expect(JSON.parse(matchSections).skills).toBe("Cash handling, Inventory");
+  });
+
+  it("a chip with a comma or under 3 characters → 400 (it would not survive MAT-01 as one phrase)", async () => {
+    const res = await confirm({ ...PROFILE, skills: ["Cash handling, POS", "Go"] });
+    expect(res.status).toBe(400);
+    expect(res.body.error.details).toEqual(expect.arrayContaining([
+      { path: "skills.0", message: "Add one skill at a time (no commas or semicolons)." },
+      { path: "skills.1", message: "A skill needs at least 3 characters." },
+    ]));
   });
 });
