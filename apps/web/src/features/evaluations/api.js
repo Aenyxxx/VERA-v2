@@ -29,9 +29,9 @@ function useEvaluationMutation(mutationFn) {
   });
 }
 
-/** POST /api/admin/applications/:id/evaluation { ratings } — ratings only; the API computes every score. */
+/** POST /api/admin/applications/:id/evaluation { ratings, profileVersion } — no scores: the API computes every score (decision 54: 409 when the profile changed). */
 export function useSaveEvaluation() {
-  return useEvaluationMutation(({ applicationId, ratings }) => api.post(`/admin/applications/${applicationId}/evaluation`, { ratings }));
+  return useEvaluationMutation(({ applicationId, ratings, profileVersion }) => api.post(`/admin/applications/${applicationId}/evaluation`, { ratings, profileVersion }));
 }
 
 /** POST /api/admin/applications/:id/evaluation/reuse — no body (BR-21, WSM-03). */

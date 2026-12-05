@@ -1,7 +1,7 @@
 // Evaluation and scores (PRD FR-INT-06, FR-INT-08, FR-END-02, BR-06, BR-07, BR-21; ROADMAP S14, decided Oct 10, 2026):
-// - Evaluate: HR rates all 15 Competency Profile items once the confirmed interview has started.
-// - Reuse: an applicant with an earlier evaluation is never interviewed again; their original 15 ratings are scored
-//   with this vacancy's section weights (WSM-03) after full verification.
+// - Evaluate: HR rates every active Competency Profile item once the confirmed interview has started.
+// - Reuse: an applicant with an earlier evaluation is never interviewed again; their original interview's own ratings
+//   are scored with this vacancy's section weights (WSM-03, decision 54) after full verification.
 // Both store competency_rating (evaluate only) + final_evaluation and move the application to passed / did_not_pass;
 // did_not_pass also enters the applicant pool. The server recomputes every score from the ratings (domain/scoring.js).
 // Lock order in every transaction (DATABASE_SCHEMA §8): job_vacancy → applicant → application. Rows read again after
@@ -18,12 +18,13 @@ import { withTransaction } from "../../db/tx.js";
 import { notify } from "../../domain/notify.js";
 import { addToPool } from "../../domain/pool.js";
 import { reusedRatingsSource } from "../../domain/reuse.js";
-import { buildEvaluation } from "../../domain/scoring.js";
+import { buildEvaluation, buildReusedEvaluation } from "../../domain/scoring.js";
 import { transition } from "../../domain/statusMachine.js";
 import { isFullyVerified } from "../../domain/verification.js";
-import { businessRule, conflict, notFound } from "../../lib/errors.js";
+import { businessRule, conflict, notFound, validationError } from "../../lib/errors.js";
 import { lockApplicant } from "../applications/applications.repository.js";
-import { listRubric } from "../competencies/competencies.repository.js";
+import { listRubric, lockProfileShared } from "../competencies/competencies.repository.js";
+import { profileVersion } from "../competencies/competencies.service.js";
 import { setInterviewStatus } from "../interviews/interviews.repository.js";
 import {
   findApplicationResume,
@@ -40,12 +41,30 @@ import {
   insertFinalEvaluation,
   insertRatings,
   listRatings,
+  listSourceRatings,
+  ratedSections,
 } from "./evaluations.repository.js";
 
 // Last line of defense for a double submit (the status re-check under the locks normally answers first).
 // Default Postgres names of the two unique constraints; any other error stays a 500.
 const ALREADY_EVALUATED_CONSTRAINTS = ["final_evaluation_application_id_key", "competency_rating_application_id_competency_id_key"];
 const alreadyEvaluated = () => conflict("This application was already evaluated. Refresh the page.");
+
+/**
+ * Decision 54: the form must rate exactly the active Competency Profile it was loaded with.
+ * - The version (the active items' ids, sections and names) differs → 409: an item was added, removed or renamed since
+ *   the form loaded (before the transaction, and again under the shared lock, where a changed active set also gives a
+ *   different version).
+ * - The version matches but an item is unknown, inactive or extra → 422 (v1's rule); an active item is unrated → 400
+ *   (v1's TC-49). Ids are unique (zod).
+ */
+function assertSameProfile(rubric, { ratings, profileVersion: sent }) {
+  if (sent !== profileVersion(rubric)) throw conflict("The competency profile changed. Reload the form.");
+  const active = new Set(rubric.flatMap((section) => section.items.map((item) => item.competencyId)));
+  if (ratings.some((r) => !active.has(r.competencyId))) throw businessRule("This item is not part of the competency profile.");
+  const rated = new Set(ratings.map((r) => r.competencyId));
+  if ([...active].some((id) => !rated.has(id))) throw validationError("Rate every item before saving.");
+}
 
 async function rethrowDuplicate(fn) {
   try {
@@ -79,7 +98,9 @@ export async function getEvaluation(applicationId) {
 
   const weightOf = Object.fromEntries(weights.map((w) => [w.sectionCode, Number(w.weight ?? 0)]));
   let evaluation = null;
+  let shown = rubric; // the items the page shows: the active profile, or the evaluated interview's own (decision 54)
   if (stored) {
+    shown = ratedSections(await listSourceRatings(stored.sourceApplicationId)); // its own items and wording
     // A reused evaluation has no ratings of its own: show the original interview's (read-only).
     const reused = stored.sourceApplicationId !== applicationId;
     evaluation = {
@@ -116,7 +137,8 @@ export async function getEvaluation(applicationId) {
       passingScore: app.passingScore,
     },
     vacancy: { vacancyId: app.vacancyId, jobTitle: app.jobTitle, companyName: app.companyName },
-    sections: rubric.map((section) => ({ ...section, weight: weightOf[section.sectionCode] ?? 0 })),
+    sections: shown.map((section) => ({ ...section, weight: weightOf[section.sectionCode] ?? 0 })),
+    profileVersion: profileVersion(rubric), // decision 54: sent back with the ratings
     interview: attempt
       ? { interviewId: attempt.interviewId, status: attempt.status, scheduledAt: attempt.scheduledAt, started: attempt.started }
       : null,
@@ -175,16 +197,20 @@ async function saveEvaluation(client, { app, locked, hrId, scores, sourceApplica
 }
 
 /**
- * POST /api/admin/applications/:id/evaluation { ratings: [{ competencyId, rating }] } (FR-INT-06).
+ * POST /api/admin/applications/:id/evaluation { ratings: [{ competencyId, rating }], profileVersion } (FR-INT-06).
  * Allowed only for interview_confirmed with a confirmed attempt whose start time has passed (checked in SQL
  * under the locks, like Mark no-show); earlier → 409. The attempt becomes completed.
+ * Decision 54: the ratings must be exactly the active profile the form loaded (409 otherwise), checked before the
+ * transaction and again under the shared profile lock, which is taken AFTER the application lock (DATABASE_SCHEMA §8).
  */
-export async function evaluateApplication(hrId, applicationId, { ratings }) {
+export async function evaluateApplication(hrId, applicationId, body) {
+  const { ratings } = body;
   const app = await findApplicationForEvaluation(applicationId);
   if (!app) throw notFound("Application not found.");
   const rubric = await listRubric();
   const weights = await findVacancySectionWeights(app.vacancyId);
-  // Validated before any lock: a wrong set of items is a 422 and no transaction starts.
+  // Checked before any lock: a changed profile is a 409, a missing item a 400, an unknown one a 422; no transaction starts.
+  assertSameProfile(rubric, body);
   buildEvaluation({ rubric, ratings, sectionWeights: weights, matchingScore: app.matchingScore, passingScore: app.passingScore });
 
   return rethrowDuplicate(() =>
@@ -196,6 +222,10 @@ export async function evaluateApplication(hrId, applicationId, { ratings }) {
         // A no-show that won the lock (dropped) or an earlier evaluation (passed / did_not_pass) ends here.
         throw conflict("Only a confirmed interview can be evaluated. Refresh the page.");
       }
+      // 4. the profile lock, shared, after the application lock: a profile save waits until this evaluation commits.
+      await lockProfileShared(client);
+      const lockedRubric = await listRubric(client); // the active items, re-read under the lock
+      assertSameProfile(lockedRubric, body);
       const attempt = await findLatestAttempt(applicationId, client); // re-read under the application lock
       if (!attempt || attempt.status !== I.CONFIRMED) throw conflict("This interview is no longer open. Refresh the page.");
       if (!attempt.started) throw conflict("The interview has not started yet.");
@@ -203,7 +233,7 @@ export async function evaluateApplication(hrId, applicationId, { ratings }) {
       // The stored matching and passing scores are the ones read under the locks.
       const current = await findApplicationForEvaluation(applicationId, client);
       const scores = buildEvaluation({
-        rubric,
+        rubric: lockedRubric,
         ratings,
         sectionWeights: weights,
         matchingScore: current.matchingScore,
@@ -228,13 +258,12 @@ export async function evaluateApplication(hrId, applicationId, { ratings }) {
 
 /**
  * POST /api/admin/applications/:id/evaluation/reuse (FR-INT-08, BR-21, WSM-03). No body.
- * Shortlisted + fully verified; source = reusedRatingsSource (the original interview, chain-safe); its 15 ratings ×
- * this vacancy's section weights. No interview, no rating rows of its own.
+ * Shortlisted + fully verified; source = reusedRatingsSource (the original interview, chain-safe); its own ratings
+ * (the items it had, decision 54) × this vacancy's section weights. No interview, no rating rows of its own.
  */
 export async function reuseRatings(hrId, applicationId) {
   const app = await findApplicationForEvaluation(applicationId);
   if (!app) throw notFound("Application not found.");
-  const rubric = await listRubric();
   const weights = await findVacancySectionWeights(app.vacancyId);
 
   return rethrowDuplicate(() =>
@@ -258,13 +287,11 @@ export async function reuseRatings(hrId, applicationId) {
 
       // The stored matching and passing scores are the ones read under the locks.
       const current = await findApplicationForEvaluation(applicationId, client);
-      const scores = buildEvaluation({
-        rubric,
-        ratings: await listRatings(source.sourceApplicationId, client),
+      const scores = buildReusedEvaluation({
+        ratings: await listSourceRatings(source.sourceApplicationId, client),
         sectionWeights: weights,
         matchingScore: current.matchingScore,
         passingScore: current.passingScore,
-        incompleteMessage: "The earlier evaluation does not have all Competency Profile ratings.",
       });
       return saveEvaluation(client, {
         app: current,

@@ -1,5 +1,7 @@
-// S9b Competency Profile: the migration, the seed, and @vera/shared must describe the same rubric,
-// and the WSM-02 band thresholds in SQL must match SUCCESS_PROBABILITY_BANDS.
+// S9b Competency Profile: the SEED DEFAULT (decision 54: HR and the admin edit the live profile in the database, so
+// these are the 15 items it starts with): the migration, the seed, and @vera/shared COMPETENCY_SECTIONS must describe
+// the same rubric, and the WSM-02 band thresholds in SQL must match SUCCESS_PROBABILITY_BANDS.
+// The default section weights (A32) are checked against their migration in competency-profile-migration.test.js.
 import { readFileSync } from "node:fs";
 import path from "node:path";
 

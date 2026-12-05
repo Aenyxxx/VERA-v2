@@ -1,5 +1,8 @@
-// The agency's Competency Profile (interview rubric): 3 sections, 15 items, each rated 1–5.
-// Mirrors supabase/migrations/20261007000000_competency_profile_rubric.sql (checked by apps/api/tests/competency-rubric.test.js).
+// The agency's Competency Profile (interview rubric): 3 fixed sections (A, B, C), each item rated 1–5.
+// Decision 54: HR and the admin edit the items and the default section weights (the live profile is in the database:
+// competency, competency_section). COMPETENCY_SECTIONS is the SEED DEFAULT, the 15 items the profile started with in
+// supabase/migrations/20261007000000_competency_profile_rubric.sql and supabase/seed.sql (checked by
+// apps/api/tests/competency-rubric.test.js); tests use it as the default rubric.
 // Scoring: docs/ALGORITHM.md §4 WSM-01 (interview score) and WSM-02 (overall rating of probability of success).
 
 export const COMPETENCY_SECTIONS = Object.freeze([
@@ -31,6 +34,13 @@ export const COMPETENCY_SECTIONS = Object.freeze([
 ]);
 
 export const SECTION_CODES = Object.freeze(COMPETENCY_SECTIONS.map((s) => s.code));
+
+/** A32: the default section weights the 54 migration backfilled (competency_section.default_weight); the seed default. */
+export const DEFAULT_SECTION_WEIGHTS = Object.freeze({ A: 30, B: 30, C: 40 });
+
+/** Decision 54: an item's name is 1–100 characters; each section keeps 1–20 active items. */
+export const ITEM_NAME_MAX = 100;
+export const MAX_ITEMS_PER_SECTION = 20;
 
 /** What each 1–5 item rating means (shown next to the rating buttons in the evaluation form). */
 export const RATING_INTERPRETATIONS = Object.freeze({

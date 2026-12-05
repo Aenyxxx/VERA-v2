@@ -1,6 +1,6 @@
 // Interview score, overall rating, and final score (docs/ALGORITHM.md §4 WSM-01, WSM-02, FIN-01; PRD BR-06, BR-07).
 // Shared by the API (which stores the numbers) and the evaluation page (which shows the same numbers live).
-// The API always recomputes from the 15 item ratings; a score sent by the browser is never stored.
+// The API always recomputes from the item ratings; a score sent by the browser is never stored.
 //
 // Every step works in whole hundredths (integers), so JS, SQL, and the UI agree to the last digit:
 // a 2-decimal score s is the integer round(s × 100) (79.31 → 7931), and a result h is shown as h / 100.

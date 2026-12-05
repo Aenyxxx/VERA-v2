@@ -18,7 +18,7 @@ export const weightTotal = (weights) => weights.reduce((sum, w) => sum + Math.ro
 
 // Interview rubric weights (FR-VAC-01, S9b): one weight per Competency Profile SECTION (A, B, C), in percent.
 // A section may be 0%. Total 0 (none set yet, draft only) or 100 — the DB trigger enforces the same rule at commit.
-// HR always rates all 15 items; the weights only decide how much each section counts (WSM-01).
+// HR always rates every active item; the weights only decide how much each section counts (WSM-01).
 const weightsSchema = ({ allowNone }) =>
   z
     .array(

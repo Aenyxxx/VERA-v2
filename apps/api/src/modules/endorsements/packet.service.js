@@ -1,12 +1,11 @@
 // GET /api/admin/applications/:id/packet (decision 21; decision 33: by application, from the Ranking tab): staff only
 // (admin router), read-only, built on request, never stored. Logs (if any) carry ids only: no names, no resume text.
-import { PACKET_STATUSES } from "@vera/shared";
+import { PACKET_STATUSES, SECTION_CODES } from "@vera/shared";
 
 import { conflict, notFound } from "../../lib/errors.js";
 import { logger } from "../../lib/logger.js";
 import { downloadFile } from "../../lib/storage.js";
-import { listRubric } from "../competencies/competencies.repository.js";
-import { listRatings } from "../evaluations/evaluations.repository.js";
+import { listSourceRatings, ratedSections } from "../evaluations/evaluations.repository.js";
 import { PHOTO_BUCKET } from "../photos/photos.service.js";
 
 import { findPacketData } from "./endorsements.repository.js";
@@ -40,11 +39,13 @@ export async function getEndorsementPacket(applicationId) {
   }
   if (!row.resumePath) throw conflict("This application has no resume file.");
 
-  const [rubric, ratings] = await Promise.all([
-    listRubric(),
-    listRatings(row.sourceApplicationId), // the original interview's 15 ratings (WSM-03 source)
-  ]);
-  const content = packetContent(row, rubric, ratings);
+  // The original interview's own rated items with their wording (WSM-03 source; decision 54: never the active profile).
+  const ratings = await listSourceRatings(row.sourceApplicationId);
+  const sections = ratedSections(ratings);
+  if (SECTION_CODES.some((code) => !sections.some((s) => s.sectionCode === code))) {
+    throw conflict("The evaluation does not have a rating in every Competency Profile section.");
+  }
+  const content = packetContent(row, sections, ratings);
   const bytes = await downloadFile(RESUME_BUCKET, row.resumePath); // application.resume_id: the verified file
   const resume = { bytes, mimeType: row.resumeMimeType ?? "application/pdf", fileName: row.resumeFileName ?? "resume" }; // decision 43
   const photo = await packetPhoto(row);

@@ -143,6 +143,10 @@ beforeEach(() => {
     if (sql.includes("from public.system_setting")) {
       return { rows: [{ key: "default_matching_threshold", value: 40 }, { key: "default_cap_multiplier", value: 8 }] };
     }
+    if (sql.includes('default_weight::float as "weight"')) {
+      // decision 54 (A32): competency_section.default_weight, in section order
+      return { rows: [{ sectionCode: "A", weight: 30 }, { sectionCode: "B", weight: 30 }, { sectionCode: "C", weight: 40 }] };
+    }
     if (sql.includes("join public.competency c on c.section_id")) {
       return {
         rows: [
@@ -251,7 +255,18 @@ describe("GET lists", () => {
         items: [{ competencyId: "i3", competencyName: "Technical Skills" }],
       },
     ]);
-    expect((await as("get", "/api/admin/vacancies/defaults")).body.data).toEqual({ matchingThreshold: 40, capMultiplier: 8 });
+    expect((await as("get", "/api/admin/vacancies/defaults")).body.data).toEqual({
+      matchingThreshold: 40,
+      capMultiplier: 8,
+      // decision 54 (Q32): the profile's default section weights, pre-filled for a vacancy started blank
+      sectionWeights: [
+        { sectionCode: "A", weight: 30 },
+        { sectionCode: "B", weight: 30 },
+        { sectionCode: "C", weight: 40 },
+      ],
+    });
+    const read = poolQueries.find((q) => q.sql.includes('default_weight::float as "weight"'));
+    expect(read.sql).toBe('select section_code as "sectionCode", default_weight::float as "weight" from public.competency_section order by sort_order');
   });
 
   it("refuses applicants (TC-10)", async () => {

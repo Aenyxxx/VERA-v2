@@ -2,15 +2,16 @@
 // competency evaluation, followed by the application's own resume (the file that was matched and verified).
 // - Interview score: the endorsed application's OWN final_evaluation (a rematch application shows the score
 //   re-weighted for that vacancy, e.g. Store Crew 83.33).
-// - The 15 ratings and the "Agency interview date": the ratings source (the original interview, WSM-03).
+// - The ratings and the "Agency interview date": the ratings source (the original interview, WSM-03).
 // - Oct 19 change 4: the client must not see how scores are computed. The cover is ONLY the header (agency, applicant,
-//   position, agency interview date), the 15 ratings with item names under their section headings, and the interview
+//   position, agency interview date), the ratings with item names under their section headings, and the interview
 //   score. Never on the cover: section scores, section weights, the formula, the rating legend, matching score, final
 //   score, rank, status, history, notes, other applicants, company.
 // - Decision 48 (A16): the applicant's profile photo top-right of the cover when there is one (none = no photo).
 // - Decision 43 (A19): a JPG / PNG resume is added as one image page with the note "Original resume: {file}"; a Word
 //   (DOCX) resume is not rendered: one page says so, and HR downloads the original from Resume Screening.
-// Built on request and never stored. Section and item names come from the Competency Profile rubric (listRubric).
+// Built on request and never stored. Decision 54: the sections and items are the ratings source's OWN rated items with
+// their wording (listSourceRatings → ratedSections), never the current Competency Profile.
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 
 import { conflict } from "../../lib/errors.js";
@@ -38,7 +39,7 @@ export function packetFileName({ lastName, firstName, jobTitle }) {
  * What the cover says, from the stored rows (no score is recomputed).
  * @param {object} row findPacketData: names, jobTitle, interviewScore, interviewDate
  * @param {{ sectionCode: string, sectionName: string, items: { competencyId: string, competencyName: string }[] }[]} rubric
- * @param {{ competencyId: string, rating: number }[]} ratings the ratings source's 15 ratings
+ * @param {{ competencyId: string, rating: number }[]} ratings the ratings source's ratings
  */
 export function packetContent(row, rubric, ratings) {
   const ratingOf = new Map(ratings.map((r) => [r.competencyId, Number(r.rating)]));

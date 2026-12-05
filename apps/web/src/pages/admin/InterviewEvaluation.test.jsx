@@ -50,6 +50,7 @@ const page = (overrides = {}) => ({
   evaluation: null,
   canEvaluate: true,
   blockedReason: null,
+  profileVersion: "ab".repeat(32), // decision 54: sent back with the ratings
   ...overrides,
 });
 
@@ -224,6 +225,7 @@ describe("Interview Assessment evaluation page", () => {
     await vi.waitFor(() =>
       expect(api.post).toHaveBeenCalledWith("/admin/applications/a1/evaluation", {
         ratings: ITEMS.map((item, i) => ({ competencyId: item.competencyId, rating: WORKED[i] })),
+        profileVersion: "ab".repeat(32), // decision 54: the version the page loaded
       }),
     );
     await vi.waitFor(() => expect(toast.success).toHaveBeenCalledWith("Evaluation saved: passed"));

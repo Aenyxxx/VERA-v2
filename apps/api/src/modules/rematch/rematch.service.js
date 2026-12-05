@@ -25,7 +25,7 @@ import { withTransaction } from "../../db/tx.js";
 import { notify, notifyStaff } from "../../domain/notify.js";
 import { prescreen } from "../../domain/prescreen.js";
 import { rankRematch } from "../../domain/rematch.js";
-import { buildEvaluation } from "../../domain/scoring.js";
+import { buildReusedEvaluation } from "../../domain/scoring.js";
 import { meetsThreshold, storedMatchingScore } from "../../domain/shortlist.js";
 import { assertInitial } from "../../domain/statusMachine.js";
 import { responseDueAt } from "../../domain/verification.js";
@@ -41,8 +41,7 @@ import {
   isReapplyBlocked,
   lockApplicant,
 } from "../applications/applications.repository.js";
-import { listRubric } from "../competencies/competencies.repository.js";
-import { insertFinalEvaluation, listRatings } from "../evaluations/evaluations.repository.js";
+import { insertFinalEvaluation, listSourceRatings } from "../evaluations/evaluations.repository.js";
 import { answerInvitation } from "../invitations/invitations.service.js";
 import { withPhotoUrls } from "../photos/photos.service.js";
 import { findVacancySectionWeights, lockVacancy } from "../vacancies/vacancies.repository.js";
@@ -105,7 +104,7 @@ async function notReadyReason(source, db) {
  * Scores one candidate vacancy. Returns null when it never reaches RANK-04 (prescreen fails, or its section weights
  * are unusable); otherwise the numbers RANK-04 needs plus what the offer stores. Calls svc: never inside a transaction.
  */
-async function scoreVacancy({ applicant, applicantType, ratings, rubric }, vacancy) {
+async function scoreVacancy({ applicant, applicantType, ratings }, vacancy) {
   if (!prescreen(applicant, vacancy).passed) return null; // RANK-01
   const weights = resolveMatchingWeights(applicantType, vacancy); // MAT-04, the carried-over applicant type
   const match = await matchResume({
@@ -116,13 +115,11 @@ async function scoreVacancy({ applicant, applicantType, ratings, rubric }, vacan
   const matchingScore = storedMatchingScore(match.matchScore); // RANK-02 rounding, the stored value
   let scores;
   try {
-    scores = buildEvaluation({
-      rubric,
+    scores = buildReusedEvaluation({
       ratings,
       sectionWeights: await findVacancySectionWeights(vacancy.vacancyId),
       matchingScore,
       passingScore: vacancy.passingScore,
-      incompleteMessage: "The original evaluation does not have all Competency Profile ratings.",
     });
   } catch (error) {
     if (!(error instanceof AppError)) throw error;
@@ -160,8 +157,8 @@ export async function runRematch(actorId, applicationId) {
 
   const applicant = await findApplicantForApply(source.userId);
   if (!applicant?.resumeId || !applicant.sections) throw businessRule("This applicant's resume details could not be read.");
-  const ratings = await listRatings(source.ratingsSourceApplicationId); // the original interview (chain-safe, BR-21)
-  const rubric = await listRubric();
+  // The original interview's own ratings (chain-safe, BR-21), grouped by the section each item was rated in (decision 54).
+  const ratings = await listSourceRatings(source.ratingsSourceApplicationId);
   const vacancies = await listRematchVacancies({
     applicantId: source.applicantId,
     userId: source.userId,
@@ -171,7 +168,7 @@ export async function runRematch(actorId, applicationId) {
   // 2. One vacancy after another (svc is called once per vacancy).
   const candidates = [];
   for (const vacancy of vacancies) {
-    const scored = await scoreVacancy({ applicant, applicantType: source.applicantType, ratings, rubric }, vacancy);
+    const scored = await scoreVacancy({ applicant, applicantType: source.applicantType, ratings }, vacancy);
     if (scored) candidates.push(scored);
   }
   const [best] = rankRematch(candidates); // RANK-04: rank 1 is offered
@@ -247,7 +244,7 @@ export async function runRematchAfterNotHired(actorId, applicationId) {
  * Re-checks everything the scan assumed, under the vacancy and applicant locks. Returns the scores to store, or null
  * when the offer can no longer be accepted (the caller expires it).
  */
-async function recheckOffer(client, { offer, vacancy, locked, userId, rubric, ratings, sectionWeights }) {
+async function recheckOffer(client, { offer, vacancy, locked, userId, ratings, sectionWeights }) {
   if (!offer.poolActive) return null; // the pool entry was replaced (a later application ended)
   if (locked.status !== VACANCY_STATUS.OPEN) return null;
   if ((await countCommitted(client, offer.vacancyId)) >= offer.endorsementCount) return null; // endorsement full
@@ -257,13 +254,11 @@ async function recheckOffer(client, { offer, vacancy, locked, userId, rubric, ra
   const applicant = await findApplicantForApply(userId, client);
   if (!applicant?.resumeId || !prescreen(applicant, vacancy).passed) return null; // RANK-01 (profile may have changed)
   if (!meetsThreshold(offer.matchingScore, vacancy.matchingThreshold)) return null; // RANK-02, current threshold
-  const scores = buildEvaluation({
-    rubric,
+  const scores = buildReusedEvaluation({
     ratings,
     sectionWeights,
     matchingScore: offer.matchingScore,
     passingScore: offer.passingScore, // the vacancy's current passing score (read under the vacancy lock)
-    incompleteMessage: "The original evaluation does not have all Competency Profile ratings.",
   });
   return scores.passed ? { scores, resumeId: applicant.resumeId } : null;
 }
@@ -279,8 +274,7 @@ export async function answerOffer(userId, offerId, answer) {
   if (found.kind === INVITATION_KIND.JOB_INVITATION) return answerInvitation(userId, found, answer);
   const accepting = answer === "accept";
   // Read before the transaction (they do not change while the vacancy is locked for the answer).
-  const rubric = accepting ? await listRubric() : null;
-  const ratings = accepting ? await listRatings(found.ratingsSourceApplicationId) : null;
+  const ratings = accepting ? await listSourceRatings(found.ratingsSourceApplicationId) : null; // decision 54: its own items
   const sectionWeights = accepting ? await findVacancySectionWeights(found.vacancyId) : null;
   const staffVars = { applicantName: found.applicantName, jobTitle: found.jobTitle, companyName: found.companyName };
 
@@ -301,7 +295,7 @@ export async function answerOffer(userId, offerId, answer) {
       }
 
       const vacancy = await findVacancyForApply(offer.vacancyId, client);
-      const checked = await recheckOffer(client, { offer, vacancy, locked, userId, rubric, ratings, sectionWeights });
+      const checked = await recheckOffer(client, { offer, vacancy, locked, userId, ratings, sectionWeights });
       if (!checked) {
         // Committed on purpose (no throw inside the transaction): the offer ends, the applicant is told neutrally.
         if (!(await setOfferStatus(client, offerId, IS.PENDING, IS.EXPIRED))) throw conflict("You already answered this offer.");

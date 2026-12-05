@@ -1,7 +1,7 @@
 // Rating reuse (PRD BR-21): where an applicant's earlier competency ratings come from.
 // S12 only looks the source up (Resume Screening shows "Ratings on file"); the score itself is computed in S14.
 
-// VERA-ALGO[WSM-03] BEGIN Rating reuse: find the original interview whose 15 ratings are reused
+// VERA-ALGO[WSM-03] BEGIN Rating reuse: find the original interview whose own ratings are reused
 // Rule: source = ratings_source_application_id of the applicant's most recent completed final_evaluation (any other application); a reused evaluation already points at the original interview, so a chain of reuses resolves in one step   Ref: docs/ALGORITHM.md §4 WSM-03
 /**
  * @param {import("pg").Pool | import("pg").PoolClient} db

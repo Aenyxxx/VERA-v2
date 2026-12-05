@@ -77,6 +77,7 @@ let atFailed;
 let applied;
 let duplicate; // { on, constraint } → 23505
 let storedFinalDelta; // FIN-01 mismatch injection
+let sourceRows; // decision 54: listSourceRatings rows for a test (null = Juan's 15 ratings)
 let txCalls;
 
 const call = (method, path) => request(app)[method](path).set("Authorization", "Bearer t");
@@ -131,6 +132,7 @@ beforeEach(() => {
   applied = false;
   duplicate = null;
   storedFinalDelta = 0;
+  sourceRows = null;
   txCalls = [];
 
   supabaseAdmin.auth.getUser.mockResolvedValue({ data: { user: { id: USER_ID } }, error: null });
@@ -146,6 +148,16 @@ beforeEach(() => {
     if (sql.includes("select application_id from public.application")) return { rows: blocking ? [blocking] : [] };
     if (sql.includes('select pool_invitation_id as "offerId" from public.pool_invitation')) return { rows: pendingOffer ? [pendingOffer] : [] };
     if (sql.includes("from public.v_applicant_profile")) return { rows: applicant ? [{ ...applicant }] : [] };
+    if (sql.includes('as "label"')) {
+      // decision 54: listSourceRatings, the source's own items with their section (c-A-0 → A) and wording
+      if (sourceRows) return { rows: sourceRows.map((r) => ({ ...r, rating: String(r.rating) })) };
+      return {
+        rows: RATINGS.map((r) => {
+          const code = r.competency_id.split("-")[1];
+          return { competencyId: r.competency_id, sectionCode: code, sectionName: `Section ${code}`, label: r.competency_id, rating: String(r.rating) };
+        }),
+      };
+    }
     if (sql.includes("from public.competency_rating")) return { rows: RATINGS.map((r) => ({ competencyId: r.competency_id, rating: r.rating })) };
     if (sql.includes("left join public.job_section_weight")) {
       return { rows: Object.entries(WEIGHTS[params[0]]).map(([sectionCode, weight]) => ({ sectionCode, sectionName: sectionCode, weight, items: [] })) };
@@ -278,6 +290,31 @@ describe("runRematch — scan and automatic offer after not_hired (BR-23, RANK-0
     vacancies = [vacancyRow(V_STORE, "Store Crew", "ClayGo"), vacancyRow(V_HIGH_PASS, "ZZ Low", "ZZ Co", { passingScore: 100, requiredSkills: "Other" })];
     const res = await runCall();
     expect(res.body.data).toMatchObject({ status: "offered", vacancyId: V_STORE, matchingScore: 71.15, interviewScore: 83.33, finalScore: 77.24 });
+    // Golden pin (decision 54, batch 1): the stored offer scores, byte for byte.
+    const [insert] = txSql("insert into public.pool_invitation");
+    expect(insert.params.slice(6)).toEqual([71.15, JSON.stringify({ A: 83.33, B: 83.33, C: 75 }), 83.33, 77.24, RATINGS_SRC]);
+  });
+
+  // Decision 54 (V2 Q31): the scan scores the original interview's OWN items, never the active profile (listRubric).
+  const activeProfileReads = () =>
+    [...pool.query.mock.calls.map(([sql]) => sql), ...txCalls.map((c) => c.sql)].filter((sql) => sql.includes("join public.competency c on c.section_id"));
+
+  it("decision 54: the scan never reads the active profile; Juan's 15 ratings give the same offer", async () => {
+    const res = await runCall();
+    expect(res.body.data).toMatchObject({ status: "offered", vacancyId: V_BEST, matchingScore: 99.38, interviewScore: 80, finalScore: 89.69 });
+    expect(activeProfileReads()).toEqual([]);
+  });
+
+  it("decision 54: a source rated on an older profile (B had 8 items) is scored on its own items, not skipped", async () => {
+    sourceRows = Object.entries({ A: [5, 4, 4], B: [5, 5, 4, 4, 4, 4, 4, 4], C: [4, 4, 4] }).flatMap(([code, list]) =>
+      list.map((rating, i) => ({ competencyId: `old-${code}-${i}`, sectionCode: code, sectionName: code, label: `Old ${code}${i}`, rating })),
+    );
+    const res = await runCall();
+    // B (34 − 8) × 2500 / 8 = 8125; Cashier (3000 × 8333 + 3000 × 8125 + 4000 × 7500) / 10000 = 7937.4 → 79.37;
+    // final (9938 + 7937) / 2 = 8937.5 → 89.38
+    expect(res.body.data).toMatchObject({ status: "offered", vacancyId: V_BEST, matchingScore: 99.38, interviewScore: 79.37, finalScore: 89.38 });
+    const [insert] = txSql("insert into public.pool_invitation");
+    expect(insert.params.slice(6)).toEqual([99.38, JSON.stringify({ A: 83.33, B: 81.25, C: 75 }), 79.37, 89.38, RATINGS_SRC]);
   });
 
   it("decision 47: a vacancy whose deployment cities exclude the applicant is never matched or offered", async () => {
@@ -405,6 +442,19 @@ describe("POST /api/applicant/offers/:id/accept | /decline (BR-23)", () => {
     expect(staff.params.slice(2, 5)).toEqual([NEW_APP, "hr_rematch_accepted", "Rematch accepted: Juan Dela Cruz"]);
     expect(staff.params[6]).toBe(`/admin/endorsements/${V_BEST}`);
     expect(notices()).toEqual([]); // the applicant gets the answer in the response
+  });
+
+  it("decision 54: accept re-scores the source's own items (one removed from the profile since) without reading the profile", async () => {
+    // Juan's 15 ratings, the first A item since removed from the profile (other id and wording, same section)
+    sourceRows = Object.entries(JUAN).flatMap(([code, list]) =>
+      list.map((rating, i) => ({ competencyId: code === "A" && i === 0 ? "removed-a" : `c-${code}-${i}`, sectionCode: code, sectionName: code, label: `${code}${i}`, rating })),
+    );
+    const res = await answer("accept");
+    expect(res.status).toBe(200);
+    const [evaluation] = txSql("insert into public.final_evaluation");
+    expect(evaluation.params).toEqual([NEW_APP, 99.38, 80, 75, JSON.stringify({ A: 83.33, B: 83.33, C: 75 }), RATINGS_SRC, null]);
+    const reads = [...pool.query.mock.calls.map(([sql]) => sql), ...txCalls.map((c) => c.sql)];
+    expect(reads.filter((sql) => sql.includes("join public.competency c on c.section_id"))).toEqual([]);
   });
 
   it("a second accept → 409 (offer already accepted), nothing written", async () => {

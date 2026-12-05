@@ -9,7 +9,7 @@ import { applicantsRouter } from "./modules/applicants/applicants.routes.js";
 import { applicationsRouter } from "./modules/applications/applications.routes.js";
 import { calendarCallbackRouter, calendarRouter, interviewDefaultsRouter } from "./modules/calendar/calendar.routes.js";
 import { companiesRouter } from "./modules/companies/companies.routes.js";
-import { competenciesRouter } from "./modules/competencies/competencies.routes.js";
+import { competenciesRouter, competencyProfileRouter } from "./modules/competencies/competencies.routes.js";
 import { consentsRouter } from "./modules/consents/consents.routes.js";
 import { dashboardRouter } from "./modules/dashboard/dashboard.routes.js";
 import { dataVersionsRouter } from "./modules/data-versions/data-versions.routes.js";
@@ -86,6 +86,7 @@ admin.use("/reapply-rules", reapplyRulesRouter); // decision 52: Settings → Re
 admin.use("/integrations/google", calendarRouter); // decision 53: Google Calendar tab (connect / disconnect: admin only)
 admin.use("/interview-defaults", interviewDefaultsRouter); // decision 53: Interview defaults tab (HR and admin)
 admin.use("/competencies", competenciesRouter);
+admin.use("/competency-profile", competencyProfileRouter); // decision 54 (p10): HR and admin edit the profile (A14)
 admin.use("/vacancies", vacanciesRouter);
 admin.use("/vacancies", adminRankingRouter); // /:id/ranking, /:id/notify (S15)
 admin.use("/vacancies", adminInvitationsRouter); // /:id/invitations, /:id/pool-matching (Phase 3)

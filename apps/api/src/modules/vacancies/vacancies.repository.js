@@ -35,7 +35,11 @@ const VACANCY_COLUMNS = `
   v.created_from_template_id as "createdFromTemplateId",
   ${REAPPLY_JSON} as "reapply"`;
 
-/** system_setting values used as form defaults (rule 10: settings live in the DB, not in code). */
+/**
+ * Form defaults: the system_setting values (rule 10: settings live in the DB, not in code) and, decision 54 (Q32),
+ * the Competency Profile's default section weights. The form pre-fills them for a vacancy started blank; a template's
+ * or past posting's weights come first; the vacancy then keeps its own (job_section_weight).
+ */
 export async function findVacancyDefaults(db = pool) {
   const { rows } = await db.query(
     `select setting_key as "key", setting_value as "value"
@@ -43,7 +47,16 @@ export async function findVacancyDefaults(db = pool) {
       where setting_key in ('default_matching_threshold', 'default_cap_multiplier')`,
   );
   const value = (key, fallback) => Number(rows.find((r) => r.key === key)?.value ?? fallback);
-  return { matchingThreshold: value("default_matching_threshold", 40), capMultiplier: value("default_cap_multiplier", 8) };
+  const { rows: sectionWeights } = await db.query(
+    `select section_code as "sectionCode", default_weight::float as "weight"
+       from public.competency_section
+      order by sort_order`,
+  );
+  return {
+    matchingThreshold: value("default_matching_threshold", 40),
+    capMultiplier: value("default_cap_multiplier", 8),
+    sectionWeights,
+  };
 }
 
 // Decision 40-3: a status filter shows that status; no filter shows every status except archived.

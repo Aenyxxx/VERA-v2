@@ -16,6 +16,7 @@ const { pool } = await import("../src/db/pool.js");
 const { supabaseAdmin } = await import("../src/lib/supabaseAdmin.js");
 const { downloadFile } = await import("../src/lib/storage.js");
 const { buildPacket, coverLines, packetContent, packetFileName } = await import("../src/modules/endorsements/packet.js");
+const { ratedSections } = await import("../src/modules/evaluations/evaluations.repository.js");
 const { app } = await import("../src/app.js");
 
 const APP_SC = "c1c1c1c1-0000-4000-8000-000000000001";
@@ -112,6 +113,45 @@ describe("packet content (decision 21; Oct 19 change 4)", () => {
     expect(all).not.toMatch(/matching|final score|rank|kabayan|claygo|company:|status|77\.24|71\.15/i);
   });
 
+  it("golden (decision 54, batch 1): the Juan cover's rating lines, written out literally", () => {
+    const rated = coverLines(content()).filter((l) => l.right).map((l) => `${l.text} ${l.right}`);
+    expect(rated).toEqual([
+      "Oral Communication/Listening 5",
+      "Co-Worker Relations/Teamwork 4",
+      "Customer Relations 4",
+      "Problem Solving 5",
+      "Time Management 5",
+      "Quality 5",
+      "Initiative and Perseverance 4",
+      "Personal Integrity 4",
+      "Adaptability 4",
+      "Stress Tolerance 4",
+      "Self-Development 4",
+      "Commitment 4",
+      "Experience 4",
+      "Education / Training 4",
+      "Technical Skills 4",
+    ]);
+  });
+
+  it("decision 54: an old cover keeps the wording it was rated under and never shows an item added later", () => {
+    // The source interview as listSourceRatings returns it: A's first item was later renamed in the profile, and the
+    // profile gained a 4th C item; neither change reaches this cover.
+    const rows = RUBRIC.flatMap((s) =>
+      s.items.map((item, i) => ({
+        competencyId: item.competencyId,
+        sectionCode: s.sectionCode,
+        sectionName: s.sectionName,
+        label: item.competencyName,
+        rating: JUAN[s.sectionCode][i],
+      })),
+    );
+    const rated = coverLines(packetContent(ROW, ratedSections(rows), rows)).filter((l) => l.right);
+    expect(rated).toHaveLength(15);
+    expect(rated[0]).toMatchObject({ text: "Oral Communication/Listening", right: "5" });
+    expect(rated.map((l) => l.text)).not.toContain("Active listening");
+  });
+
   it("file name: <LastName>_<FirstName>_<JobTitle>_Endorsement.pdf, letters, digits and dashes only", () => {
     expect(packetFileName(ROW)).toBe("Dela-Cruz_Juan_Store-Crew_Endorsement.pdf");
     expect(packetFileName({ lastName: "Peña", firstName: "Ana Marie", jobTitle: 'Cashier / "POS"' })).toBe("Pena_Ana-Marie_Cashier--POS_Endorsement.pdf");
@@ -168,6 +208,13 @@ describe("GET /api/admin/applications/:id/packet (decision 33: by application, f
       if (sql.includes('as "resumePath"')) return { rows: params[0] === APP_SC && row ? [row] : [] };
       if (sql.includes('c.competency_id as "competencyId"')) {
         return { rows: RUBRIC.flatMap((s) => s.items.map((i) => ({ sectionCode: s.sectionCode, sectionName: s.sectionName, ...i }))) };
+      }
+      if (sql.includes('as "label"')) {
+        // decision 54: listSourceRatings, the source's own items with their section and wording
+        const rows = RUBRIC.flatMap((s) =>
+          s.items.map((item, i) => ({ competencyId: item.competencyId, sectionCode: s.sectionCode, sectionName: s.sectionName, label: item.competencyName, rating: String(JUAN[s.sectionCode][i]) })),
+        );
+        return { rows: params[0] === SOURCE ? rows : [] };
       }
       if (sql.includes("from public.competency_rating")) return { rows: params[0] === SOURCE ? RATINGS : [] };
       if (sql.includes("public.job_section_weight")) return { rows: params[0] === "v-sc" ? STORE_CREW_WEIGHTS : [] };
@@ -276,6 +323,31 @@ describe("GET /api/admin/applications/:id/packet (decision 33: by application, f
     expect(downloadFile).not.toHaveBeenCalled();
     role = "admin";
     expect((await get()).status).toBe(200);
+  });
+
+  // Decision 54: the cover lists the source interview's OWN rated items, with the wording they were rated under.
+  it("decision 54: the cover is built from the source's own items, never the active profile", async () => {
+    expect((await get()).status).toBe(200);
+    expect(pool.query.mock.calls.some(([q]) => q.includes("join public.competency c on c.section_id"))).toBe(false); // listRubric
+    const [, params] = pool.query.mock.calls.find(([q]) => q.includes('as "label"'));
+    expect(params).toEqual([SOURCE]);
+  });
+
+  it("decision 54: a source with no rating in a section → 409, no resume downloaded", async () => {
+    const base = pool.query.getMockImplementation();
+    pool.query.mockImplementation(async (sql, params) => {
+      if (sql.includes('as "label"')) {
+        const rows = RUBRIC.filter((s) => s.sectionCode !== "C").flatMap((s) =>
+          s.items.map((item, i) => ({ competencyId: item.competencyId, sectionCode: s.sectionCode, sectionName: s.sectionName, label: item.competencyName, rating: String(JUAN[s.sectionCode][i]) })),
+        );
+        return { rows };
+      }
+      return base(sql, params);
+    });
+    const res = await get();
+    expect(res.status).toBe(409);
+    expect(res.body.error.message).toBe("The evaluation does not have a rating in every Competency Profile section.");
+    expect(downloadFile).not.toHaveBeenCalled();
   });
 
   it("decision 33: the old route by endorsement item is gone (404)", async () => {

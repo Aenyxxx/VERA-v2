@@ -265,7 +265,7 @@ export function EvaluationForm({ data }) {
 
   function submit(formValues) {
     save.mutate(
-      { applicationId: application.applicationId, ratings: toRatingsBody(itemIds, formValues) },
+      { applicationId: application.applicationId, ratings: toRatingsBody(itemIds, formValues), profileVersion: data.profileVersion },
       {
         onSuccess: (result) => {
           toast.success(result.status === APPLICATION_STATUS.PASSED ? "Evaluation saved: passed" : "Evaluation saved: did not pass");

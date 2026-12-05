@@ -16,6 +16,7 @@ const { pool } = await import("../src/db/pool.js");
 const { withTransaction } = await import("../src/db/tx.js");
 const { supabaseAdmin } = await import("../src/lib/supabaseAdmin.js");
 const { app } = await import("../src/app.js");
+const { profileVersion } = await import("../src/modules/competencies/competencies.service.js");
 
 const VACANCY_ID = "66666666-6666-4666-8666-666666666666";
 const APP_ID = "77777777-7777-4777-8777-777777777777";
@@ -41,6 +42,13 @@ const RUBRIC_ROWS = COMPETENCY_SECTIONS.flatMap((s) =>
 // ALGORITHM.md §6 worked example: A = 5, 4, 4 · B = 4, 4, 4, 4, 5, 4, 3, 4, 4 · C = 4, 4, 4
 const WORKED = [5, 4, 4, 4, 4, 4, 4, 5, 4, 3, 4, 4, 4, 4, 4];
 const workedRatings = () => RUBRIC_ROWS.map((r, i) => ({ competencyId: r.competencyId, rating: WORKED[i] }));
+// Decision 54: the active profile as listRubric groups it, and the version the evaluation page sends back.
+const rubricOf = (rows) =>
+  ["A", "B", "C"].map((code) => ({
+    sectionCode: code,
+    items: rows.filter((r) => r.sectionCode === code).map((r) => ({ competencyId: r.competencyId, competencyName: r.competencyName })),
+  }));
+const VERSION = profileVersion(rubricOf(RUBRIC_ROWS));
 
 let role;
 let appRow;
@@ -58,9 +66,11 @@ let tamperFinal;
 let failOn;
 let lockedRead; // fields that differ in the re-read under the locks (default: none)
 let txCalls;
+let lockedRubricRows; // decision 54: the active items read again under the shared profile lock (default: RUBRIC_ROWS)
 
 const call = (method, path) => request(app)[method](path).set("Authorization", "Bearer t");
-const evaluate = (ratings = workedRatings()) => call("post", `/api/admin/applications/${APP_ID}/evaluation`).send({ ratings });
+const evaluate = (ratings = workedRatings(), version = VERSION) =>
+  call("post", `/api/admin/applications/${APP_ID}/evaluation`).send({ ratings, profileVersion: version });
 const reuseCall = () => call("post", `/api/admin/applications/${APP_ID}/evaluation/reuse`);
 const noShow = () => call("post", `/api/admin/interviews/${INTERVIEW_ID}/no-show`);
 
@@ -128,6 +138,7 @@ beforeEach(() => {
   failOn = null;
   lockedRead = {};
   txCalls = [];
+  lockedRubricRows = RUBRIC_ROWS;
 
   supabaseAdmin.auth.getUser.mockResolvedValue({ data: { user: { id: USER_ID } }, error: null });
 
@@ -136,6 +147,19 @@ beforeEach(() => {
       ? [{ interviewId: attempt.interviewId, status: attempt.status, scheduledAt: attempt.scheduledAt, started: new Date(attempt.scheduledAt) <= new Date() }]
       : [];
   const ratingsOf = (params) => (storedRatings[params[0]] ?? []).map((r) => ({ ...r, rating: String(r.rating) }));
+  // Decision 54: listSourceRatings = the source's own items with their section and wording. A stored row may carry its
+  // own sectionCode / sectionName / label (an item no longer in the profile); otherwise they come from RUBRIC_ROWS.
+  const sourceRatingsOf = (params) =>
+    (storedRatings[params[0]] ?? []).map((r) => {
+      const item = RUBRIC_ROWS.find((row) => row.competencyId === r.competencyId);
+      return {
+        competencyId: r.competencyId,
+        sectionCode: r.sectionCode ?? item.sectionCode,
+        sectionName: r.sectionName ?? item.sectionName,
+        label: r.label ?? item.competencyName,
+        rating: String(r.rating),
+      };
+    });
   const findInterviewRow = () =>
     attempt
       ? [{ ...attempt, vacancyId: VACANCY_ID, applicantId: APPLICANT_ID, userId: APPLICANT_USER, applicantName: "Ana Cruz", jobTitle: "Cashier" }]
@@ -150,6 +174,7 @@ beforeEach(() => {
     if (sql.includes('as "sourceJobTitle"')) {
       return { rows: stored ? [{ ...stored, sourceJobTitle: "Cashier", sourceCompanyName: "Kabayan Mart", sourceRatedAt: "2026-10-09T01:00:00Z" }] : [] };
     }
+    if (sql.includes('as "label"')) return { rows: sourceRatingsOf(params) };
     if (sql.includes("from public.competency_rating")) return { rows: ratingsOf(params) };
     // S13 no-show path (findInterview, findApplicationForHr for the drop)
     if (sql.includes("where s.interview_schedule_id = $1")) return { rows: findInterviewRow() };
@@ -160,6 +185,7 @@ beforeEach(() => {
   txClient.query.mockImplementation(async (sql, params) => {
     txCalls.push({ sql: sql.replace(/\s+/g, " ").trim(), params });
     if (failOn && sql.includes(failOn.sql)) throw failOn.error;
+    if (sql.includes("join public.competency c on c.section_id")) return { rows: lockedRubricRows }; // listRubric(client)
     if (sql.includes("application_cap") && sql.includes("for update")) return { rows: [{ status: "open" }] };
     if (sql.includes("from public.applicant where applicant_id = $1 for update")) return { rows: [] };
     if (sql.includes("from public.application where application_id = $1 for update")) return { rows: lockedApp ? [{ ...lockedApp }] : [] };
@@ -170,6 +196,7 @@ beforeEach(() => {
     if (sql.includes("join public.resume r on r.resume_id = a.resume_id")) return { rows: resume ? [resume] : [] }; // decision 16
     if (sql.includes("from public.document_request\n")) return { rows: requests };
     if (sql.includes("with latest as")) return { rows: reuse };
+    if (sql.includes('as "label"')) return { rows: sourceRatingsOf(params) };
     if (sql.includes("from public.competency_rating")) return { rows: ratingsOf(params) };
     if (sql.includes("insert into public.competency_rating")) {
       if (duplicate === "competency_rating_application_id_competency_id_key") {
@@ -233,13 +260,23 @@ describe("roles and validation", () => {
     expect(withTransaction).not.toHaveBeenCalled();
   });
 
-  it("TC-49: one item unrated → 400, nothing written (no transaction at all)", async () => {
+  // Decision 54: the item count follows the active profile; with the current version an unrated item is still v1's 400.
+  it("TC-49: one item unrated → 400 'Rate every item before saving.', nothing written (no transaction at all)", async () => {
     confirmedInterview();
     const res = await evaluate(workedRatings().slice(1));
     expect(res.status).toBe(400);
-    expect(res.body.error.code).toBe("VALIDATION_ERROR");
+    expect(res.body.error).toMatchObject({ code: "VALIDATION_ERROR", message: "Rate every item before saving." });
     expect(withTransaction).not.toHaveBeenCalled();
     expect(txCalls).toEqual([]);
+  });
+
+  it("decision 54: no profileVersion, or not a sha-256 hex → 400, nothing written", async () => {
+    confirmedInterview();
+    const noVersion = await call("post", `/api/admin/applications/${APP_ID}/evaluation`).send({ ratings: workedRatings() });
+    expect(noVersion.status).toBe(400);
+    expect(noVersion.body.error.code).toBe("VALIDATION_ERROR");
+    expect((await evaluate(workedRatings(), "abc")).status).toBe(400);
+    expect(withTransaction).not.toHaveBeenCalled();
   });
 
   it("a rating outside 1–5, a decimal, or an item twice → 400, nothing written", async () => {
@@ -254,18 +291,20 @@ describe("roles and validation", () => {
     expect(withTransaction).not.toHaveBeenCalled();
   });
 
-  it("15 ratings but one is not an active item → 422, nothing written", async () => {
+  it("15 ratings but one is not an active item → 422 'This item is not part of the competency profile.', nothing written", async () => {
     confirmedInterview();
     const ratings = workedRatings();
     ratings[14] = { competencyId: "12345678-1234-4234-8234-123456789012", rating: 4 };
     const res = await evaluate(ratings);
     expect(res.status).toBe(422);
+    expect(res.body.error).toMatchObject({ code: "BUSINESS_RULE", message: "This item is not part of the competency profile." });
     expect(withTransaction).not.toHaveBeenCalled();
+    expect(txCalls).toEqual([]);
   });
 
   it("scores in the body are ignored: the server recomputes from the ratings", async () => {
     confirmedInterview();
-    const res = await call("post", `/api/admin/applications/${APP_ID}/evaluation`).send({ ratings: workedRatings(), interviewScore: 100, finalScore: 100 });
+    const res = await call("post", `/api/admin/applications/${APP_ID}/evaluation`).send({ ratings: workedRatings(), profileVersion: VERSION, interviewScore: 100, finalScore: 100 });
     expect(res.status).toBe(201);
     expect(res.body.data).toMatchObject({ interviewScore: 77.5, finalScore: 78.41 });
     expect(evaluationInserts()[0].params[2]).toBe(77.5);
@@ -432,6 +471,134 @@ describe("POST /api/admin/applications/:id/evaluation (FR-INT-06; TC-48, TC-51)"
   });
 });
 
+// ---------------------------------------------------------------- decision 54: the active profile at save
+
+describe("decision 54: the evaluation rates exactly the active Competency Profile the form loaded", () => {
+  const PROFILE_CHANGED = "The competency profile changed. Reload the form.";
+  const nothingWritten = () => {
+    expect(ratingInserts()).toEqual([]);
+    expect(evaluationInserts()).toEqual([]);
+    expect(appMoves()).toEqual([]);
+  };
+
+  it("the profile version is sha-256 of the active items' (id, section, name), sorted by id; a reorder keeps it", () => {
+    expect(VERSION).toMatch(/^[0-9a-f]{64}$/);
+    const reordered = rubricOf([...RUBRIC_ROWS].reverse());
+    expect(profileVersion(reordered)).toBe(VERSION);
+    const renamed = rubricOf(RUBRIC_ROWS.map((r, i) => (i === 0 ? { ...r, competencyName: "Active listening" } : r)));
+    expect(profileVersion(renamed)).not.toBe(VERSION);
+  });
+
+  it("an item renamed since the form loaded (old version) → 409 before any transaction", async () => {
+    confirmedInterview();
+    const stale = profileVersion(rubricOf(RUBRIC_ROWS.map((r, i) => (i === 0 ? { ...r, competencyName: "Listening" } : r))));
+    const res = await evaluate(workedRatings(), stale);
+    expect(res.status).toBe(409);
+    expect(res.body.error.message).toBe(PROFILE_CHANGED);
+    expect(withTransaction).not.toHaveBeenCalled();
+  });
+
+  it("an extra item (16 ratings for a 15-item profile, current version) → 422, no transaction", async () => {
+    confirmedInterview();
+    const res = await evaluate([...workedRatings(), { competencyId: "12345678-1234-4234-8234-123456789012", rating: 4 }]);
+    expect(res.status).toBe(422);
+    expect(res.body.error.message).toBe("This item is not part of the competency profile.");
+    expect(withTransaction).not.toHaveBeenCalled();
+    expect(txCalls).toEqual([]);
+  });
+
+  it("an inactive item (rated while the version matches) → 422; a stale version wins over the item checks (409)", async () => {
+    confirmedInterview();
+    const inactive = { competencyId: "00000000-0000-4000-8000-000000000099", rating: 4 }; // a removed item's id
+    const res = await evaluate([...workedRatings().slice(1), inactive]);
+    expect(res.status).toBe(422);
+    const stale = await evaluate(workedRatings().slice(1), "0".repeat(64));
+    expect(stale.status).toBe(409);
+    expect(stale.body.error.message).toBe(PROFILE_CHANGED);
+    expect(withTransaction).not.toHaveBeenCalled();
+  });
+
+  it("the profile changed between the pre-check and the shared lock (an item added) → 409 inside the transaction, nothing written", async () => {
+    confirmedInterview();
+    lockedRubricRows = [...RUBRIC_ROWS, { sectionCode: "C", sectionName: "C", competencyId: "00000000-0000-4000-8000-000000000016", competencyName: "Safety" }];
+    const res = await evaluate();
+    expect(res.status).toBe(409);
+    expect(res.body.error.message).toBe(PROFILE_CHANGED);
+    expect(withTransaction).toHaveBeenCalledTimes(1);
+    nothingWritten();
+  });
+
+  it("an item removed between the pre-check and the shared lock → 409, nothing written", async () => {
+    confirmedInterview();
+    lockedRubricRows = RUBRIC_ROWS.slice(0, 14);
+    const res = await evaluate();
+    expect(res.status).toBe(409);
+    nothingWritten();
+  });
+
+  it("lock order: job_vacancy → applicant → application, THEN the shared profile lock, then the active items re-read on the transaction", async () => {
+    confirmedInterview();
+    expect((await evaluate()).status).toBe(201);
+    expect(lockSequence()).toEqual(["job_vacancy", "applicant", "application"]);
+    const at = (needle) => txCalls.findIndex((c) => c.sql.includes(needle));
+    const applicationLock = at("from public.application where application_id = $1 for update");
+    const sharedLock = at("select pg_advisory_xact_lock_shared(hashtext('vera.competency_profile'))");
+    const rubricRead = at("join public.competency c on c.section_id");
+    const ratingInsert = at("insert into public.competency_rating");
+    expect(applicationLock).toBeGreaterThan(-1);
+    expect(sharedLock).toBeGreaterThan(applicationLock);
+    expect(rubricRead).toBeGreaterThan(sharedLock);
+    expect(ratingInsert).toBeGreaterThan(rubricRead);
+    // the shared lock is taken once and the exclusive one never (that is the profile save's)
+    expect(txSql("pg_advisory_xact_lock_shared")).toHaveLength(1);
+    expect(txCalls.filter((c) => c.sql.includes("pg_advisory_xact_lock(")).length).toBe(0);
+  });
+
+  it("the rating insert writes each item's wording (competency_label) from competency, in the same statement", async () => {
+    confirmedInterview();
+    expect((await evaluate()).status).toBe(201);
+    const [insert] = ratingInserts();
+    expect(insert.sql).toBe(
+      "insert into public.competency_rating (application_id, applicant_id, competency_id, interview_schedule_id, rating, rated_by, competency_label) " +
+        "select $1::uuid, $2::uuid, r.competency_id, $3::uuid, r.rating, $4::uuid, c.competency_name " +
+        "from unnest($5::uuid[], $6::smallint[]) as r (competency_id, rating) " +
+        "join public.competency c on c.competency_id = r.competency_id",
+    );
+    expect(insert.params[4]).toEqual(RUBRIC_ROWS.map((r) => r.competencyId));
+  });
+
+  it("an item missing from competency at insert (rowCount short) → 500, never a partial evaluation", async () => {
+    confirmedInterview();
+    const base = txClient.query.getMockImplementation();
+    txClient.query.mockImplementation(async (sql, params) => {
+      const result = await base(sql, params);
+      return sql.includes("insert into public.competency_rating") ? { ...result, rowCount: 14 } : result;
+    });
+    expect((await evaluate()).status).toBe(500);
+    expect(evaluationInserts()).toEqual([]);
+  });
+
+  it("GET returns the profile version the POST must send", async () => {
+    confirmedInterview();
+    const data = (await call("get", `/api/admin/applications/${APP_ID}/evaluation`)).body.data;
+    expect(data.profileVersion).toBe(VERSION);
+  });
+
+  it("GET of a saved evaluation shows the items it was rated on, with their own wording (not the current profile)", async () => {
+    appRow.status = "passed";
+    const renamedLater = { competencyId: RUBRIC_ROWS[0].competencyId, label: "Oral Communication/Listening (old wording)" };
+    storedRatings[APP_ID] = workedRatings().map((r, i) => (i === 0 ? { ...r, label: renamedLater.label } : r));
+    stored = {
+      matchingScore: "79.31", interviewScore: "77.50", finalScore: "78.41", passingScore: "75.00", passed: true, overallRating: 4,
+      sectionScores: { A: 83.33, B: 75, C: 75 }, sourceApplicationId: APP_ID, computedAt: "2026-10-10T05:00:00Z",
+    };
+    const data = (await call("get", `/api/admin/applications/${APP_ID}/evaluation`)).body.data;
+    expect(data.sections.map((s) => [s.sectionCode, s.weight, s.items.length])).toEqual([["A", 30, 3], ["B", 30, 9], ["C", 40, 3]]);
+    expect(data.sections[0].items[0]).toEqual({ competencyId: renamedLater.competencyId, competencyName: renamedLater.label });
+    expect(data.evaluation.ratings).toEqual(workedRatings());
+  });
+});
+
 describe("evaluate vs no-show race: both re-check under the application lock, the second one gets 409", () => {
   it("no-show first, then evaluate → 409 (application dropped)", async () => {
     confirmedInterview();
@@ -538,6 +705,27 @@ describe("POST /api/admin/applications/:id/evaluation/reuse (FR-INT-08, BR-21, W
     expect(res.body.data).toMatchObject({ interviewScore: 78.33, finalScore: 74.17, passed: false, status: "did_not_pass" });
   });
 
+  // Golden pins (decision 54, batch 1): the exact final_evaluation insert of a reuse on today's 15-item source, for
+  // two sources × three weight sets. Decision 54 groups the source's OWN ratings by section; these must not move.
+  const JUAN_SOURCE = [5, 4, 4, 5, 5, 5, 4, 4, 4, 4, 4, 4, 4, 4, 4];
+  it.each([
+    ["worked source, A 20 / B 80 / C 0, matching 80.00", WORKED, [20, 80, 0], "80.00", [80, 76.67, 75, '{"A":83.33,"B":75,"C":75}']],
+    ["worked source, A 30 / B 30 / C 40, matching 71.13", WORKED, [30, 30, 40], "71.13", [71.13, 77.5, 75, '{"A":83.33,"B":75,"C":75}']],
+    ["Juan source, A 30 / B 30 / C 40, matching 78.95", JUAN_SOURCE, [30, 30, 40], "78.95", [78.95, 80, 75, '{"A":83.33,"B":83.33,"C":75}']],
+    ["Juan source, A 20 / B 80 / C 0, matching 63.16", JUAN_SOURCE, [20, 80, 0], "63.16", [63.16, 83.33, 75, '{"A":83.33,"B":83.33,"C":75}']],
+  ])("golden reuse insert: %s", async (_label, sourceRatings, [a, b, c], matching, expected) => {
+    storeCrewApplication();
+    appRow.matchingScore = matching;
+    weights = [
+      { sectionCode: "A", weight: a },
+      { sectionCode: "B", weight: b },
+      { sectionCode: "C", weight: c },
+    ];
+    storedRatings[SOURCE_APP] = RUBRIC_ROWS.map((r, i) => ({ competencyId: r.competencyId, rating: sourceRatings[i] }));
+    expect((await reuseCall()).status).toBe(201);
+    expect(evaluationInserts()[0].params).toEqual([APP_ID, ...expected, SOURCE_APP, USER_ID]);
+  });
+
   it("reuse that does not pass → did_not_pass, pool, neutral notice", async () => {
     storeCrewApplication();
     appRow.passingScore = "79.00";
@@ -566,12 +754,42 @@ describe("POST /api/admin/applications/:id/evaluation/reuse (FR-INT-08, BR-21, W
     expect(writes()).toEqual([]);
   });
 
-  it("the source does not have all 15 ratings → 422", async () => {
+  // Decision 54 (V2 Q31): reuse scores the source interview's OWN items, whatever the Competency Profile holds now.
+  it("a source rated on an older profile (14 items: A had 2) → scored on its own items, not refused", async () => {
     storeCrewApplication();
-    storedRatings[SOURCE_APP] = workedRatings().slice(1);
+    storedRatings[SOURCE_APP] = workedRatings().slice(1); // A = 4, 4 · B as worked · C = 4, 4, 4
+    const res = await reuseCall();
+    expect(res.status).toBe(201);
+    // A (8 − 2) × 2500 / 2 = 7500; (2000 × 7500 + 8000 × 7500 + 0) / 10000 = 7500 → 75.00; final (8000 + 7500) / 2 = 77.50
+    expect(evaluationInserts()[0].params).toEqual([APP_ID, 80, 75, 75, JSON.stringify({ A: 75, B: 75, C: 75 }), SOURCE_APP, USER_ID]);
+    expect(res.body.data).toMatchObject({ interviewScore: 75, finalScore: 77.5, passed: true, status: "passed", reused: true });
+  });
+
+  it("an item removed from the profile since the source interview still counts in its section, with its own wording", async () => {
+    storeCrewApplication();
+    const removed = { competencyId: "00000000-0000-4000-8000-000000000099", sectionCode: "A", sectionName: "A", label: "Old item", rating: 5 };
+    storedRatings[SOURCE_APP] = [removed, ...workedRatings().slice(1)]; // A = 5 (removed item), 4, 4: the worked example
+    const res = await reuseCall();
+    expect(res.status).toBe(201);
+    expect(evaluationInserts()[0].params).toEqual([APP_ID, 80, 76.67, 75, JSON.stringify({ A: 83.33, B: 75, C: 75 }), SOURCE_APP, USER_ID]);
+  });
+
+  it("reuse never reads the active profile, so an item added to it later cannot block or change the score", async () => {
+    storeCrewApplication();
+    const res = await reuseCall();
+    expect(res.status).toBe(201);
+    expect(evaluationInserts()[0].params).toEqual([APP_ID, 80, 76.67, 75, JSON.stringify({ A: 83.33, B: 75, C: 75 }), SOURCE_APP, USER_ID]);
+    const all = [...pool.query.mock.calls.map(([sql]) => sql), ...txCalls.map((c) => c.sql)];
+    expect(all.some((sql) => sql.includes("join public.competency c on c.section_id"))).toBe(false); // listRubric
+    expect(all.filter((sql) => sql.includes('as "label"'))).toHaveLength(1); // listSourceRatings, once, under the locks
+  });
+
+  it("a source with no rating in a section → 422, nothing written", async () => {
+    storeCrewApplication();
+    storedRatings[SOURCE_APP] = workedRatings().slice(0, 12); // A and B only
     const res = await reuseCall();
     expect(res.status).toBe(422);
-    expect(res.body.error.message).toMatch(/earlier evaluation does not have all/);
+    expect(res.body.error.message).toBe("The earlier evaluation has no rating in section C.");
     expect(writes()).toEqual([]);
   });
 
