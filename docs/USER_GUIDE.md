@@ -1,7 +1,7 @@
 # VERA — User Guide
 
 > **VERA (Virtual Employment and Recruitment Assistant)** is the recruitment system of **Confiable Manpower Solutions Inc.**
-> This guide explains how VERA works **today** (after the October 19, 2026 changes), in plain language, for HR staff,
+> This guide explains how VERA works **today** (v2 build, updated Dec 5, 2026; v2 changes are marked *v2, decision N*), in plain language, for HR staff,
 > administrators, and the thesis panel. Menu, page, button, and status names are written exactly as they appear on screen.
 > Differences between this guide and the older design documents are listed in [§9](#9-where-the-older-documents-differ-from-the-app).
 
@@ -24,7 +24,7 @@
 
 ### 1.1 What VERA does
 Client companies ask the agency for workers. HR records each request as a **job vacancy**. Applicants upload **one resume**, apply to vacancies, and VERA:
-1. checks the basic conditions of the job (**prescreen**: age, gender, education, height);
+1. checks the basic conditions of the job (**prescreen**: age, gender, education, height, and *(v2, decision 47)* location: the applicant's city or municipality among the job's deployment cities);
 2. compares the resume with the job's required skills and experience (**matching**, Sentence-BERT) and gives a **matching score** (0–100);
 3. keeps everyone who reaches the job's **matching threshold** (default 40) in line, and **automatically shortlists** the best ones;
 4. lets HR **verify** the resume and documents, **interview** the applicant online, and **rate** 15 competencies;
@@ -120,7 +120,7 @@ Pop-ups on **My Profile**:
 | Evaluation page (title **Interview Assessment**) | The 15 Competency Profile items by section A/B/C with each section's weight; live section scores, interview score, overall rating, final score (no formula line under the scores since decision 40-1); applicant card with **View resume** | Rate every item 1–5 → **Save evaluation** (final, cannot be changed) |
 | **Endorsement Management** | Vacancies with **Endorsed** and **Deployed** counts. Per vacancy: **Outcomes** only (decision 39-3: each Notify batch, a **stage tracker** per applicant, decision 37C) | Per batch **Printable page**; per applicant only the next valid buttons: **Schedule final interview** (older records), **Change time**, **Proceed**, **Training passed**, **Training failed**, **For orientation**, **Mark as deployed**, **Not hired**, and **Remove** at the Final interview (reason required, neutral; decision 39-3) (§3 Steps 9–10). The endorsement itself is made by **Notify** on the vacancy's Ranking tab |
 | **Applicant Pool** | Tabs **Waiting** and **Returned by Client**: applicant (name and email), reason, added date, from (job + company), latest offer or invitation, **Account** (**Active** / **Inactive**, with the reason while inactive; read only) | **Search name or email** (both tabs). No account buttons here: Deactivate / Activate is on Applicant Management (decision 39-4). No rematch button: the rematch after Not hired is automatic only (decision 39-2) |
-| **Skills Bank** (v2, decision 50 Part A; HR and Admin) | Tiles **Skills in the bank**, **Categories**, **Vacancies using them**, **Vacancies not linked to the bank**, and (Part B) **Applicants with skills** and **Unmapped resume terms · Need review**; the list: skill (with its **Also read as** wording), category, vacancies using it (count and job titles), **Applicants**, **Talent pool**, status; 20 per page; the skill panel shows **Applicants with this skill** (top 5, **View all**) | **Search skill or wording**; **Category**, **Job role** and **Status** filters; **Review terms** (resume wording the bank does not know: **Map to a skill** — it becomes "Also read as" — **Add as new skill**, or **Ignore**; each asks first; it changes the bank, not any saved applicant data); **Add skill** / **Edit** → side panel: skill name, category (or **New category…**), **Also read as** wording (type → **Add** or Enter; × removes), the vacancies using it → **Save** (asks first). A skill no vacancy uses can be **Deleted**; a used one can only be **Deactivated** (it stays on those vacancies but is not offered for new ones) or **Activated** again. **Import list**: choose or paste a CSV with the columns `skill,category,aliases` (several wordings separated by `;`) → **Preview** shows every line (New skill / New wording / Already in the bank / Skipped with the reason) → **Import** (asks first; skipped lines are not saved). Names and wording are unique ignoring case, and wording can never be a skill name. *Not yet (Part B, with resume review): applicants per skill, talent pool counts, unmapped resume terms* |
+| **Skills Bank** (v2, decision 50 Part A; HR and Admin) | Tiles **Skills in the bank**, **Categories**, **Vacancies using them**, **Vacancies not linked to the bank**, and (Part B) **Applicants with skills** and **Unmapped resume terms · Need review**; the list: skill (with its **Also read as** wording), category, vacancies using it (count and job titles), **Applicants**, **Talent pool**, status; 20 per page; the skill panel shows **Applicants with this skill** (top 5, **View all**) | **Search skill or wording**; **Category**, **Job role** and **Status** filters; **Review terms** (resume wording the bank does not know: **Map to a skill** — it becomes "Also read as" — **Add as new skill**, or **Ignore**; each asks first; it changes the bank, not any saved applicant data); **Add skill** / **Edit** → side panel: skill name, category (or **New category…**), **Also read as** wording (type → **Add** or Enter; × removes), the vacancies using it → **Save** (asks first). A skill no vacancy uses can be **Deleted**; a used one can only be **Deactivated** (it stays on those vacancies but is not offered for new ones) or **Activated** again. **Import list**: choose or paste a CSV with the columns `skill,category,aliases` (several wordings separated by `;`) → **Preview** shows every line (New skill / New wording / Already in the bank / Skipped with the reason) → **Import** (asks first; skipped lines are not saved). Names and wording are unique ignoring case, and wording can never be a skill name. |
 | **Recruitment Reports** (HR and Admin; just before System Settings) | A preview with **sample data**: example tiles, an **Applicant progress** chart, a **Hiring outcomes** chart, and a vacancy performance table ("Sample …" companies). The numbers are samples, **not VERA's records**; the page itself does not say so | **Week** / **Month** / **Year** (decision 40-4; Month first) switches the whole page to that period's sample numbers; view only; **Export PDF** / **Export Excel** can be clicked but do nothing yet |
 | **System Settings** (v2, decision 51; HR and Admin; the last menu item) | Tabs **Job roles and skills** and *(v2, decision 52)* **Reapply rules** (the default rule, then each client: Reapply after, Applies to, Early reapply; **Edit rule**, see §4.5). **Job roles and skills**: the **Job roles** card (job role, templates and vacancies using it, status), the **Vacancy templates** card (template, job role, skills, **Used**, status; search) and **Manage skills in the Skills Bank**. Other tabs (Google Calendar, email templates) come with later decisions | **Job roles:** type a name → **Add job role** (asks first; names are unique ignoring case); **Rename**; **Deactivate** / **Activate** (a deactivated role is not offered for new vacancies or templates; the ones that use it keep it; there is no delete). **Templates:** **Add template** / **Edit** → job role, template name, description, key responsibilities, experience requirement, minimum education, competency weights A / B / C (must total 100%), skills from the bank → **Add template** / **Save template** (asks first); **Deactivate** / **Activate**. A template never holds a company, slots or a status |
 | **Notifications** (bell) | Staff notices (see §6) | **Mark all as read** |
@@ -167,8 +167,9 @@ Vacancy status: **Draft** → **Active** (open).
 1. The applicant opens a job and clicks **Apply**, chooses **First-time job seeker** or **Experienced**, optionally ticks documents to attach, and clicks **Submit application**, then ticks the declaration and clicks **Yes, submit application** (decision 49).
 2. VERA checks, in order:
    - the applicant has **no ongoing or hired application** (else Apply is not possible);
-   - the job is not at a company where they **failed within the last year** (else "This job is not available for your application." — such jobs are also hidden from their list);
-   - **prescreen** (age, gender, education, height): fail → **Prescreen failed** / *Not shortlisted*; the notice names the unmet condition; the applicant enters the **Applicant Pool** (Waiting);
+   - the job's **reapply rule** does not block them at that client (v2, decision 52, §4.5; by default: no failed result there **within the last year**). Else "This job is not available for your application." — such jobs are also hidden from their list;
+   - *(v2, decision 46)* the address is complete (province, city or municipality, barangay, ZIP); else Apply is refused with a message;
+   - **prescreen** (age, gender, education, height, and *(v2, decision 47)* location): fail → **Prescreen failed** / *Not shortlisted*; the notice names the unmet condition; the applicant enters the **Applicant Pool** (Waiting);
    - **matching** against the job: score below the threshold → **Below threshold** / *Not shortlisted*; Applicant Pool (Waiting);
    - otherwise → **Waiting pool** / *Application received*, and the shortlist is refreshed at once (Step 3).
 3. When the number of qualified applications reaches the **application cap**, the vacancy closes automatically.
@@ -192,7 +193,7 @@ When HR publishes a vacancy (or clicks **Run pool matching again** while it is o
    - A re-uploaded document returns to *For verification* and is marked **New upload to verify**.
    - Documents the applicant chose when applying show **Attached when applying** (information only).
 3. Missing or rejected? **Request a document** / **Request new copy** with a reason. The applicant is notified with a deadline (now + 3 days by default). The request is fulfilled when the applicant uploads that type. (The resume itself cannot be requested: reject it and drop the application instead.)
-4. **Rejecting never drops the application by itself.** HR either requests a new copy or clicks **Drop application** (reason: failed verification, no response by the deadline, other). Drop → **Dropped** / *Closed (no response)*; the next applicant moves up; the company is blocked for this applicant for 1 year; Applicant Pool (Waiting).
+4. **Rejecting never drops the application by itself.** HR either requests a new copy or clicks **Drop application** (reason: failed verification, no response by the deadline, other). Drop → **Dropped** / *Closed (no response)*; the next applicant moves up; the company is blocked for this applicant under the client's **reapply rule** (§4.5; by default 1 year); Applicant Pool (Waiting).
 5. **Next step** opens when the resume and every document are verified and no request is pending:
    - **Schedule interview** (normal case), or
    - **Compute final score (reused ratings)** when the applicant already has an evaluation from an earlier application (they are **not** interviewed again; see §4.13). Result: **Passed** or **Did not pass** directly.
@@ -204,14 +205,14 @@ When HR publishes a vacancy (or clicks **Run pool matching again** while it is o
    - While a request waits, HR cannot edit the time, mark a no-show, or evaluate ("Answer the reschedule request first").
    - **Approve**: HR sets the new time in the same step ("Set the new interview time" → **Approve with this time**); it is set at once and the applicant is notified.
    - **Decline**: the original date and time stay ("Keep the current time"); the applicant is notified.
-4. **Mark no-show** (HR): allowed once the interview time has passed. → **Dropped** / *Closed (no response)*; next in line moves up; company blocked 1 year; Applicant Pool (Waiting). (Old interviews from before decision 37 that were never confirmed can also be marked after their old confirmation deadline.)
+4. **Mark no-show** (HR): allowed once the interview time has passed. → **Dropped** / *Closed (no response)*; next in line moves up; company blocked under the client's **reapply rule** (§4.5; by default 1 year); Applicant Pool (Waiting). (Old interviews from before decision 37 that were never confirmed can also be marked after their old confirmation deadline.)
 
 ### Step 6 — Evaluation (HR)
 1. **Evaluate** opens once the interview's **start time has passed** (every interview is set when scheduled, decision 37).
 2. Rate all **15 items** from 1 to 5 (**Save evaluation** stays disabled until all 15 are rated; there is no count line). The five rating labels are shown once per section as column headers; each row shows only 1–5. The page shows the section scores, the interview score, the overall rating, and the final score live.
 3. **Save evaluation** (final; cannot be edited):
    - final ≥ passing score → **Passed** / *Under final review* (no notice yet);
-   - final < passing score → **Did not pass** / *Not selected (kept in applicant pool)*; Applicant Pool (Waiting); company blocked 1 year.
+   - final < passing score → **Did not pass** / *Not selected (kept in applicant pool)*; Applicant Pool (Waiting); company blocked under the client's **reapply rule** (§4.5; by default 1 year).
 
 ### Step 7 — Ranking (HR, vacancy → Ranking tab)
 - Every evaluated application of the vacancy, both groups together, ordered by **final score**, then matching score, then application time.
@@ -242,12 +243,12 @@ When HR publishes a vacancy (or clicks **Run pool matching again** while it is o
 
 ### Step 11 — Deployed / Not hired / Training failed
 - **Mark as deployed** (only from **For orientation**) → **Deployed** / *Deployed* (the `hired` status). The applicant cannot apply elsewhere; Deployed is final. When the deployed count reaches the slots, the vacancy fills (Step 13).
-- **Not hired** (allowed at **Endorsed**, **Final interview**, **For training**, **For requirements**, or **For orientation**; at Endorsed it means the client declined before the final interview) → **Not hired** / *Kept in applicant pool*; Applicant Pool (Returned by Client); company blocked 1 year; **automatic rematch** starts.
-- **Training failed** (only at **For training**) → **Training failed** / *Kept in applicant pool*; Applicant Pool (Returned by Client); company blocked 1 year; no automatic rematch.
+- **Not hired** (allowed at **Endorsed**, **Final interview**, **For training**, **For requirements**, or **For orientation**; at Endorsed it means the client declined before the final interview) → **Not hired** / *Kept in applicant pool*; Applicant Pool (Returned by Client); company blocked under the client's **reapply rule** (§4.5; by default 1 year); **automatic rematch** starts.
+- **Training failed** (only at **For training**) → **Training failed** / *Kept in applicant pool*; Applicant Pool (Returned by Client); company blocked under the client's **reapply rule** (§4.5; by default 1 year); no automatic rematch.
 - Not hired and Training failed applicants leave the **Outcomes** list (their history is kept); a batch with nobody left keeps its **Printable page**.
 
 ### Step 12 — Automatic rematch (after Not hired)
-1. Right after **Mark as not hired**, VERA rescans every **open** vacancy for the applicant, leaving out: companies where they failed within 1 year, vacancies whose endorsement is full, vacancies they already applied to or were already offered, and vacancies whose prescreen they fail.
+1. Right after **Mark as not hired**, VERA rescans every **open** vacancy for the applicant, leaving out: clients whose reapply rule blocks them (v2, decision 52; by default a failed result there within 1 year), vacancies whose endorsement is full, vacancies they already applied to or were already offered, and vacancies whose prescreen they fail.
 2. For each remaining vacancy it computes the matching score (same applicant type), reuses the original interview ratings with that vacancy's weights, and keeps it only if matching ≥ threshold **and** final ≥ passing score.
 3. The best one (highest matching, then highest final) is **offered automatically** ("Another job for you"). HR sees the result in a toast ("VERA offered them … at …", "No matching open job right now; they stay in the applicant pool.", or "The rematch did not run; they stay in the applicant pool and are matched when a new job is published.") and on the applicant's **Applicant Pool → Returned by Client** row (latest offer).
 4. Applicant **Accept job offer** → a new application that starts directly at **For endorsement** (no screening or interview). **Decline job offer** → stays in the pool (**Returned by Client**); there is no second rematch (decision 39-2: no Run rematch again), but pool matching invites them when HR publishes a new job that fits (§4.7).
@@ -367,10 +368,11 @@ The applicant never sees the rule, the date or the reason: the jobs simply reapp
 
 ### 4.10 Resume replacement
 1. One **current** resume per applicant. **My Documents → Resume → Re-upload → Replace resume → Use this resume → Replace your resume? → Replace resume**.
-2. Allowed even during an application: applications already sent **keep their own resume and score**; HR screens, verifies, and evaluates with that one. New applications, pool matching, and rematch use the new resume.
+2. Allowed even during an application. *(v2, decision 44:)* an application still **waiting or shortlisted** switches to the new file: its matching is recomputed and HR verifies the new resume again ("New resume, needs verification"). **From the interview on**, the application keeps its own resume and score. New applications, pool matching, and rematch use the new resume.
 3. The new resume starts *For verification*. The profile is not changed (edit it in **My Profile**).
 4. Blocked while a job offer or job invitation is pending: "Answer your pending job offer or invitation first."
-5. Text-based English PDF only (no scans), up to 10 MB.
+   - *(Audit M2(a), Dec 5, 2026)* The same applies to edits that would change the matching: saving different **skills** (Review extracted details) or different **job content** in Employment history is refused with "You have a pending job offer or invitation. Answer it first, then update your skills or work history." Profile edits, reasons for leaving and gap notes are still saved.
+5. *(v2, decision 43)* English **PDF, Word (DOCX), JPG or PNG**, up to 10 MB; scans and photos are read by OCR and shown in **Check your file** before **Use this resume**.
 
 ### 4.11 Supporting documents and re-upload
 1. Types: **Certificate**, **Diploma**, **Other** (needs a name). Anything else (a clearance, an ID, a transcript) goes under **Other** with its name. PDF only, up to 10 MB; HR verifies each document. HR's document requests use the same three types.
@@ -415,7 +417,7 @@ The applicant never sees the rule, the date or the reason: the jobs simply reapp
 4. **Deactivate** / **Activate**: deactivation also blocks sign-in at the login service. **Nobody can deactivate their own account**, and the **last active admin** cannot be deactivated ("Keep at least one active admin.").
 
 ### 4.18 Settings (fixed values)
-Response deadline 3 days · max 2 reschedule requests · default matching threshold 40 · default cap multiplier 8. There is no Settings page; these values are stored in the database.
+Response deadline 3 days · max 2 reschedule requests · default matching threshold 40 · default cap multiplier 8. These values have no settings screen; they are stored in the database. *(v2, decision 51:)* the **System Settings** page holds job roles, templates and reapply rules (§2.2).
 
 ### 4.19 Applicant accounts (HR and Admin, Applicant Management; decision 39-4)
 1. Every row of **Applicant Management** has an **Account** column: **Active**, or **Inactive** with HR's reason.
@@ -473,7 +475,7 @@ Response deadline 3 days · max 2 reschedule requests · default matching thresh
 ---
 
 ## 6. Notifications
-All notices are in-app (bell and **Recent notifications**); VERA sends no email. Applicant notices show the **job title only**: never the company, a score, or an internal reason. Staff notices go to **every active HR and Admin account**.
+All notices are in-app (bell and **Recent notifications**). *(v2, decision 55 core:)* every **applicant** notice below is also **emailed** from the agency Gmail (plain text, "Hello {first name},", the notice, a link to VERA, and a fixed no-reply footer; never the company) when the email sender is switched on; staff notices stay in-app. Applicant notices show the **job title only**: never the company, a score, or an internal reason. Staff notices go to **every active HR and Admin account**.
 
 ### 6.1 To the applicant
 | Event | Title |
@@ -531,7 +533,7 @@ No notice is sent when an applicant **passes** the evaluation (they hear only wh
 | "The resume service is unavailable. Try again later." | The matching service (svc) is not running or not reachable. See §7.2. |
 | "You already have an ongoing application. You can apply to another job once it is finished." | One ongoing application at a time (§4.2). |
 | "You are already hired through Confiable Manpower, so you cannot apply to another job." | Deployed (hired) applicants cannot apply to another job. |
-| "This job is not available for your application." | Company block (failed there within 1 year), shown without the reason. |
+| "This job is not available for your application." | The client's reapply rule blocks this job (v2, decision 52; by default a failed result there within 1 year), shown without the reason. |
 | "You already applied for this job." | One application per vacancy, ever. |
 | "Applications for this job just closed." | The cap was reached or HR closed it a moment ago. |
 | "Answer your pending job offer or invitation first." | Resume replacement waits until the pending offer/invitation is answered. |
@@ -570,10 +572,10 @@ No notice is sent when an applicant **passes** the evaluation (they hear only wh
 It needs both: the interview **start time has passed** (Philippine time) and **no reschedule request** is waiting. (Since decision 37 nobody confirms; only an old interview that was never confirmed cannot be evaluated.)
 
 ### 7.4 No rematch offer after Not hired
-Possible reasons: no other vacancy is **open**; the open ones are at a company where the applicant failed within 1 year; their endorsement is full; the applicant already applied there or was offered it; prescreen fails; matching is below the threshold; or the final score (original ratings × that vacancy's weights) is below its passing score. Open a suitable vacancy, then **Run rematch again** on the applicant's **Applicant Pool → Returned by Client** row (decision 37C; it was on the Outcomes row before).
+Possible reasons: no other vacancy is **open**; the client's reapply rule blocks the applicant (by default a failed result there within 1 year); their endorsement is full; the applicant already applied there or was offered it; prescreen fails; matching is below the threshold; or the final score (original ratings × that vacancy's weights) is below its passing score. There is no manual rematch (decision 39-2): the applicant stays on **Applicant Pool → Returned by Client**, and pool matching invites them when a suitable vacancy is published.
 
 ### 7.5 Pool matching invited nobody
-Possible reasons: nobody in the pool is free (all have an ongoing or hired application, or a pending offer/invitation); they fail the prescreen; their matching is below the threshold; they were already invited to or applied for this vacancy; the company is blocked for them; or their account is **Inactive** (Applicant Pool, decision 37D). The **Pool invitations** tab shows invited / skipped / failed; reopening a vacancy does not run it again.
+Possible reasons: nobody in the pool is free (all have an ongoing or hired application, or a pending offer/invitation); they fail the prescreen; their matching is below the threshold; they were already invited to or applied for this vacancy; the client's reapply rule blocks them; they did not opt in to the talent pool (v2, A8); their city is outside the job's deployment cities (v2, decision 47); or their account is **Inactive** (Applicant Pool, decision 37D). The **Pool invitations** tab shows invited / skipped / failed; reopening a vacancy does not run it again.
 
 ---
 
@@ -585,7 +587,7 @@ Possible reasons: nobody in the pool is free (all have an ongoing or hired appli
 | **Applicant Pool – Returned by Client** | Applicants the client did not hire, or whose training failed. |
 | **Shortlist** | The top 2 × slots per applicant group, chosen automatically by matching score. |
 | **Locked slot** | A shortlisted applicant HR has started verifying; never pushed out. |
-| **Prescreen** | The vacancy's basic conditions (age, gender, education, height), checked before matching; never part of a score. |
+| **Prescreen** | The vacancy's basic conditions (age, gender, education, height, and *(v2)* location), checked before matching; never part of a score. |
 | **Matching score** | How well the resume fits the job's skills and experience (0–100), from Sentence-BERT + cosine similarity. |
 | **Threshold** | Minimum matching score to stay in line (default 40). |
 | **Interview score** | 0–100 from the 15 ratings and the vacancy's section weights (two-level WSM). |
@@ -604,7 +606,7 @@ Possible reasons: nobody in the pool is free (all have an ongoing or hired appli
 | **Not selected** | The vacancy filled or was archived before the application finished. |
 | **Rematch / job offer** | VERA's automatic offer of another open job after a client rejection; accepting goes straight to For endorsement. |
 | **Job invitation** | VERA's invitation to a pool applicant when a fitting job is published; accepting creates a normal application. |
-| **Company block** | 1-year exclusion from a company's vacancies after a failed outcome there. |
+| **Company block** / **Reapply rule** | Exclusion from a client's vacancies after an earlier result there, for the wait set in the reapply rule (v2, decision 52; default: 1 year after a failed outcome). |
 | **Close-out** | The automatic closing of every unfinished application when a vacancy fills or is archived. |
 | **Unarchive** | HR's action that brings an archived vacancy back to Closed, Filled, or Draft (never open); the close-out is not undone (decision 40-5). |
 | **svc** | VERA's internal matching service (PDF reading + Sentence-BERT). |
@@ -614,8 +616,8 @@ Possible reasons: nobody in the pool is free (all have an ongoing or hired appli
 ## 9. Where the older documents differ from the app
 The app (code) is what this guide follows. These older statements no longer match it:
 
-1. **Routes not built** (APP_FLOW §1): `/signup/verify` (6-digit code), `/forgot-password`, `/reset-password`, `/admin/settings`, `/admin/competencies` do not exist. `/admin/reports` exists only as a **preview with sample data** (decision 34): no real figures; Export PDF / Export Excel are clickable but do nothing; there is no on-page notice that the numbers are samples. *(v2, decision 41: sign-up now uses the 6-digit code as PRD FR-AUTH-06 describes, inside the sign-up page instead of a separate `/signup/verify` route.)* **Google sign-in** and **Forgot password** are not shown (FR-AUTH-04/05); there is no Settings or Competencies page.
-2. **Scheduled jobs** (APP_FLOW §7) do not exist: no automatic expiry of document requests, interview confirmations, or endorsement confirmations, no interview reminders (FR-INT-07), no emails, no draft purge. Deadlines are shown only (§4.4).
+1. **Routes not built** (APP_FLOW §1): `/signup/verify` (6-digit code), `/forgot-password`, `/reset-password`, `/admin/competencies` do not exist (*v2, decision 51:* `/admin/settings` now exists as **System Settings**). `/admin/reports` exists only as a **preview with sample data** (decision 34): no real figures; Export PDF / Export Excel are clickable but do nothing; there is no on-page notice that the numbers are samples. *(v2, decision 41: sign-up now uses the 6-digit code as PRD FR-AUTH-06 describes, inside the sign-up page instead of a separate `/signup/verify` route.)* **Google sign-in** and **Forgot password** are not shown (FR-AUTH-04/05); there is no Competencies page (v2: System Settings exists, decision 51).
+2. **Scheduled jobs** (APP_FLOW §7) do not exist: no automatic expiry of document requests, interview confirmations, or endorsement confirmations, no interview reminders (FR-INT-07), no draft purge. *(v2, decision 55 core: applicant emails are sent by a background worker every 15 s when it is switched on.)* Deadlines are shown only (§4.4).
 3. **Menu names:** **Company List** opens a page titled **Company Management**. (Fixed Oct 19: the sidebar now says **Interview Assessment** like the page titles, and **Log out** in both places; the staff notice for a reschedule request says "Interview Assessment" too. DESIGN.md still keeps the mockup's "Interviews Assessment".)
 4. **Vacancy setup** (APP_FLOW §4.1): there is no **Find matches in talent pool** step; pool matching runs automatically on publish. The form sections are **Company & position · Job description · Requirements · Qualifications (prescreen) · Selection Settings · Competency weights** (docs: "Details · Requirements · Prescreen · Pipeline · Competencies & weights"; named "Pipeline settings" before decision 35).
 5. **Endorsement Management** (APP_FLOW §1.3, §4.4): Outcomes only (decision 39-3; it had Candidates and Outcomes tabs until Oct 25; no Post-hiring tab); there is no **Generate form** (PDF + XLSX) or **Send to company**: HR uses **Notify** (which creates the endorsement), **Printable page**, and the packet **Download** on the Ranking tab (decision 33; it was on Outcomes before Oct 20).

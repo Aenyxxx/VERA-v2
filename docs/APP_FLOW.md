@@ -11,8 +11,8 @@
 | Route | Screen | Notes |
 |---|---|---|
 | `/login` | Login | email/password, remember me, forgot password, Google, link to sign up |
-| `/signup` | Applicant sign-up | email, password, confirm, privacy consent |
-| `/signup/verify` | Enter 6-digit code | resend code (60 s cooldown) |
+| `/signup` | Applicant sign-up | email, password, confirm, privacy consent *(v2, decision 42: **Create account** opens the Data Privacy Notice and Consent pop-up, then the 6-digit code)* |
+| `/signup/verify` | Enter 6-digit code | resend code (60 s cooldown) *(v2, decision 41: built as the code step inside `/signup`, no separate route)* |
 | `/forgot-password` | Request reset link | |
 | `/reset-password` | Set new password | opened from the email link |
 | `/auth/callback` | OAuth / email link landing | resolves session, then role redirect |
@@ -25,6 +25,8 @@
 | `/applicant/jobs` | Job Vacancies list | Job Vacancies |
 | `/applicant/jobs/:vacancyId` | Vacancy detail + Apply | Job Vacancies |
 | `/applicant/documents` | My Documents (Resume tab, Supporting tab, Requests) | My Documents |
+| `/applicant/review` | *(v2, decision 44)* Review extracted details (skills chips, education, contact; declaration) | (from My Profile → Edit extracted data) |
+| `/applicant#my-applications` | *(v2, A12)* My Profile scrolled to the My applications card | My Applications |
 | `/applicant/notifications` | All notifications | (bell in header) |
 
 ### 1.3 Admin / HR (`role = admin | hr`)
@@ -35,13 +37,15 @@
 | `/admin/vacancies` · `/admin/vacancies/new` · `/admin/vacancies/:id` · `/admin/vacancies/:id/edit` | Vacancies · form · detail (ranking) | Job Vacancies |
 | `/admin/applicants` · `/admin/applicants/:id` | Applicant Management · applicant detail *(Sprint S18: the detail page is cut, so `/:id` stays a placeholder; §4.7)* | Applicant Management |
 | `/admin/screening` · `/admin/screening/:vacancyId` · `/admin/screening/:vacancyId/:applicationId` | Resume Screening | Resume Screening |
+| `/admin/screening/:vacancyId/:applicationId/history` | *(v2, decision 44)* Resume history (versions, What changed, Download v1 / latest) | Resume Screening |
 | `/admin/interviews` · `/admin/interviews/:vacancyId` | Interview Assessment | Interview Assessment |
 | `/admin/endorsements` · `/admin/endorsements/:vacancyId` | Endorsement Management: tabs Candidates · Outcomes · Post-hiring *(decision 39-3: Outcomes only)* | Endorsement Management |
 | `/admin/talent-pool` | Applicant Pool (talent pool): tabs Waiting · Invited *(Sprint S17: one minimal list, no tabs, §4.6)* | Applicant Pool |
 | `/admin/reports` | Recruitment Reports *(optional, P9.6; decision 34, Oct 20: a **preview with sample data**, no API, exports disabled; last sidebar item for HR and admin)* | Recruitment Reports |
-| `/admin/settings` | Deadlines & defaults | Settings |
+| `/admin/skills` | *(v2, decision 50)* Skills Bank (skills, categories, aliases, import, Review terms) | Skills Bank |
+| `/admin/settings` | Deadlines & defaults *(v2, decision 51: **System Settings**, HR and admin, last nav item: tabs Job roles and skills, Reapply rules (52); deadlines and defaults have no screen)* | System Settings |
 | `/admin/users` | HR accounts (**admin only**) | User Management |
-| `/admin/competencies` | Fixed competency list (**admin only**) | Competencies |
+| `/admin/competencies` | Fixed competency list (**admin only**) *(not built; v2 decision 54 plans `/admin/competency-profile`, reached from Interview Assessment, HR and admin, A13 / A14)* | Competencies |
 | `/admin/notifications` | All notifications | (bell in header) |
 
 Route guards: `RequireAuth` → `RequireRole(['applicant'])` / `RequireRole(['admin','hr'])` → (applicant only) `RequireProfile` (redirects to `/applicant/setup` if no profile).
@@ -51,6 +55,7 @@ Route guards: `RequireAuth` → `RequireRole(['applicant'])` / `RequireRole(['ad
 ## 2. Authentication flows
 
 ### 2.1 Sign-up with code
+> *v2, decisions 41 / 42 (Dec 2, 2026): the code flow below is built (`verifyOtp` / `resend`, Brevo as Supabase's SMTP); the consent pop-up comes before `signUp`, and the auth trigger copies the consent evidence into `consent_record`. Old links still open `/auth/callback`.*
 > *Sprint (ROADMAP S6, simplified):* Supabase emails a confirmation **link** instead of a code. The link opens `/auth/callback` → session → `/applicant/setup`; if it opens in another browser or device, the page says "Your email is confirmed. Please log in." (TRD §7.2).
 ```mermaid
 sequenceDiagram
@@ -82,6 +87,7 @@ sequenceDiagram
 ## 3. Applicant flows
 
 ### 3.1 First-time setup
+*v2 (decisions 43–46, 48):* the upload takes a **PDF, DOCX, JPG or PNG** (OCR for photos and scans); a **Check your file** step (Capture check) follows the parse; the review step shows the skills as chips; Confirm writes v1 of the data versions and the jobs found in the resume as Employment history rows; the address uses the PSGC dropdowns; a chosen photo is uploaded right after Confirm. Steps: Upload resume → Check your file → Review your profile.
 ```mermaid
 flowchart LR
   A[Upload PDF] --> B[POST /api/applicant/resume/parse]
@@ -95,7 +101,7 @@ flowchart LR
 ```
 
 ### 3.2 Apply
-One ongoing application at a time (BR-17); vacancies of a company where the applicant failed within the last year are hidden (BR-19, decision 5); every application gets fresh matching (BR-20): experience = relevance only (no minimum years, decision 11), and a missing skills or experience section is replaced by the whole resume text (decision 12).
+One ongoing application at a time (BR-17); vacancies of a company where the applicant failed within the last year are hidden (BR-19, decision 5; *v2, decision 52: hidden while the vacancy's reapply rule blocks the applicant, RANK-06; the default rule is this one*); every application gets fresh matching (BR-20): experience = relevance only (no minimum years, decision 11), and a missing skills or experience section is replaced by the whole resume text (decision 12).
 ```mermaid
 flowchart TD
   V[Vacancy detail] --> P{Has profile?}
@@ -104,9 +110,11 @@ flowchart TD
   O -- yes --> OB[Apply disabled: 'You have an ongoing application for ...']
   O -- no --> R[Apply dialog: radio First-time / Experienced<br/>+ optional: attach current documents, decision 16]
   R --> X[POST /api/applicant/applications]
-  X --> FC{Company where applicant failed within 1 year?}
+  X --> AD{Address complete? v2, decision 46}
+  AD -- no --> AI[400 ADDRESS_INCOMPLETE: complete the address on My Profile]
+  AD -- yes --> FC{Blocked by the vacancy's reapply rule? v2 RANK-06, default: failed there within 1 year}
   FC -- yes --> NA[404 'This job is not available for your application.'<br/>never shown in the list anyway]
-  FC -- no --> PS{Prescreen}
+  FC -- no --> PS{Prescreen: age, gender, education, height, location v2}
   PS -- fail --> F1[prescreen_failed + notify reason<br/>'Not shortlisted' + applicant pool, Phase 3]
   PS -- pass --> M[svc /match from stored extraction]
   M --> T{score >= threshold?}
@@ -129,6 +137,8 @@ flowchart TD
 Allowed only if no active application. Upload → parse → review profile diff (current vs extracted) → confirm → old resume archived/deleted → verification reset.
 
 *(Phase 4, decision 16, built — replaces the rule above:)* **Re-upload** on the resume row opens **Replace resume**: choose a PDF → "Reading your resume…" (svc /extract; an unreadable PDF shows the svc message) → "{file} is ready" + reading notes → **Use this resume** → toast "Resume replaced. The agency will check it again." Allowed **during active applications**: applications already sent keep their resume and matching (HR sees that resume); new applications use the new one, which starts *For verification*. The profile does not change (no diff screen; edit it in My Profile). While a job offer or job invitation is pending the dialog shows "Answer your pending job offer or invitation first." (409).
+
+*v2, decision 44 (amends "applications already sent keep their resume and matching"):* the replace is a data version (upload). An application still in `waiting_pool` / `shortlisted` is recomputed from the new file's text, switches to the new resume and shows HR "New resume, needs verification"; from the interview on the application keeps its resume and score. The file may be a PDF, DOCX, JPG or PNG, with the same Check your file step as Setup (decision 43). *Audit M2(a), Dec 5, 2026:* while an offer or invitation is pending, Review extracted details (different skills) and Employment history (different job content) are refused too: 409 "You have a pending job offer or invitation. Answer it first, then update your skills or work history."; profile edits, reasons for leaving and gap notes are saved.
 
 **Attach documents when applying** *(decision 16)*: the Apply dialog lists the applicant's current supporting documents under "Attach documents to this application?" (none checked, **Select all**). With no documents it says "You have no documents yet. Upload them in My Documents; the agency may request them later." Attaching is optional and changes nothing in verification; HR sees the badge **Attached when applying** on those documents in the review sheet (§4.2).
 
@@ -153,7 +163,7 @@ flowchart TD
   NH[HR: Mark as not hired] --> C1[(commit: application not_hired<br/>pool entry not_hired)]
   C1 --> PRE{not_hired, pool entry from it active,<br/>applicant free BR-17, no pending offer?}
   PRE -- no --> E409[the hook returns failed:<br/>applicant stays in the pool]
-  PRE -- yes --> F[Candidate vacancies, one SQL: open, not a failed company BR-19,<br/>endorsement not full, never applied BR-14,<br/>never offered from this pool entry]
+  PRE -- yes --> F[Candidate vacancies, one SQL: open, not a failed company BR-19 - v2: not blocked by the reapply rule RANK-06,<br/>endorsement not full, never applied BR-14,<br/>never offered from this pool entry]
   F --> M[per vacancy, sequential, NO transaction:<br/>prescreen RANK-01 → svc /match MAT-04, carried-over type<br/>→ RANK-02 rounding → WSM-01/03 original ratings × its weights → FIN-01]
   M -->|svc error / anything throws| FAIL[outcome response rematch: failed<br/>applicant stays in the pool]
   M --> R[RANK-04: keep M >= threshold, F >= passing<br/>order M desc, F desc, vacancy id]
@@ -170,7 +180,7 @@ flowchart TD
 
 **Rules that keep svc calls out of transactions:** the not_hired transaction commits first; the scan (reads + svc) runs with no transaction open; only the offer insert is a short transaction. The accept never calls svc: the offer stores the svc result and every number.
 
-**Accept re-check** (under job_vacancy → applicant locks): offer still `pending`, its pool entry active, vacancy `open`, endorsement not full, applicant free (BR-17), not at a failed company (BR-19), never applied there, prescreen passes, stored matching ≥ the current threshold, and the final recomputed from the original ratings ≥ the current passing score. Any failure → offer `expired` (committed, not rolled back) + neutral notice "no longer available" + 409. No automatic rescan; HR may run it again.
+**Accept re-check** (under job_vacancy → applicant locks): offer still `pending`, its pool entry active, vacancy `open`, endorsement not full, applicant free (BR-17), not at a failed company (BR-19; *v2: not blocked by the vacancy's reapply rule, RANK-06*), never applied there, prescreen passes, stored matching ≥ the current threshold, and the final recomputed from the original ratings ≥ the current passing score. Any failure → offer `expired` (committed, not rolled back) + neutral notice "no longer available" + 409. No automatic rescan; HR may run it again.
 
 **Concurrency:** the applicant row lock and the unique index `pool_invitation_one_pending` (one pending offer per pool entry) stop a second scan or a double click (409). The unique `(talent_pool_id, job_vacancy_id)` means a vacancy is offered once per pool entry. No run table.
 
@@ -184,7 +194,7 @@ flowchart TD
   F[prescreen_failed / below_threshold / dropped] --> PE[(pool entry, tab Waiting)]
   PUB[HR: Publish] --> C[(commit: vacancy open)]
   C --> R[response: poolMatching started]
-  C -. background .-> L[free pool entries: no pending row,<br/>not invited or applied here, BR-17, BR-19]
+  C -. background .-> L[free pool entries: no pending row,<br/>not invited or applied here, BR-17, BR-19 - v2: RANK-06,<br/>opted in to the talent pool - v2 A8]
   AG[HR: Run pool matching again, open only] -.-> L
   L --> P{Prescreen RANK-01}
   P -- fail --> SK[skipped, no svc]
@@ -211,6 +221,8 @@ flowchart TD
 ### 4.1 Vacancy setup
 Company List → add company (if new) → Job Vacancies → **New vacancy** (multi-section form: Details · Requirements · Prescreen · Pipeline · Competencies & weights) → save as draft → **Find matches in talent pool** (optional, invite) → **Publish**.
 
+*v2 (decisions 47, 50, 51, 52):* **Create job vacancy** first shows a chooser (a job role template, a past posting, or Start blank; the company and slots are never filled), then the form: Company & position (with the required **Job role**), Job description, Requirements (skills picked from the **Skills Bank**), Qualifications (prescreen, with **Deployment cities**), Selection Settings, **Reapply rule** (the client's, or Override for this vacancy), Competency weights. **Save as a new template** is on new and draft vacancies. Pool matching runs automatically on publish (Phase 3; no Find matches step).
+
 ### 4.2 Resume screening
 ```mermaid
 flowchart LR
@@ -230,7 +242,7 @@ flowchart LR
 ```
 **S12 details:** verification is per applicant document and carries across applications; re-uploaded documents are pending again and marked **New upload to verify** on the shortlist row and in the review sheet. Reject needs remarks and never drops by itself. After full verification the next step is a **disabled** placeholder until its slice exists: *Schedule interview* (S13) or *Compute final score (reused ratings)* (S14). No automatic expiry: HR drops manually.
 
-**Decision 16 (Phase 4):** the review sheet shows **the resume the application was sent with** (`application.resume_id`), even after the applicant replaced it; HR verifies that one (the newer resume is refused for this application), and Schedule interview / Compute final score check it. Documents the applicant attached when applying carry the badge **Attached when applying** (information only).
+**Decision 16 (Phase 4):** the review sheet shows **the resume the application was sent with** (`application.resume_id`), even after the applicant replaced it; HR verifies that one (the newer resume is refused for this application), and Schedule interview / Compute final score check it. *(v2, decision 44: before the interview a new file becomes the application's resume (recomputed; "New resume, needs verification" on the row and the sheet); the sheet links to **Resume history**, and rows show **Resume uploaded**, **Last changed** and "Changed after interview scheduled".)* Documents the applicant attached when applying carry the badge **Attached when applying** (information only).
 
 **Rating reuse (BR-21, S12/S14):** the review sheet shows "Ratings on file from {job} ({company}), {date}". Once the resume and documents are verified, HR clicks **Compute final score (reused ratings)** instead of Schedule interview: the earlier 15 item ratings (followed to the original interview) × this vacancy's section weights → interview score; final = (this application's matching + interview) ÷ 2. *S14:* re-checked under the locks (still shortlisted, fully verified, a source exists; otherwise 409 / 422); the new `final_evaluation` stores `ratings_source_application_id` = the original interview and has no rating rows of its own; `shortlisted → passed / did_not_pass` with the same pool entry and notice as Evaluate (§4.3).
 
@@ -480,5 +492,5 @@ Every final status except `hired` has the next action "You can apply to other jo
 | `expire-endorsement-confirmations` | `passed_awaiting_confirmation` with `action_due_at` in the past → `archived` *(obsolete since decision 37B: the endorsement is not confirmed)* |
 | `expire-pool-invitations` | pending invitations past `due_at` → `expired` |
 | `send-interview-reminders` | confirmed interviews within `interview_reminder_hours` and no reminder yet |
-| `send-pending-emails` | notifications with `email_status = 'pending'` → send, retry failed up to 3 times |
+| `send-pending-emails` | notifications with `email_status = 'pending'` → send, retry failed up to 3 times *(v2, decision 55 core: built as `jobs/emailWorker.js`, every **15 s** when `JOBS_ENABLED=true` and the SMTP keys are set; one short transaction per email, 20 per run; rows pending over 24 h become failed)* |
 | `purge-stale-drafts` | `resume_draft` older than 24 h → delete row + file |

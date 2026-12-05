@@ -18,6 +18,7 @@ flowchart TD
     C --> D[EXT-04 Profile entity extraction]
     C --> W[EXT-07 Work history entries, informational]
     C --> E[MAT-01 Chunk requirements and resume into short phrases]
+    E6[MAT-06 Alias mapping of skill chips to the skills bank, v2] --> E
     E --> F[SBERT-01 Load all-MiniLM-L6-v2]
     F --> G[SBERT-02 Encode phrases into unit-length 384-d vectors]
     G --> H[COS-01 Cosine similarity matrix]
@@ -161,7 +162,7 @@ Notation: requirement phrases **J** = {j₁ … jₘ}, resume evidence phrases *
    - **Informational only:** the entries pre-fill the applicant's Employment history at Setup, where the applicant corrects them and adds the reason for leaving (A11).
      - The total experience and the gaps (≥ 2 months between jobs) are computed from those rows: inclusive months, overlaps once.
      - **None of this is scored:** MAT-03 still reads the experience section text (`S_exp = R`).
-     - Decision 44 will make edited work history an input to MAT-01.
+     - Decision 44 makes edited work history an input to MAT-01 (built; see **The input sections** under MAT-01).
    - **Text PDFs:** apart from the new `workHistory` field, they are read byte for byte as before (the identity snapshot gained only that key).
 
 ### MAT-01 — Chunking

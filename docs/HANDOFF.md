@@ -1,41 +1,65 @@
-# VERA — Handoff (updated Dec 2, 2026; v2 build in progress; see the top section)
+# VERA — Handoff (updated Dec 5, 2026; v2 build in progress; see the top section)
 
-Short, factual status for the next session. Rules and conventions: `CLAUDE.md`. Decisions: `docs/FINAL_DESIGN_DECISIONS.md`. How the app works now: `docs/USER_GUIDE.md`.
+Short, factual status for the next session. Rules and conventions: `CLAUDE.md`. v2 scope and answers: `docs/V2_PANEL_CHANGES.md`. Decisions: `docs/FINAL_DESIGN_DECISIONS.md`. How the app works now: `docs/USER_GUIDE.md`.
 
-## v2 session, Dec 2, 2026 (current state)
+## v2 session, Dec 5, 2026 (current state)
 
 **Read this section first.** Everything below it (§1 onward) is the v1 state of Oct 25 and stays as the record.
 
-1. **Repo state.** Repo **VERA-v2**, branch `master`. **v1** = tag **`v1-defense`** in github.com/Aenyxxx/VERA (points at `f119a32`; never changed). v2 commits so far (newest first):
-   - `4c7514a` decisions 41 + 42 and 49 Part B (sign-up wizard, email code, consent evidence, declaration stored, RANK-05 opt-in).
-   - `eb596f0` decision 55 core (applicant email outbox over Gmail SMTP, nodemailer 10.6.2).
-   - `0fc8e25` decision 61 shell part (phone bottom tab bar, bottom-sheet confirms, 100dvh dialogs).
-   - `f6250e7` decision 49 Part A (confirm on every submit + applicant declaration, UI only).
-   - `d378596` decision 60 (full-width layout).
+1. **Repo state.** Repo **VERA-v2**, branch `master`. **v1** = tag **`v1-defense`** in github.com/Aenyxxx/VERA (points at `f119a32`; never changed). Working tree clean after each commit; the owner commits and pushes.
+2. **Built and committed** (newest first; details: each decision's **Status** in `docs/V2_PANEL_CHANGES.md` and FINAL_DESIGN_DECISIONS rows 41–61):
+   - `1d61cd8` audit fixes: M2(a) match-input edits refused (409) while a job offer or invitation is pending; M1 `application.data_version_id` stamped at invitation accept; L1 Setup full width; L2 supporting-document upload message; a date-independent email worker test.
+   - `36ba1f7` **50 Part B** (MAT-06 alias mapping, applicant skill counts, Review terms; migration `20261206012000`).
+   - `67e5cef` **44** (data versions, Review extracted details, HR Resume history, recompute before the interview; migration `20261206011000`; CLAUDE.md rule 5 amended).
+   - `123a0a5` **45** (employment history, EXT-07; migration `20261206010000`).
+   - `7693108` **43** (PDF / DOCX / JPG / PNG resumes, OCR, Capture check; migration `20261206009500`; `apps/svc/requirements.lock.txt`).
+   - `31233d3` **52** (reapply rules, RANK-06; migration `20261206009000`).
+   - `0f38c47` **47** (deployment cities, RANK-01 location, job filters; migration `20261206007000`).
+   - `41d3ec5` **51** (job roles, templates, past postings, System Settings shell; migration `20261206005000`).
+   - `2053e62` **50 Part A** (Skills Bank; migration `20261206000000`).
+   - `71ee395` **46** (PSGC address; migration `20261205006000`).
+   - `0a384e2` **42 owner changes** (one form + consent pop-up; email and password only).
+   - `98c9d18` **48** (profile photo; migration `20261205005000`).
+   - `4c7514a` **41 + 42 + 49 Part B** (email code, consent evidence, declaration stored, RANK-05 opt-in; migration `20261205000000`).
+   - `eb596f0` **55 core** (applicant email outbox over Gmail SMTP; migration `20261204010000`).
+   - `0fc8e25` **61 shell part**; `f6250e7` **49 Part A**; `d378596` **60**.
    - `015323a`, `3d027b5`, `559a153` docs: the v2 plan, mockups, owner answers A5–A35.
-   - **Decision 48 (profile photo):** built, `pnpm lint` / `pnpm test` green (api 939 / 59 files, web 460 / 50, svc 151); **ready to commit** (owner commits).
-2. **Built (committed or ready to commit):** **60**, **49** (Part A + Part B), **61** shell part, **55** core, **41**, **42**, **48**. Details and status lines: `docs/V2_PANEL_CHANGES.md` (each decision's **Status**) and `docs/FINAL_DESIGN_DECISIONS.md` rows 41, 42, 48, 49, 55, 60, 61.
-3. **Database.** **VERA-v2 uses the same Supabase project as v1** (v1 backup: `private-notes/backup/v1-db-2026-12-02.dump`; the fresh-start reset was run, keeping **admin@vera.test** and **hr.vera@email.test**). Applied migrations are still **#1–#16** (§2).
-   - **Written, NOT yet applied** (owner yes given for each; apply **in this order** in the Supabase SQL Editor, each followed by its verification query in `docs/DATABASE_SCHEMA.md` §7):
-     1. `20261204010000_v2_foundation.sql` (#18, decision 55: `email_template` + 27 seed rows, `notification.email_attempts`).
-     2. `20261205000000_v2_applicant_consent.sql` (#19a, decisions 42 / 49 Part B: `consent_kind`, `consent_record`, `user_account.talent_pool_opt_in`, `handle_confirmed_auth_user()` replaced).
-     3. `20261205005000_v2_applicant_photo.sql` (#19b, decision 48: `applicant.photo_path` / `photo_updated_at`, private bucket `photos`).
-   - The current API code needs all three: apply them **before** running `pnpm dev` on this code.
-   - Still planned (not written): #19c `20261205010000_v2_applicant_data.sql` (46 / 43 / 44 / 45), then #20–#22 (`docs/V2_PANEL_CHANGES.md` §A).
-4. **Owner setup pending** (Claude changes nothing in dashboards or `.env`):
-   - **Sign-up code (41):** Brevo account, the agency Gmail verified as a single sender, an SMTP key; **Supabase → Authentication**: custom SMTP (Brevo, port 587, sender name "VERA"), Confirm email on, OTP length 6, the **Confirm signup** template with `{{ .Token }}` and the no-reply footer, rate limits raised (full checklist in the 41 + 42 report and `docs/V2_PANEL_CHANGES.md` decision 41).
-   - **Applicant emails (55):** a **Gmail App Password** for the agency Gmail in `apps/api/.env` (`SMTP_PASS` and the other SMTP values) and **`JOBS_ENABLED=true`** so the email worker runs.
-   - **Erase procedure (48):** the owner's manual erase procedure (`private-notes/`) must also delete `photos/<applicant_id>/` from Storage (§5 item 7).
-5. **Next:**
-   1. **Owner test round** on the built items, after the three migrations and the setup above: sign-up with the code (consent rows), Setup with a photo, My Profile photo / talent pool / declaration, apply (declaration row), HR photo discs, packet cover photo and printable endorsement, phone layout (61 shell), confirms (49), applicant emails (55).
-   2. **Day 2 remainder:** **46** PSGC address (data files + geo API + form; migration #19c needs the owner's yes first).
-   3. **Day 3:** 50 skills bank (+ MAT-06), 51 job roles + templates + past postings, settings page shell (#20).
-6. **Laptop setup needs.** These are git-ignored, so copy them by hand:
+   - **Not built yet:** 53, 54, 55 remainder (templates tab, email log, `.ics`, HTML email), 56, 57, 58, 59, 61 remainder.
+3. **Suites (Dec 5, after `1d61cd8`):** svc **245**, web **604** (58 files), api **1,396** (78 files); `pnpm lint` clean; `pnpm algo:check` passed (36 blocks, 27 registered steps).
+4. **Database.** VERA-v2 still uses **the same Supabase project as v1** (v1 backup: `private-notes/backup/v1-db-2026-12-02.dump`; the fresh-start reset was run, keeping **admin@vera.test** and **hr.vera@email.test**). Applied there: v1 migrations #1–#16 (§2). **The 12 v2 migrations are written and approved. Applied status (owner verified Dec 5, 2026): 1–3 APPLIED; 4–12 (9 files) NOT applied.** The current API code needs all 12. Apply the rest **in filename order**, each followed by its verification block in `docs/DATABASE_SCHEMA.md` §7 (same order), **only after the v1 project move** (item 5):
+   1. `20261204010000_v2_foundation.sql` (#18, 55 core) — **APPLIED** (verified Dec 5, 2026)
+   2. `20261205000000_v2_applicant_consent.sql` (#19a, 42 / 49 Part B) — **APPLIED** (verified Dec 5, 2026)
+   3. `20261205005000_v2_applicant_photo.sql` (#19b, 48) — **APPLIED** (verified Dec 5, 2026)
+   4. `20261205006000_v2_applicant_address.sql` (#19c, 46) — not applied
+   5. `20261206000000_v2_skills_bank.sql` (#20a, 50 Part A) — not applied
+   6. `20261206005000_v2_job_roles_templates.sql` (#20b, 51; needs 5) — not applied
+   7. `20261206007000_v2_vacancy_cities.sql` (#20c, 47) — not applied
+   8. `20261206009000_v2_reapply_rules.sql` (#20d, 52; needs 6) — not applied
+   9. `20261206009500_v2_resume_formats.sql` (#19d, 43) — not applied
+   10. `20261206010000_v2_employment_history.sql` (#19d, 45) — not applied
+   11. `20261206011000_v2_applicant_data_versions.sql` (#19d, 44) — not applied
+   12. `20261206012000_v2_applicant_skills.sql` (#20e, 50 Part B; needs 5 and 11) — not applied
+   - Still planned (not written): #20e rest (54: `competency_section.default_weight`, `competency_rating.competency_label`, `audit_log`), #21 `v2_interviews` (53), #17 + #22 client accounts (59; #17 must be renamed to sort after `20261206012000`, see V2 §C).
+5. **Owner items before the next test round** (Claude changes nothing in dashboards or `.env`):
+   - [x] **v2 migrations 1–3 applied** (`20261204010000`, `20261205000000`, `20261205005000`; owner verified Dec 5, 2026), on the project v1 still shares.
+   - [ ] **v1 project move:** move v1 to its own Supabase project **before** the 9 remaining v2 migrations are applied.
+   - [ ] **Apply the 9 remaining v2 migrations** (item 4, files 4–12, filename order) and run each verification block; then record "applied" here, in DATABASE_SCHEMA §7 and in the CHANGELOG.
+   - Until then, the API code at `master` needs tables that do not exist yet (files 4–12): do not run `pnpm dev` against that project.
+   - [ ] **Supabase / Brevo checklist (41):** Brevo account, the agency Gmail as a verified single sender, an SMTP key; Supabase → Authentication: custom SMTP (Brevo, port 587, sender name "VERA"), Confirm email on, OTP length 6, the **Confirm signup** template with `{{ .Token }}` and the no-reply footer, rate limits raised. Status: not confirmed.
+   - [ ] **Applicant emails (55):** a Gmail **App Password** in `apps/api/.env` (`SMTP_*`, `MAIL_FROM`) and `JOBS_ENABLED=true`.
+   - [ ] **Tesseract 5 on every machine that runs the svc** (43; `TESSERACT_CMD` optional, forward slashes). Without it, scans and photos answer a clear 400.
+   - [ ] **Erase procedure (48):** the manual erase procedure (`private-notes/`) must also delete `photos/<applicant_id>/` from Storage.
+6. **Open items (code / scripts):**
+   - `scripts/check-*.ps1` still send `city` / `province` text in profile bodies; they need the PSGC codes (46) and the v2 rules (declaration, address, reapply) before they are run again (V2 §B Day 9).
+   - The PSGC source CSV (`scripts/psgc-source/`) is git-ignored: only needed to rebuild `apps/api/data/psgc/` from a new PSA quarter (TRD §10).
+   - Open questions for 53, 54, 56–59 are in V2 §C (Q29–Q36); answer each in that decision's plan.
+7. **Next:** decision **53** (Google Calendar, Meet, settings tab, schedule page) with 55's templates tab / email log; then 54; then Day 8 (56, 57, 58, 59, 61 remainder). Plan first, one decision per task (V2 §B).
+8. **Laptop setup needs.** These are git-ignored, so copy them by hand:
    - `apps/api/.env`, `apps/web/.env`, `apps/svc/.env`
    - `private-notes/`. It is excluded only through the PC's `.git/info/exclude`, so add `private-notes/` to the laptop's `.git/info/exclude` as well.
    - `apps/svc/data/`
-   - Rebuild the svc venv: `py -3.13 -m venv .venv` in `apps/svc`, then install from `private-notes/svc-v1-freeze.txt`.
-   - **Tesseract 5** will be needed from decision 43 (OCR; `TESSERACT_CMD` in `apps/svc/.env`).
+   - Rebuild the svc venv: `py -3.13 -m venv .venv` in `apps/svc`, then `.venv\Scripts\pip install -r requirements.lock.txt` (exact pins; supersedes `private-notes/svc-v1-freeze.txt`).
+   - Install **Tesseract 5** (UB Mannheim installer) for OCR.
 
 ## 1. Project status
 

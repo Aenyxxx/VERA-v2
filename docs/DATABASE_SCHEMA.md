@@ -76,10 +76,21 @@ erDiagram
   user_account ||--o{ notification : receives
   user_account ||--o{ consent_record : "gives (v2, decision 42)"
   user_account |o--o{ email_template : "last edited"
+
+  applicant ||--o{ applicant_data_version : "versions (v2, decision 44)"
+  resume ||--o{ applicant_data_version : "file of"
+  applicant_data_version |o--o{ application : "matched on"
+  applicant ||--o{ employment_history : "jobs (v2, decision 45)"
+  applicant ||--o{ employment_gap_note : "gap notes"
+  applicant ||--o{ applicant_skill : "has (v2, decision 50 Part B)"
+  skill ||--o{ applicant_skill : "held by"
+  applicant_data_version ||--o{ applicant_skill : "built by"
+  skill |o--o{ unmapped_skill_term : "mapped to"
 ```
 *`email_template` (v2, decision 55, migration #18) is keyed by `template_key` = `notification.notification_type`; it has no foreign key to `notification`.*
 *`applicant` gains two attributes in v2 (decision 48, `20261205005000`): `photo_path`, `photo_updated_at`; no new entity or relationship (the file is in the `photos` bucket).*
 *`applicant` gains five more (decision 46, `20261205006000`): `province_code`, `city_code`, `barangay_code`, `barangay`, `zip_code`. The PSGC lists are reference JSON in the API (`apps/api/data/psgc/`), not tables, so no new entity.*
+*v2 attributes on existing entities: `resume_extraction.extraction_source`, `ocr_confidence` (43); `applicant.current_data_version_id`, `application.data_version_id` (44); `user_account.talent_pool_opt_in` (42); `job_vacancy.job_role_id`, `created_from_template_id` (51) and the six `reapply_*` columns (52); `notification.email_attempts` (55).*
 
 ---
 
@@ -122,6 +133,7 @@ erDiagram
 
 **`resume`** — the applicant's resume versions. Exactly **one** `is_current = true` per applicant (partial unique index).
 - Replacing *(Phase 4, decision 16, `resumes.service.replaceResume`)*: the old resume always gets `is_current=false, archived_at=now()` (row and file kept); the new one is inserted with its `resume_extraction` in the same transaction.
+- *v2, decision 44 (amends the next point):* while an application is `waiting_pool` / `shortlisted`, a replace is a data version (upload) that recomputes its matching and makes the new file `application.resume_id` (pending, "New resume, needs verification"); from the interview on the application keeps its resume. *(Audit M2(a), Dec 5, 2026: skills or work-history edits that change the matching input are also refused while an offer or invitation is pending; `domain/dataVersions.js`.)*
 - Replacement is **allowed during active applications**: every `application.resume_id` keeps pointing at the resume it was sent with, and HR screening, verification, interview scheduling and reused-ratings checks read **that** resume (`screening.repository.js` → `findApplicationResume`). New applications, pool matching and rematch read the current resume. Blocked while the applicant has a pending `pool_invitation` (rematch offer or job invitation), which stores matching from the current resume.
 - A new resume starts with `verification_status = 'pending'` (verification reset). Verification stays per resume row, so verifying an archived resume for its application never touches the new one.
 
@@ -149,7 +161,7 @@ erDiagram
 - **Recompute (A1):** a version whose `match_sections` differ, while the application is `waiting_pool` / `shortlisted`, replaces `matching_result` (`computed_at`), sets `data_version_id` (and `resume_id` for a new file) and re-checks the threshold.
 - **Computed flags, not stored:** "Changed after interview scheduled" = a version newer than the application's first `interview_schedule.created_at`; "New resume, needs verification" = the application's resume was uploaded after `applied_at` and is `pending`.
 
-**`employment_history`** *(v2, decision 45; migration `20261206010000_v2_employment_history.sql`)* — applicant 1–N: the applicant's jobs (live data; decision 44 will snapshot it).
+**`employment_history`** *(v2, decision 45; migration `20261206010000_v2_employment_history.sql`)* — applicant 1–N: the applicant's jobs (live data; each save is snapshotted in `applicant_data_version`, decision 44).
 - **Job:** `job_title`, `employer` (`''` allowed only for a resume row not yet corrected); `start_month` / `end_month` (dates on the 1st; `end_month` null = current job, `end_month ≥ start_month`); `duties`.
 - **Reason:** `reason_for_leaving` (A11: `still_employed`, `end_of_contract`, `better_opportunity`, `resigned_personal`, `relocation`, `health`, `company_closed`, `other`; `still_employed` only when `end_month` is null); `reason_detail` ≤ 500.
 - **`source`:** `resume` = pre-filled at Setup from the svc's `workHistory` (EXT-07), kept when the applicant edits the row; `applicant` = added on My Profile.
@@ -160,7 +172,7 @@ erDiagram
 - Neither table is part of any score.
 - HR reads both on the review sheet; the client packet never does.
 
-**`resume_extraction`** — 1:1 with `resume`. Stores `standardized_text`, `sections` (jsonb), `skills_text`, `experience_text`, `years_experience`, `extracted_profile` (for audit of the auto-fill), `warnings`. Matching runs from this row, so the PDF is never re-sent to the svc.
+**`resume_extraction`** — 1:1 with `resume`. Stores `standardized_text`, `sections` (jsonb), `skills_text`, `experience_text`, `years_experience`, `extracted_profile` (for audit of the auto-fill), `warnings`. Matching runs from this row, so the PDF is never re-sent to the svc. *(v2, decision 44: matching now runs from `applicant_data_version.match_sections`; for unedited data that is this row's `sections`, byte for byte.)*
 - *v2, decision 43 (migration `20261206009500_v2_resume_formats.sql`):* **`extraction_source`** = how the text was read:
   - `pdf_text`: the PDF's text layer; every extraction before 43; the default.
   - `docx`.
@@ -193,7 +205,7 @@ erDiagram
 - **`job_vacancy_skill`** `(job_vacancy_id, skill_id)` pk + `sort_order`: the vacancy's required skills in the chosen order. `job_vacancy` → cascade; `skill` → **restrict** (`job_vacancy_skill_skill_fk`): a used skill cannot be deleted, only deactivated.
 - **Rules the database alone cannot hold** (checked by `skills.service.js` under `pg_advisory_xact_lock(hashtext('vera.skills_bank'))`): wording is never a skill name (its own included), and a skill is never named like existing wording.
 - No seed rows: HR adds skills or uses Import list; `seed:demo` adds "Retail" and the 8 demo skills (insert-only). RLS on, no policies.
-- Part B (planned in #20c, with decision 44): `applicant_skill`, `unmapped_skill_term`.
+- Part B (built Dec 3, 2026, migration #20e `20261206012000_v2_applicant_skills.sql`): `applicant_skill`, `unmapped_skill_term` (§3.2).
 
 **Reapply rules** *(v2, decision 52, migration `20261206009000_v2_reapply_rules.sql`; supersedes decision 5; RANK-06)*:
 - **The rule** has four parts:
@@ -322,7 +334,7 @@ erDiagram
   - The API always appends the footer ("This is an automated message. Please do not reply to this email." / "Confiable Manpower Solutions Inc.").
 - RLS on, no policies.
 
-**`system_setting`** — key/value (jsonb): `response_deadline_days` (3), `max_reschedules` (2), `interview_reminder_hours` (24), `default_matching_threshold` (40), `default_cap_multiplier` (8). Editable by HR/admin in Settings.
+**`system_setting`** — key/value (jsonb): `response_deadline_days` (3), `max_reschedules` (2), `interview_reminder_hours` (24), `default_matching_threshold` (40), `default_cap_multiplier` (8); *v2, decision 52:* `default_reapply_rule` (System Settings → Reapply rules). The other keys have no settings screen (seeded values); System Settings (decision 51) holds job roles, templates and reapply rules.
 
 ---
 
@@ -338,6 +350,10 @@ erDiagram
 | `application_status` | prescreen_failed, below_threshold, waiting_pool, shortlisted, interview_scheduled, interview_confirmed, did_not_pass, passed, passed_awaiting_confirmation, for_endorsement, endorsed, hired, not_hired, training_failed, standby, terminated, dropped, archived, not_selected (added in 20261008000000; re-added idempotently by 20261010010000, which the real database needed), final_interview_scheduled, for_hiring (Phase 2, 20261019000000; both ongoing), for_training, for_requirements, for_orientation (decision 37C, 20261024000000; all ongoing; `hired` is shown as **Deployed** and `for_hiring` is kept for old rows only) |
 | `verification_status` | pending, verified, rejected, reupload_requested |
 | `consent_kind` | privacy_notice, terms, talent_pool, profile_declaration (v2, decisions 42 / 49 Part B, 20261205000000; `@vera/shared` `CONSENT_KIND`) |
+| `data_version_kind` | upload, edit (v2, decision 44, 20261206011000) |
+| `reapply_wait_unit` | month, year (v2, decision 52, 20261206009000) |
+| `reapply_scope` | any_failed, not_hired_or_training_failed, not_hired, all_previous (v2, decision 52) |
+| `reapply_counts_from` | result_date, application_date (v2, decision 52) |
 | `document_type` | resume, transcript_of_records, diploma, nbi_clearance, police_clearance, barangay_clearance, valid_id, birth_certificate, certificate, medical_certificate, other. **In use (decision 29):** applicants upload and HR requests only `certificate`, `diploma`, `other` (`resume` only as the never-used resume request). The other values stay in the enum unused: Postgres cannot drop an enum value, and recreating the type was not worth the risk (no migration) |
 | `interview_status` | pending_confirmation, confirmed, reschedule_requested, rescheduled, completed, no_show, expired, cancelled |
 | `pool_reason` | did_not_pass, standby, not_hired, training_failed, not_selected (added in 20261008000000; re-added idempotently by 20261010010000), prescreen_failed, below_threshold, dropped (Phase 3, 20261020000000) |
@@ -351,7 +367,7 @@ erDiagram
 |---|---|---|
 | ongoing | the 13 active statuses above (8 + Phase 2's two + decision 37C's three) | blocks applying (one ongoing application at a time) |
 | hired | hired (shown as Deployed) | blocks applying; *decision 37C:* Deployed is final (training failed comes before it, at For training) |
-| failed | did_not_pass, not_hired, training_failed, dropped | frees the applicant **and** blocks every vacancy of that company for them (the agency or client assessed and rejected them, or they did not follow through) |
+| failed | did_not_pass, not_hired, training_failed, dropped | frees the applicant **and** blocks every vacancy of that company for them (the agency or client assessed and rejected them, or they did not follow through). *v2, decision 52: for how long, and which results count, is the vacancy's reapply rule (RANK-06, §6.6); the default is this class for 1 year* |
 | neutral | prescreen_failed, below_threshold, not_selected, standby, archived, terminated | frees the applicant; no company block |
 
 ---
@@ -392,6 +408,8 @@ erDiagram
 ## 6. Key queries (patterns the API must use)
 
 ### 6.1 Prescreen (in the API, before inserting the application)
+
+*v2, decision 47:* a fifth condition, **location**, is checked in JS (`domain/prescreen.js`): when the vacancy has rows in `job_vacancy_city`, `applicant.city_code` must be one of them (no rows = any location). The SQL below shows the four v1 conditions.
 
 ```sql
 select
@@ -577,9 +595,29 @@ where tp.removed_at is null
                   where x.applicant_id = tp.applicant_id and x.job_vacancy_id = $1)
   and not <atFailedCompany(p.user_account_id, $4)>;                           -- BR-19, 1 year (§6.6)
 ```
-The exact text lives in the repository; the fragments are `freePoolEntry` (`domain/pool.js`) and `atFailedCompany` (`domain/eligibility.js`).
+The exact text lives in the repository; the fragments are `freePoolEntry` (`domain/pool.js`) and `atFailedCompany` (`domain/eligibility.js`). *v2: `atFailedCompany` is replaced by RANK-06's `reapplyBlock` (decision 52, §6.6), and the query also requires `user_account.talent_pool_opt_in` (decision 42 / A8, re-checked under the applicant lock).*
 
 ## 7. Applying this schema to your existing Supabase project
+
+**v2 migrations: apply in filename order** (audit H1, Dec 5, 2026). Each one is written and approved by the owner. **Applied status (owner verified Dec 5, 2026): files 1–3 are applied; files 4–12 (`20261205006000` … `20261206012000`, 9 files) are NOT applied.** The API code needs all 12. Run the remaining ones in this order in the SQL Editor, each followed by its verification block below (the blocks are in the same order):
+
+| # | File | Decision | Needs first | Applied |
+|---|---|---|---|---|
+| 1 | `20261204010000_v2_foundation.sql` (#18) | 55 core | — | **yes** (Dec 5, 2026) |
+| 2 | `20261205000000_v2_applicant_consent.sql` (#19a) | 42, 49 Part B | — | **yes** (Dec 5, 2026) |
+| 3 | `20261205005000_v2_applicant_photo.sql` (#19b) | 48 | — | **yes** (Dec 5, 2026) |
+| 4 | `20261205006000_v2_applicant_address.sql` (#19c) | 46 | — | **no** |
+| 5 | `20261206000000_v2_skills_bank.sql` (#20a) | 50 Part A | — | **no** |
+| 6 | `20261206005000_v2_job_roles_templates.sql` (#20b) | 51 | 5 (`vacancy_template_skill` → `skill`) | **no** |
+| 7 | `20261206007000_v2_vacancy_cities.sql` (#20c) | 47 | — | **no** |
+| 8 | `20261206009000_v2_reapply_rules.sql` (#20d) | 52 | 6 (alters `vacancy_template`) | **no** |
+| 9 | `20261206009500_v2_resume_formats.sql` (#19d, 43) | 43 | — | **no** |
+| 10 | `20261206010000_v2_employment_history.sql` (#19d, 45) | 45 | — | **no** |
+| 11 | `20261206011000_v2_applicant_data_versions.sql` (#19d, 44) | 44 | — | **no** |
+| 12 | `20261206012000_v2_applicant_skills.sql` (#20e, 50 Part B) | 50 Part B | 5 and 11 (`applicant_data_version`) | **no** |
+
+**Before file 4:** v2 still shares v1's Supabase project (HANDOFF), and files 1–3 are already applied there. **Move v1 to its own Supabase project before the 9 remaining files are applied.**
+
 
 Your current project already has `user_account` and `applicant` (old columns). It only holds test data, so the simplest path is:
 
@@ -880,6 +918,16 @@ select (select count(*) from information_schema.columns
 ```
 Expected: `2`, `2`, `false/2097152/image/jpeg,image/png`, `0`. After one upload on My Profile, `with_photo` is `1` and Storage shows one file under `photos/<applicant_id>/`; after a replace still one file; after Remove, `0` and no file. **Erasing an applicant by hand** (owner's procedure) must also delete `photos/<applicant_id>/` from Storage.
 
+**Verifying `20261205006000_v2_applicant_address.sql`** (v2, decision 46; approved by the owner Dec 2, 2026). Run it in the SQL Editor **before** starting the new API code: the API reads and writes the address codes. Then run:
+```sql
+select (select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'applicant'
+          and column_name in ('province_code', 'city_code', 'barangay_code', 'barangay', 'zip_code')) as address_cols, -- 5
+       (select count(*) from pg_constraint where conname = 'applicant_zip_code_format')                 as zip_check,    -- 1
+       (select count(*) from pg_indexes where schemaname = 'public' and indexname = 'applicant_city_code_idx') as city_idx, -- 1
+       (select count(*) from public.applicant where city_code is null)                                  as to_complete;  -- = existing applicants
+```
+Expected: `5`, `1`, `1`, and `to_complete` = the number of applicants (no backfill). After a Setup with the new form, the row holds the three codes, the names written from them (e.g. `City of Malolos`, `Bulacan`, the barangay) and the ZIP.
+
 **Verifying `20261206000000_v2_skills_bank.sql`** (v2, decision 50 Part A; approved by the owner Dec 2, 2026). Run it in the SQL Editor **before** starting the new API code: vacancy create / edit now writes `job_vacancy_skill`. Then run:
 ```sql
 select (select count(*) from information_schema.tables where table_schema = 'public'
@@ -893,39 +941,73 @@ select (select count(*) from information_schema.tables where table_schema = 'pub
 ```
 Expected: `4`, `4`, `3`, `0`. After `pnpm --filter api seed:demo` on a reset database: 8 skills in "Retail", and each demo vacancy has 4 `job_vacancy_skill` rows whose names, in `sort_order`, equal its `required_skills` lines.
 
-**Verifying `20261206012000_v2_applicant_skills.sql`** (v2, decision 50 Part B; approved by the owner Dec 3, 2026).
-- Run it in the SQL Editor **before** starting the new API code. Confirm, replace and the Review-extracted save write `applicant_skill` and `unmapped_skill_term`.
+**Verifying `20261206005000_v2_job_roles_templates.sql`** (v2, decision 51; approved by the owner Dec 2, 2026).
+- Run it in the SQL Editor **before** starting the new API code: vacancy create / edit now writes `job_role_id`, and New vacancy reads the templates.
 - Then run:
 ```sql
 select (select count(*) from information_schema.tables where table_schema = 'public'
-          and table_name in ('applicant_skill', 'unmapped_skill_term'))                                  as tables,    -- 2
-       (select count(*) from pg_class where relname in ('applicant_skill', 'unmapped_skill_term')
-          and relrowsecurity)                                                                            as rls_on,    -- 2
-       (select count(*) from pg_policies where tablename in ('applicant_skill', 'unmapped_skill_term'))    as policies,  -- 0
-       (select count(*) from public.applicant_skill)                                                     as app_skills, -- 0 (never retroactive)
-       (select count(*) from public.unmapped_skill_term)                                                 as terms;     -- 0
+          and table_name in ('job_role', 'vacancy_template', 'vacancy_template_skill'))                 as tables,        -- 3
+       (select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'job_vacancy'
+          and column_name in ('job_role_id', 'created_from_template_id'))                               as vacancy_cols,  -- 2
+       (select count(*) from pg_constraint where conname in ('job_vacancy_job_role_fk', 'job_vacancy_template_fk',
+          'vacancy_template_skill_skill_fk'))                                                            as fks,           -- 3
+       (select count(*) from pg_class where relrowsecurity and oid in ('public.job_role'::regclass,
+          'public.vacancy_template'::regclass, 'public.vacancy_template_skill'::regclass))              as rls_on,        -- 3
+       (select count(*) from public.job_vacancy where job_role_id is null)                               as without_role;  -- = existing vacancies
 ```
-- **Expected:** `2, 2, 0, 0, 0`.
-- **After an applicant saves skills** in Review extracted details: one `applicant_skill` row per bank skill hit (with that version's id), and new terms in `unmapped_skill_term` (status `new`).
+- **Expected:** `3`, `2`, `3`, `3`, and `without_role` = the number of existing vacancies (no backfill).
+- **After `pnpm --filter api seed:demo` on a reset database:** the job roles "Cashier" and "Store Crew" exist, and each demo vacancy has its role.
+- **After creating a vacancy from a template:** `job_vacancy.created_from_template_id` = the template, and that template's `usage_count` went up by 1.
 
-**Verifying `20261206011000_v2_applicant_data_versions.sql`** (v2, decision 44; approved by the owner Dec 3, 2026).
-- Run it in the SQL Editor **before** starting the new API code. Every save reads and writes versions, and matching reads `match_sections`.
-- The backfill switches off `set_updated_at` on `applicant` (`20261006000000_initial_schema.sql:654`) while it sets `current_data_version_id`.
+**Verifying `20261206007000_v2_vacancy_cities.sql`** (v2, decision 47; approved by the owner Dec 2, 2026).
+- Run it in the SQL Editor **before** starting the new API code: vacancy create / edit and the applicant job list now read and write `job_vacancy_city`.
 - Then run:
 ```sql
-select (select count(*) from pg_type where typname = 'data_version_kind')                                as enum_kind,         -- 1
-       (select relrowsecurity from pg_class where relname = 'applicant_data_version')                    as rls_on,            -- true
-       (select count(*) from public.applicant a
-          where exists (select 1 from public.resume r where r.applicant_id = a.applicant_id and r.is_current)
-            and a.current_data_version_id is null)                                                       as without_version,   -- 0
-       (select count(*) from public.applicant_data_version where version_number = 1)                     as v1_rows,           -- = applicants with a resume
-       (select count(*) from public.applicant_data_version v
-          join public.resume_extraction x on x.resume_id = v.resume_id
-         where v.match_sections is distinct from x.sections)                                            as changed_inputs,    -- 0
-       (select count(*) from public.application where data_version_id is not null)                      as linked_apps;       -- 0
+select (select count(*) from information_schema.tables
+          where table_schema = 'public' and table_name = 'job_vacancy_city')                            as tbl,        -- 1
+       (select count(*) from pg_indexes where schemaname = 'public'
+          and indexname in ('job_vacancy_city_pkey', 'job_vacancy_city_city_code_idx'))                 as idx,        -- 2
+       (select relrowsecurity from pg_class where oid = 'public.job_vacancy_city'::regclass)            as rls_on,     -- true
+       (select count(*) from public.job_vacancy_city)                                                   as city_rows;  -- 0
 ```
-- **Expected:** `1, true, 0, N, 0, 0`.
-- **After an applicant edits skills** (Review extracted details): v2 (`edit`, `changed_fields = ["skills"]`). If the application was `waiting_pool` / `shortlisted`, its `matching_result.computed_at` moves and `data_version_id` points to v2.
+- **Expected:** `1`, `2`, `true`, `0`.
+- **After a draft is saved with the city "City of Baliwag":**
+  - one row: `0301402000`, `City of Baliwag`, `0301400000`, `Bulacan`;
+  - an applicant whose `city_code` is another city gets `prescreen_failed` with "Your city or municipality is outside this job's area."
+
+**Verifying `20261206009000_v2_reapply_rules.sql`** (v2, decision 52; approved by the owner Dec 2, 2026).
+- Run it in the SQL Editor **before** starting the new API code. Every eligibility query now reads `job_vacancy.reapply_*` and `reapply_exception`.
+- Then run:
+```sql
+select (select count(*) from pg_type where typname in ('reapply_wait_unit', 'reapply_scope', 'reapply_counts_from')) as enums,         -- 3
+       (select count(*) from information_schema.tables where table_schema = 'public'
+          and table_name in ('company_reapply_rule', 'reapply_exception'))                                          as tables,        -- 2
+       (select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'job_vacancy'
+          and column_name like 'reapply\_%')                                                                         as vacancy_cols,  -- 6
+       (select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'vacancy_template'
+          and column_name like 'reapply\_%')                                                                         as template_cols, -- 5
+       (select count(*) from public.job_vacancy where reapply_wait_value <> 1 or reapply_wait_unit <> 'year'
+          or reapply_applies_to <> 'any_failed' or reapply_counts_from <> 'result_date' or reapply_allow_early)     as changed,       -- 0
+       (select setting_value->>'waitUnit' from public.system_setting where setting_key = 'default_reapply_rule')    as default_unit;  -- year
+```
+- **Expected:** `3`, `2`, `6`, `5`, `0`, `year`. Every existing vacancy holds the old 1-year rule, so nothing changes until HR changes a rule.
+- **After giving a client a 6-month rule and saving a new draft for it:** that vacancy's `reapply_wait_value` = 6, `reapply_wait_unit` = `month`, `reapply_rule_overridden` = false.
+- **After HR allows an early reapply and the applicant applies to that client:** the `reapply_exception` row has `used_at` and `used_application_id`.
+
+**Verifying `20261206009500_v2_resume_formats.sql`** (v2, decision 43; approved by the owner Dec 3, 2026).
+- Run it in the SQL Editor **before** starting the new API code. The API writes `extraction_source` / `ocr_confidence` and uploads DOCX / JPG / PNG resumes.
+- Then run:
+```sql
+select (select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'resume_extraction'
+          and column_name in ('extraction_source', 'ocr_confidence'))                                       as cols,      -- 2
+       (select count(*) from pg_constraint
+         where conname in ('resume_extraction_source_check', 'resume_extraction_ocr_check'))                as checks,    -- 2
+       (select array_to_string(allowed_mime_types, ',') from storage.buckets where id = 'resumes')            as resumes,   -- the 4 types
+       (select array_to_string(allowed_mime_types, ',') from storage.buckets where id = 'documents')          as documents, -- application/pdf
+       (select count(*) from public.resume_extraction where extraction_source <> 'pdf_text')                 as non_pdf;   -- 0
+```
+- **Expected:** `2`, `2`, `application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/jpeg,image/png`, `application/pdf`, `0`.
+- **After an applicant confirms a profile from a phone photo:** the extraction has `extraction_source = 'ocr'` and an `ocr_confidence` object, and the resume has `mime_type = 'image/jpeg'`.
 
 **Verifying `20261206010000_v2_employment_history.sql`** (v2, decision 45; approved by the owner Dec 3, 2026).
 - Run it in the SQL Editor **before** starting the new API code. Confirm writes `employment_history` rows, and My Profile reads them.
@@ -947,83 +1029,39 @@ select (select count(*) from information_schema.tables where table_schema = 'pub
 - **After a new applicant confirms a profile** from a resume with jobs: one row per job with `source = 'resume'` (a current job has `still_employed`).
 - **After Save on My Profile:** a new `consent_record` row (`profile_declaration`, source `profile`).
 
-**Verifying `20261206009500_v2_resume_formats.sql`** (v2, decision 43; approved by the owner Dec 3, 2026).
-- Run it in the SQL Editor **before** starting the new API code. The API writes `extraction_source` / `ocr_confidence` and uploads DOCX / JPG / PNG resumes.
+**Verifying `20261206011000_v2_applicant_data_versions.sql`** (v2, decision 44; approved by the owner Dec 3, 2026).
+- Run it in the SQL Editor **before** starting the new API code. Every save reads and writes versions, and matching reads `match_sections`.
+- The backfill switches off `set_updated_at` on `applicant` (`20261006000000_initial_schema.sql:654`) while it sets `current_data_version_id`.
 - Then run:
 ```sql
-select (select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'resume_extraction'
-          and column_name in ('extraction_source', 'ocr_confidence'))                                       as cols,      -- 2
-       (select count(*) from pg_constraint
-         where conname in ('resume_extraction_source_check', 'resume_extraction_ocr_check'))                as checks,    -- 2
-       (select array_to_string(allowed_mime_types, ',') from storage.buckets where id = 'resumes')            as resumes,   -- the 4 types
-       (select array_to_string(allowed_mime_types, ',') from storage.buckets where id = 'documents')          as documents, -- application/pdf
-       (select count(*) from public.resume_extraction where extraction_source <> 'pdf_text')                 as non_pdf;   -- 0
+select (select count(*) from pg_type where typname = 'data_version_kind')                                as enum_kind,         -- 1
+       (select relrowsecurity from pg_class where relname = 'applicant_data_version')                    as rls_on,            -- true
+       (select count(*) from public.applicant a
+          where exists (select 1 from public.resume r where r.applicant_id = a.applicant_id and r.is_current)
+            and a.current_data_version_id is null)                                                       as without_version,   -- 0
+       (select count(*) from public.applicant_data_version where version_number = 1)                     as v1_rows,           -- = applicants with a resume
+       (select count(*) from public.applicant_data_version v
+          join public.resume_extraction x on x.resume_id = v.resume_id
+         where v.match_sections is distinct from x.sections)                                            as changed_inputs,    -- 0
+       (select count(*) from public.application where data_version_id is not null)                      as linked_apps;       -- 0
 ```
-- **Expected:** `2`, `2`, `application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/jpeg,image/png`, `application/pdf`, `0`.
-- **After an applicant confirms a profile from a phone photo:** the extraction has `extraction_source = 'ocr'` and an `ocr_confidence` object, and the resume has `mime_type = 'image/jpeg'`.
+- **Expected:** `1, true, 0, N, 0, 0`.
+- **After an applicant edits skills** (Review extracted details): v2 (`edit`, `changed_fields = ["skills"]`). If the application was `waiting_pool` / `shortlisted`, its `matching_result.computed_at` moves and `data_version_id` points to v2.
 
-**Verifying `20261206009000_v2_reapply_rules.sql`** (v2, decision 52; approved by the owner Dec 2, 2026).
-- Run it in the SQL Editor **before** starting the new API code. Every eligibility query now reads `job_vacancy.reapply_*` and `reapply_exception`.
-- Then run:
-```sql
-select (select count(*) from pg_type where typname in ('reapply_wait_unit', 'reapply_scope', 'reapply_counts_from')) as enums,         -- 3
-       (select count(*) from information_schema.tables where table_schema = 'public'
-          and table_name in ('company_reapply_rule', 'reapply_exception'))                                          as tables,        -- 2
-       (select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'job_vacancy'
-          and column_name like 'reapply\_%')                                                                         as vacancy_cols,  -- 6
-       (select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'vacancy_template'
-          and column_name like 'reapply\_%')                                                                         as template_cols, -- 5
-       (select count(*) from public.job_vacancy where reapply_wait_value <> 1 or reapply_wait_unit <> 'year'
-          or reapply_applies_to <> 'any_failed' or reapply_counts_from <> 'result_date' or reapply_allow_early)     as changed,       -- 0
-       (select setting_value->>'waitUnit' from public.system_setting where setting_key = 'default_reapply_rule')    as default_unit;  -- year
-```
-- **Expected:** `3`, `2`, `6`, `5`, `0`, `year`. Every existing vacancy holds the old 1-year rule, so nothing changes until HR changes a rule.
-- **After giving a client a 6-month rule and saving a new draft for it:** that vacancy's `reapply_wait_value` = 6, `reapply_wait_unit` = `month`, `reapply_rule_overridden` = false.
-- **After HR allows an early reapply and the applicant applies to that client:** the `reapply_exception` row has `used_at` and `used_application_id`.
-
-**Verifying `20261206007000_v2_vacancy_cities.sql`** (v2, decision 47; approved by the owner Dec 2, 2026).
-- Run it in the SQL Editor **before** starting the new API code: vacancy create / edit and the applicant job list now read and write `job_vacancy_city`.
-- Then run:
-```sql
-select (select count(*) from information_schema.tables
-          where table_schema = 'public' and table_name = 'job_vacancy_city')                            as tbl,        -- 1
-       (select count(*) from pg_indexes where schemaname = 'public'
-          and indexname in ('job_vacancy_city_pkey', 'job_vacancy_city_city_code_idx'))                 as idx,        -- 2
-       (select relrowsecurity from pg_class where oid = 'public.job_vacancy_city'::regclass)            as rls_on,     -- true
-       (select count(*) from public.job_vacancy_city)                                                   as city_rows;  -- 0
-```
-- **Expected:** `1`, `2`, `true`, `0`.
-- **After a draft is saved with the city "City of Baliwag":**
-  - one row: `0301402000`, `City of Baliwag`, `0301400000`, `Bulacan`;
-  - an applicant whose `city_code` is another city gets `prescreen_failed` with "Your city or municipality is outside this job's area."
-
-**Verifying `20261206005000_v2_job_roles_templates.sql`** (v2, decision 51; approved by the owner Dec 2, 2026).
-- Run it in the SQL Editor **before** starting the new API code: vacancy create / edit now writes `job_role_id`, and New vacancy reads the templates.
+**Verifying `20261206012000_v2_applicant_skills.sql`** (v2, decision 50 Part B; approved by the owner Dec 3, 2026).
+- Run it in the SQL Editor **before** starting the new API code. Confirm, replace and the Review-extracted save write `applicant_skill` and `unmapped_skill_term`.
 - Then run:
 ```sql
 select (select count(*) from information_schema.tables where table_schema = 'public'
-          and table_name in ('job_role', 'vacancy_template', 'vacancy_template_skill'))                 as tables,        -- 3
-       (select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'job_vacancy'
-          and column_name in ('job_role_id', 'created_from_template_id'))                               as vacancy_cols,  -- 2
-       (select count(*) from pg_constraint where conname in ('job_vacancy_job_role_fk', 'job_vacancy_template_fk',
-          'vacancy_template_skill_skill_fk'))                                                            as fks,           -- 3
-       (select count(*) from pg_class where relrowsecurity and oid in ('public.job_role'::regclass,
-          'public.vacancy_template'::regclass, 'public.vacancy_template_skill'::regclass))              as rls_on,        -- 3
-       (select count(*) from public.job_vacancy where job_role_id is null)                               as without_role;  -- = existing vacancies
+          and table_name in ('applicant_skill', 'unmapped_skill_term'))                                  as tables,    -- 2
+       (select count(*) from pg_class where relname in ('applicant_skill', 'unmapped_skill_term')
+          and relrowsecurity)                                                                            as rls_on,    -- 2
+       (select count(*) from pg_policies where tablename in ('applicant_skill', 'unmapped_skill_term'))    as policies,  -- 0
+       (select count(*) from public.applicant_skill)                                                     as app_skills, -- 0 (never retroactive)
+       (select count(*) from public.unmapped_skill_term)                                                 as terms;     -- 0
 ```
-- **Expected:** `3`, `2`, `3`, `3`, and `without_role` = the number of existing vacancies (no backfill).
-- **After `pnpm --filter api seed:demo` on a reset database:** the job roles "Cashier" and "Store Crew" exist, and each demo vacancy has its role.
-- **After creating a vacancy from a template:** `job_vacancy.created_from_template_id` = the template, and that template's `usage_count` went up by 1.
-
-**Verifying `20261205006000_v2_applicant_address.sql`** (v2, decision 46; approved by the owner Dec 2, 2026). Run it in the SQL Editor **before** starting the new API code: the API reads and writes the address codes. Then run:
-```sql
-select (select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'applicant'
-          and column_name in ('province_code', 'city_code', 'barangay_code', 'barangay', 'zip_code')) as address_cols, -- 5
-       (select count(*) from pg_constraint where conname = 'applicant_zip_code_format')                 as zip_check,    -- 1
-       (select count(*) from pg_indexes where schemaname = 'public' and indexname = 'applicant_city_code_idx') as city_idx, -- 1
-       (select count(*) from public.applicant where city_code is null)                                  as to_complete;  -- = existing applicants
-```
-Expected: `5`, `1`, `1`, and `to_complete` = the number of applicants (no backfill). After a Setup with the new form, the row holds the three codes, the names written from them (e.g. `City of Malolos`, `Bulacan`, the barangay) and the ZIP.
+- **Expected:** `2, 2, 0, 0, 0`.
+- **After an applicant saves skills** in Review extracted details: one `applicant_skill` row per bank skill hit (with that version's id), and new terms in `unmapped_skill_term` (status `new`).
 
 **Checking the document types (decision 29; no migration, read-only)** — run once before the final test:
 ```sql
@@ -1077,7 +1115,7 @@ A transaction may skip a level, but never locks an earlier level after a later o
 | Job invitation accept / decline (Phase 3) | job_vacancy → applicant → invitation re-read; accept re-checks under these locks, inserts the application, then the shortlist refresh (vacancy already held) and the cap close-out | `invitations.service.js` → `answerInvitation` |
 | Invitation expiry when a vacancy leaves open (Phase 3) | job_vacancy only, already held by the close / cap close / endorse / fill transaction. **Exception:** the vacancy's pending job invitations and their pool entries are updated without the applicant lock; safe because every other writer of a job invitation (invite, accept, decline) takes the same vacancy lock first, and the compare-and-set on `status = 'pending'` turns a late answer into a 409 | `domain/invitationExpiry.js` |
 | Reschedule request / approve / decline (Phase 4) | job_vacancy → application; the attempt is re-read under the application lock and written only while it is held (compare-and-set on its status); approve inserts the next attempt and, for a confirmed application, uses `transition()` | `interviews.service.js` → `requestReschedule`, `approveReschedule`, `declineReschedule` |
-| Resume replace (Phase 4, decision 16) | applicant only (`lockApplicant`), the same row apply, rematch offers and pool-matching invites lock; the pending-offer check is repeated under it, then archive old → insert new resume + extraction → delete draft. No vacancy or application row is touched. Known narrow window: a rematch scan or pool-matching run that called svc with the old resume **before** the replace committed can still insert its offer **after** it (its own re-checks do not compare resume ids); the stored matching is then from the previous resume. Accepted for the demo (seconds-wide, needs a publish or not-hired at that moment) | `resumes.service.js` → `replaceResume` |
+| Resume replace (Phase 4, decision 16) | applicant only (`lockApplicant`), the same row apply, rematch offers and pool-matching invites lock; the pending-offer check is repeated under it, then archive old → insert new resume + extraction → delete draft. No vacancy or application row is touched. Known narrow window: a rematch scan or pool-matching run that called svc with the old resume **before** the replace committed can still insert its offer **after** it (its own re-checks do not compare resume ids); the stored matching is then from the previous resume. Accepted for the demo (seconds-wide, needs a publish or not-hired at that moment). *v2, decision 44: the replace is a data version; when it recomputes a `waiting_pool` / `shortlisted` application it follows the "Data version save + recompute" row above (job_vacancy → applicant → application)* | `resumes.service.js` → `replaceResume` |
 | Supporting-document upload / re-upload (Oct 19, decision 28) | applicant only (`lockApplicant`), the same row apply locks before it checks and links current documents; then retire the old row → insert the new one → fulfil requests (+ staff notices) → `deleteUnusedDocuments` (the replaced row, if pending and unreferenced). So an apply either links the old copy first (the delete then keeps it) or sees it already not current (422). Known narrow window: an HR document request (job_vacancy → application, no applicant lock) that targets the old copy in the same instant gets `target_document_id` set to null by the FK and becomes a plain request for that type | `documents.service.js` → `uploadDocument` |
 | Apply with attached documents (Phase 4, decision 16) | unchanged apply order (job_vacancy → applicant); the attached ids are checked against the applicant's current documents after the applicant lock, the links written after the application insert | `applications.service.js` → `applyToVacancy` |
 | Deactivate staff (Phase 4) | the active **admin** `user_account` rows only, in id order (`for update`), so two admins deactivating each other cannot both pass the last-admin check; never combined with the job_vacancy order (no other row is locked). The Supabase ban runs after the commit | `users.service.js` → `changeAccountStatus` |

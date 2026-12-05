@@ -72,19 +72,19 @@ v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`
 - Decision 48 (v2, Dec 2, 2026; owner yes): migration `20261205005000_v2_applicant_photo.sql` (#19b).
   - `applicant.photo_path`, `applicant.photo_updated_at` (null = no photo; checks: path format `<applicant_id>/<uuid>.jpg|png`, both set or both null). No backfill.
   - New private Storage bucket `photos` (2 MB, `image/jpeg` / `image/png`).
-  - **Not yet applied:** the owner runs it in the SQL Editor before starting the new API code.
+  - **Applied (owner verified Dec 5, 2026).**
   - ERD: attributes `applicant.photo_path`, `applicant.photo_updated_at`.
 - Decisions 42 / 49 Part B (v2, Dec 2, 2026; owner yes): migration `20261205000000_v2_applicant_consent.sql`.
   - Enum `consent_kind`; table `consent_record` (append-only consent evidence, RLS, on delete cascade).
   - `user_account.talent_pool_opt_in boolean not null default false` (no backfill; existing accounts get no consent rows).
   - `handle_confirmed_auth_user()` replaced: same account insert, plus the 3 sign-up consent rows from the metadata (defensive reads); triggers unchanged.
-  - **Not yet applied:** the owner runs it in the SQL Editor.
+  - **Applied (owner verified Dec 5, 2026).**
   - ERD: entity `consent_record`, attribute `user_account.talent_pool_opt_in`.
 - Decision 55 core (v2, Dec 2, 2026; owner yes): migration #18 `20261204010000_v2_foundation.sql`.
   - New table `email_template` (`template_key` pk = notification type, subject 1–200, body 1–5000, `is_active`, `updated_by` → `user_account` on delete set null, `updated_at`; `{client_name}` refused by a check; RLS on, no policies).
   - 27 seed rows, one per applicant notice type: subject `{title}`, body greeting + `{message}` + link.
   - `notification.email_attempts smallint not null default 0` (0–10).
-  - **Not yet applied:** the owner runs it in the SQL Editor before starting the new API code.
+  - **Applied (owner verified Dec 5, 2026).**
   - ERD: entity `email_template`, attribute `notification.email_attempts`.
 
 ### Added
@@ -208,6 +208,10 @@ v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`
   - Nothing new is sent or stored; Part B (API + `consent_record`) comes with decision 42.
 
 ### Changed
+- Audit M2(a) (owner, Dec 5, 2026; `1d61cd8`): while a job offer or job invitation is pending, a save that would change the matching input (Review extracted details skills, Employment history job content) is refused with 409 "You have a pending job offer or invitation. Answer it first, then update your skills or work history." (`domain/dataVersions.js`: checked before any svc call and again under the applicant lock). Profile edits, reasons for leaving and gap notes are still saved. CLAUDE.md rule 5 notes it.
+- Audit M1 (`1d61cd8`): an accepted job invitation stores the applicant's current `data_version_id` on the new application (it was null).
+- Audit L1 / L2 (`1d61cd8`): Setup has no width cap (decision 60 rules); the supporting-document upload error says "Save your document as a PDF".
+- Docs pass after the Dec 5 audit (docs only): CLAUDE.md v2 build mode (V2_PANEL_CHANGES is the scope; rule 9 and the OCR gotcha updated); the 12 v2 migrations listed in filename order in DATABASE_SCHEMA §7 (blocks reordered) and HANDOFF (applied: unknown, owner to confirm); HANDOFF v2 section rewritten; v2 notes in PRD, USER_GUIDE, APP_FLOW, TRD, DATABASE_SCHEMA (ERD +5 entities, +4 enums), FINAL_DESIGN_DECISIONS, V2_PANEL_CHANGES (status, decision 56's data source, open questions Q29–Q36), UI_REDESIGN and ALGORITHM.
 - Decision 50 Part B: confirm, resume replace and Review extracted details map the skill chips with the skills bank (`prepareVersion({ mapSkills: true })`). With an empty bank or no alias hit, the matching input is unchanged byte for byte.
 - Decision 44: **CLAUDE.md rule 5 amended.** Ongoing applications in `waiting_pool` / `shortlisted` follow the applicant's latest data version (recompute); from the interview on they keep their resume and score.
 - Decision 44: apply, pool invitations and rematch read the current version's `match_sections` (the same text as before for unedited data).
@@ -234,6 +238,7 @@ v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`
 - Decision 60 (v2, Dec 2, 2026): **full-width layout**. The shell's 1440px content cap is removed from main and the footer (`max-w-content` and the `--container-content` token are gone), and the vacancy form page loses its own `max-w-5xl`. The applicant job description keeps a readable measure (`max-w-prose`). Setup, the auth cards, print pages and dialogs keep their widths. Web only: no API, DB or behaviour change. Rules in UI_REDESIGN §6.
 
 ### Fixed
+- `emailWorker.test.js` "runs every 15 s…" used a fixed row date and failed once that date was over 24 h old (the worker runs on the real clock); the row is now created at the test's time (`1d61cd8`).
 - Removed the unused `DialogDescription` import in `ArchiveVacanciesDialog` (`5070e52`); `pnpm lint` is clean again.
 
 ---

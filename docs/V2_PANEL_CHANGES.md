@@ -1,9 +1,9 @@
 # VERA v2 — Panel feedback changes (decisions 41–61)
 
-> Plan for the post-defense build. Status: **planned, nothing built**; the owner's answers A1–A35 are recorded in §0 (Dec 2, 2026). Repo `VERA-v2`, branch `master`; v1 = tag `v1-defense` in github.com/Aenyxxx/VERA (never changed).
+> Plan for the post-defense build. Status (Dec 5, 2026): **41–52, 55 core, 60 and the 61 shell are built** (each decision's **Status** line; HANDOFF top section); 53, 54, 55 remainder, 56–59 and 61 remainder are open. The owner's answers A1–A35 are in §0 (Dec 2, 2026); new open questions Q29–Q36 are in §C. Repo `VERA-v2`, branch `master`; v1 = tag `v1-defense` in github.com/Aenyxxx/VERA (never changed).
 > Sources: `docs/design/v2/panel-feedback-mockups.pdf` (pages p1–p15) and `docs/design/v2/schedule-interview.png`; current code read on Dec 2, 2026 (`master` = `5070e52`).
 > Rules: CLAUDE.md wins over older docs; ROADMAP §5 is superseded. Every DB change below is a **proposal**: nothing is written to `supabase/migrations/` until the owner answers yes to its exact table.column / bucket / setting list (session rule 4). FINAL_DESIGN_DECISIONS rows 41–61 are added **one by one, in the same task that builds each decision**, not ahead of the build (A35).
-> Baseline suites: svc **151**, web **377** (39 files), api **821** (49 files).
+> Baseline suites at the start (v1): svc **151**, web **377** (39 files), api **821** (49 files). Now (Dec 5, after `1d61cd8`): svc **245**, web **604** (58 files), api **1,396** (78 files).
 
 ## 0. Answers already settled (Dec 2, 2026)
 
@@ -37,7 +37,7 @@
 | A22 | Q18 p11 score | Confirmed: WSM-01 section score (4.4 → 85.00), 2 dp everywhere. |
 | A23 | Q19 p10 note | Confirmed: "Changes apply to new evaluations; saved ratings keep their wording." |
 | A24 | Q20 Cut line | **Accepted**: 57 = **CSV export only, no saved reports** (no PDF export; `saved_report` removed from #21); 58 simplified (desktop drag + phone "Move to", no Undo window on dialog moves); 59 data only (#22 as listed, A33); 43's OCR moves to Day 9 morning if the Tesseract setup slips. |
-| A25 | Q21 Mobile at sign-up | As proposed: kept in auth metadata and copied to `applicant.contact_number` at Setup; no SMS code. |
+| A25 | Q21 Mobile at sign-up | As proposed: kept in auth metadata and copied to `applicant.contact_number` at Setup; no SMS code. *(**Superseded** by decision 42 owner change 2, Dec 2, 2026: sign-up asks only email and password; the mobile is entered in Setup.)* |
 | A26 | Q22 What counts as a version | As proposed: every confirmed-data save is a version (address and mobile included); matching is recomputed only when the skills or the work history change. |
 | A27 | Q23 Tell the applicant about a score change | As proposed: no (applicants never see scores). |
 | A28 | Q24 Consent / declaration in the DFD | **Draw them**: Applicant → 1.1 "Consent" → D1 and the "Declaration" flows Applicant → 4.0 / 5.0 → D1. |
@@ -91,7 +91,7 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 **Changes**
 - Web: new `features/auth/VerifyCodeStep.jsx` — 6 boxes, `supabase.auth.verifyOtp({ email, token, type: 'signup' })`, **Resend code** (`supabase.auth.resend({ type: 'signup', email })`, 60 s cooldown), errors for wrong/expired code. `SignUpForm` drops `emailRedirectTo`. `AuthCallback` stays for old links.
 - No API or DB change for the code itself (the existing trigger still creates `user_account` once the email is confirmed — a verified OTP sets `email_confirmed_at`).
-- Logo for emails: public URL of `public-assets/vera-logo.png` (the bucket is created with this decision's migration, no longer in #18; decision 55 core).
+- Logo for emails: public URL of `public-assets/vera-logo.png` (the bucket is created with this decision's migration, no longer in #18; decision 55 core). *(As built, 41 has no migration and no `public-assets` bucket exists: it comes with the HTML-email part of 55; the Supabase code email uses no hosted logo until then.)*
 
 **Supabase Auth settings (dashboard, owner)**: Authentication → SMTP: enable custom SMTP, host `smtp-relay.brevo.com`, port 587, user + Brevo SMTP key, sender email = **the agency Gmail address** (Brevo-verified single sender, A7), **sender name "VERA"**. Email templates → *Confirm signup*: body uses `{{ .Token }}` (6-digit code), VERA logo `<img src>` = the public asset URL, footer "This is an automated message. Please do not reply to this email." Email OTP length 6, expiry 3600 s (or shorter, owner). Rate limits → emails per hour raised from the custom-SMTP default.
 
@@ -197,7 +197,7 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 
 **DB (proposed, #19d)**: `storage.buckets` row `resumes`: `allowed_mime_types` = the 4 types. `resume_extraction.extraction_source text not null default 'pdf_text' check (extraction_source in ('pdf_text','docx','ocr'))`, `resume_extraction.ocr_confidence jsonb null` (`{ mean, low: [...] }`).
 **ERD**: 2 attributes on `resume_extraction`. **DFD**: Figure 13 5.0 Extract Resume Information: input "Resume File (PDF, DOCX, image)", output "Capture Check" to Applicant. **Algorithm**: new registry rows **EXT-05** (OCR + per-word confidence), **EXT-06** (DOCX text); EXT-01 renamed "File validation and PDF text extraction". Text PDFs give the **same text and the same scores** as today; scans (refused today) now get a score whose quality depends on OCR.
-**External setup**: install **Tesseract 5** (Windows: UB Mannheim installer) on every machine that runs the svc; env `TESSERACT_CMD` (path to `tesseract.exe`) in `apps/svc/.env`; pip `pytesseract`, `Pillow`, `python-docx` (new, flagged in §3).
+**External setup** *(as built: python-docx was dropped for the standard library, see the Status above; this line keeps the original proposal)*: install **Tesseract 5** (Windows: UB Mannheim installer) on every machine that runs the svc; env `TESSERACT_CMD` (path to `tesseract.exe`) in `apps/svc/.env`; pip `pytesseract`, `Pillow`, `python-docx` (new, flagged in §3).
 **Tests**: svc `test_file_validator.py` (each type, fake extension refused), `test_docx_text.py` (fixture DOCX built in the test with python-docx), `test_ocr.py` (rendered PNG of known words → words + confidences; skipped with a clear reason when Tesseract is missing, plus a pure unit test of the confidence filter), `test_extract_endpoint.py` (+ docx, png, scanned pdf); api `upload.test.js` (magic bytes per type), `resumes.test.js` (mime stored); web `CaptureCheck.test.jsx`.
 **Size** L · **Depends on** none (svc) → 44. **Answers**: A19 (Q15), A21 (Q17), A29 (Q25); OCR moves to Day 9 morning if the Tesseract setup slips (A24).
 
@@ -231,7 +231,8 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
   - **Resume history** page (tiles, flags, timeline, What changed, Download v1 / latest, Open latest resume);
   - screening rows: **Resume uploaded**, **Last changed**, and the badges **Changed after interview scheduled** / **New resume, needs verification**.
 - **Status machine:** `waiting_pool → below_threshold`, `shortlisted → below_threshold` (recompute; unlocked only).
-- **Not done:** bank mapping of the chips comes with 50 Part B.
+- **Not done:** bank mapping of the chips comes with 50 Part B. *(Done Dec 3, 2026: 50 Part B.)*
+- **Audit follow-up (owner, Dec 5, 2026; commit `1d61cd8`):** M2(a) a save that would change the matching input (skills, work-history job content) is refused with 409 while a job offer or invitation is pending ("You have a pending job offer or invitation. Answer it first, then update your skills or work history."); M1 an accepted job invitation stores the applicant's current `data_version_id` (= the version it was matched on, because of M2(a)).
 
 **Current state**
 - First upload: Setup step 2 shows `ProfileForm` pre-filled from `extract.profile` and confirms (`apps/api/src/modules/applicant-profile/applicant-profile.service.js:26-54` inserts applicant + resume + `resume_extraction`, deletes `resume_draft`). Skills and experience are **not reviewable**; they stay as extracted text in `resume_extraction.sections`.
@@ -371,7 +372,7 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 - Applicant job list (p5): left **Filters** card — Province, City/Municipality (search + checkboxes with counts), Job role (51), Employment type, chips, **Show N vacancies**, Clear all; Sort by (Newest first); "Want jobs closer to home?" tile. API `GET /api/applicant/vacancies?provinceCode=&cityCodes=&jobRoleId=&employmentType=&sort=`. Default filter = the applicant's province. Card shows "📍 Baliuag, Bulacan", slots, posted; **no company** (A2).
 - Before applying, the job detail warns "This job is outside your city" (Apply still allowed, the prescreen decides) (A9).
 
-**DB (proposed, #20 `v2_vacancy_catalog`)**: new table `job_vacancy_city`: `job_vacancy_id uuid not null references job_vacancy on delete cascade`, `city_code text not null`, `city_name text not null`, `province_code text not null`, `province_name text not null`, `primary key (job_vacancy_id, city_code)`; index `(city_code)`.
+**DB (proposed, #20 `v2_vacancy_catalog`; as built: #20c `20261206007000_v2_vacancy_cities.sql`)**: new table `job_vacancy_city`: `job_vacancy_id uuid not null references job_vacancy on delete cascade`, `city_code text not null`, `city_name text not null`, `province_code text not null`, `province_name text not null`, `primary key (job_vacancy_id, city_code)`; index `(city_code)`.
 **ERD**: new entity `job_vacancy_city` (job_vacancy 1–N). **DFD**: Fig. 13 2.0 writes D3 "Deployment Cities"; Fig. 17 6.1 Check Prescreen reads D3 cities + D5 address; applicant job search reads D3 with filters. **Algorithm**: RANK-01 adds the location condition (registry row + §4 text + test); more applicants can be prescreened out; no score changes.
 **External setup**: none. **Tests**: api `prescreen.test.js` (+ location pass/fail/unset list/old profile without code), `publicVacancies.test.js` (filters, counts, no company fields), `vacancies.test.js` (cities saved, codes validated); web `Jobs.test.jsx` filters, `VacancyForm` cities.
 **Size** M · **Depends on** 46; 51 (job role filter). **Answers**: A9 (Q5).
@@ -481,6 +482,7 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 
 **Changes**
 - HR page **Skills Bank** `/admin/skills` (p7; nav item, A13; HR and admin edit, A14): tiles (Skills in the bank / categories, Job roles using them, Applicants with skills, Unmapped resume terms "Need review"); table Skill · Category · Used by job roles · Applicants · Talent pool · edit; search, category and job-role filters, paging; side panel: Skill name, **Also read as (resume wording)** chips + add, Delete (only if unused, else deactivate), Save; "Applicants with this skill" (top matches, View all → Applicant Management filtered); "N resume terms not in the bank" → **Review terms** (map to a skill = becomes an alias, add as new skill, or ignore). **Import list** (CSV: skill, category, aliases; preview + confirm).
+- *(As built, see the Status above: the MAT-06 block is in `packages/shared/src/skillMapping.js`, and only an **alias** hit changes the chip; a name hit keeps the chip's text. The proposal below is kept as written.)*
 - Mapping (**MAT-06**, new registry row, `apps/api/src/domain/skillMapping.js`): a resume skill phrase whose normalized text (lowercase, trimmed, EXT-02 standardized) equals a skill name or alias becomes the canonical skill name; others stay as written and are counted as unmapped terms. Runs when the data version is built (44), so `match_sections.skills` holds canonical names.
 - Vacancy form: **Required skills** = chips picked from the bank (search, + Add skill opens the bank add); `required_skills` text is written from the chosen names (one per line), so the svc input format is unchanged.
 - Applicant counts: from `applicant_skill` (current data version), talent pool = with an active pool entry.
@@ -691,7 +693,7 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 
 **Changes**
 - Outbox: `notify()` sets `email_status = 'pending'` for **applicant** notices whose type has an active email template (staff notices stay in-app; only notices VERA already shows the applicant, so silent system moves such as the shortlist refresh send nothing, A20); written in the same transaction as the status change.
-- Sender worker `apps/api/src/jobs/emailWorker.js` (runs when `JOBS_ENABLED=true`, every 15 s): `select … for update skip locked` pending rows (limit 20) → render the template (merge fields `{applicant_name} {job_title} {date} {time} {interviewer} {meeting_link} {details}`; **no `{client_name}`**, A2) → **Gmail SMTP via `nodemailer`** (`lib/mailer.js`, A7: one transport to `SMTP_HOST` / `SMTP_PORT` (`smtp.gmail.com`, 587 STARTTLS), `SMTP_USER` = the agency Gmail, `SMTP_PASS` = its App Password, From = `MAIL_FROM`; no Brevo) → `sent` + `email_sent_at`, or `failed` + `email_error` (short, no PII) after 3 attempts. Attachments: `.ics` for interview notices (53).
+- Sender worker `apps/api/src/jobs/emailWorker.js` (runs when `JOBS_ENABLED=true`, every 15 s): `select … for update skip locked` pending rows (limit 20) → render the template (merge fields `{applicant_name} {job_title} {date} {time} {interviewer} {meeting_link} {details}`; **no `{client_name}`**, A2) → **Gmail SMTP via `nodemailer`** (`lib/mailer.js`, A7: one transport to `SMTP_HOST` / `SMTP_PORT` (`smtp.gmail.com`, 465 implicit TLS by default (the code's `SMTP_PORT` default, TRD §12) or 587 STARTTLS), `SMTP_USER` = the agency Gmail, `SMTP_PASS` = its App Password, From = `MAIL_FROM`; no Brevo) → `sent` + `email_sent_at`, or `failed` + `email_error` (short, no PII) after 3 attempts. Attachments: `.ics` for interview notices (53).
 - Footer appended by the code (not editable): "This is an automated message. Please do not reply to this email." + "Confiable Manpower Solutions Inc."; logo from `public-assets` (later part: the core sends plain text without a logo).
 - Settings → **Email templates** tab (HR and admin, A14): list per notification type, subject + body editor with merge-field help, preview with sample data, Save (confirm, audit_log), Reset to default. Templates seeded from today's `TEMPLATES` texts.
 - **Email log** (schedule-interview.png bottom; also Settings): Sent · Applicant · Update · Delivery (Sent / Failed + error tooltip), filter by vacancy/applicant/date, **Export** (CSV).
@@ -717,7 +719,7 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
   - `system_setting` rows → #20 (`default_reapply_rule`, 52) and #21 (`calendar_settings`, `interview_default_reminders`, 53).
 
 **ERD**: new entity `email_template`; 2 attributes on `notification`. **DFD**: every process that notifies the Applicant now also sends "Email" (label change on the existing notice flows: "Notice + Email"); 1.5 Manage System Settings writes "Email Template" to D12; HR reads "Email Log" from D12/notifications. **Algorithm**: none.
-**External setup**: **no Brevo here** (Brevo is only the Supabase Auth SMTP of 41, A7). The agency Gmail account with 2-Step Verification on and an **App Password** for VERA; env `SMTP_HOST` (`smtp.gmail.com`), `SMTP_PORT` (587), `SMTP_USER` (the agency Gmail), `SMTP_PASS` (the App Password), `MAIL_FROM` (`VERA <agency Gmail>`), all already in `apps/api/.env.example`, plus `JOBS_ENABLED=true` in `apps/api/.env`; no `BREVO_API_KEY`, `MAIL_FROM_NAME` or `MAIL_NOREPLY_FROM`. Gmail sends about 500 messages a day per account (§4 Risk 4). **New dependency**: `nodemailer` (api), §3.
+**External setup**: **no Brevo here** (Brevo is only the Supabase Auth SMTP of 41, A7). The agency Gmail account with 2-Step Verification on and an **App Password** for VERA; env `SMTP_HOST` (`smtp.gmail.com`), `SMTP_PORT` (465 default; 587 also works), `SMTP_USER` (the agency Gmail), `SMTP_PASS` (the App Password), `MAIL_FROM` (`VERA <agency Gmail>`), all already in `apps/api/.env.example`, plus `JOBS_ENABLED=true` in `apps/api/.env`; no `BREVO_API_KEY`, `MAIL_FROM_NAME` or `MAIL_NOREPLY_FROM`. Gmail sends about 500 messages a day per account (§4 Risk 4). **New dependency**: `nodemailer` (api), §3.
 **Tests**: api `mailer.test.js` (nodemailer transport mocked: message fields, .ics attachment, footer always present, no client name), `emailWorker.test.js` (pending → sent/failed, retries, skip locked query text, staff notices not emailed), `emailTemplates.test.js` (CRUD, `{client_name}` refused, audit row), `notify.test.js` (pending set for applicant types); web templates tab + log.
 **Size** L · **Depends on** none (Day 1 foundation). **Answers**: A7 (Q3), A14 (Q10), A20 (Q16).
 
@@ -731,6 +733,7 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 - Page **Competency score sheet** `/admin/interviews/:vacancyId/:applicationId/score-sheet` (p11; HR only, internal): header (agency logo, "Confiable Manpower Solutions Inc. Competency Score Sheet", Sheet no. = `CS-` + short application number, Printed date); applicant block (photo 48, name, position, client, initial interview date/time, interviewer, mobile/email); **Work experience** table (company, position, period, reason for leaving) + "Total experience · Matched skills"; the rated items per section with the stored labels (54) and 1–5 boxes; per section "Avg x.x · S%" with **S = WSM-01 section score** (2 dp); Matching · Interview (WSM) · Final (2 dp); signature lines (Interviewer signature, Date). Side "Sheet contents" checklist. Buttons **Edit ratings** (to the evaluation page while still editable), **Download PDF**, **Print**.
 - PDF: `GET /api/admin/applications/:id/score-sheet.pdf` (pdf-lib, same content, never stored). Print: the page's print CSS (no shell).
 - Work experience comes from the application's data version (44) so later edits do not change a printed sheet's history (the sheet says which version).
+- **Owner decision (Dec 5, 2026, audit M8):** the source is **the applicant's latest data version at or before the first interview was scheduled** (`interview_schedule.created_at` of the first attempt), not `application.data_version_id`: reason-for-leaving and gap-note edits make a version without a recompute, so `application.data_version_id` can be older, and it is null for applications made before 44. With no interview (reused ratings, WSM-03), the latest version at or before the evaluation. The sheet prints that version's number.
 
 **DB**: none. **ERD**: none. **DFD**: Fig. 10.0 (no Level 2) gains output "Score Sheet" to HR, reads D5 employment history + photo, D8, D9. **Algorithm**: none (shows stored WSM-01/FIN-01 values; mockup's 88 / 1 dp corrected, §1).
 **Tests**: api `scoreSheet.test.js` (staff only, 409 if not evaluated, content lines, labels from ratings, PDF bytes start `%PDF`); web page renders values and 2 dp.
@@ -833,7 +836,7 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 | Need | Choice | Why | Installed? |
 |---|---|---|---|
 | OCR | **Tesseract 5 via `pytesseract`** (+ **`Pillow`**) in apps/svc; scanned PDF pages rendered by **PyMuPDF** (`get_pixmap(dpi=300)`) | `image_to_data` gives **per-word confidence** directly (decision 43); English model; standard, citable in Chapter 3. EasyOCR (torch already present) gives line boxes, not words, and downloads ~100 MB of models; PaddleOCR is heavier | **NEW**: `pytesseract`, `Pillow` (pip; Pillow is not in the venv); **Tesseract binary** (system install, both machines). PyMuPDF installed |
-| DOCX | **`python-docx`** in apps/svc | pure Python, reads paragraphs and tables in order; extraction stays in the svc (rule: svc owns extraction) | **NEW** (pip) |
+| DOCX | **`python-docx`** in apps/svc *(as built: the standard library, `zipfile` + `xml.etree`; python-docx's lxml was blocked by Windows Application Control, decision 43 Status)* | pure Python, reads paragraphs and tables in order; extraction stays in the svc (rule: svc owns extraction) | **NEW** (pip) → not used |
 | Google Calendar | **no SDK**: `fetch` (Node 24) to the Calendar REST API + OAuth token endpoint; own `lib/ics.js` | three calls (insert/patch/delete) and one token refresh; `googleapis` is very large for that; readable code for the panel | nothing new |
 | Email (app) | **Gmail SMTP with an App Password via `nodemailer`** (`lib/mailer.js`; A7) | the agency's own Gmail account, no second email provider; nodemailer is the standard Node SMTP client (STARTTLS, .ics attachments, message id) | **NEW**: `nodemailer` (api) |
 | Email (auth) | **Brevo SMTP relay set in Supabase Auth**, single sender = the agency Gmail (A7) | decision 41: Supabase custom SMTP + OTP template; Brevo is used for nothing else | nothing new (dashboard) |
@@ -842,7 +845,7 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 | CSV | hand-written escaping | trivial | nothing new |
 | PSGC / ZIP | data files from PSA and PHLPost converted by a script | reference data, no library | nothing new |
 
-New dependencies to approve: `pytesseract`, `Pillow`, `python-docx` (svc) · `@dnd-kit/core` (web) · `nodemailer` (api) · Tesseract binary (system).
+New dependencies to approve: `pytesseract`, `Pillow`, `python-docx` (svc) · `@dnd-kit/core` (web) · `nodemailer` (api) · Tesseract binary (system). *(Installed so far: `pytesseract` 0.3.13, `Pillow` 13.0.0, `nodemailer` 10.6.2, Tesseract 5; python-docx not used; `@dnd-kit/core` comes with 58.)*
 
 ## 4. Risks (ranked)
 
@@ -885,13 +888,15 @@ New dependencies to approve: `pytesseract`, `Pillow`, `python-docx` (svc) · `@d
 
 Total ≈ 3 S + 10 M + 8 L ≈ **27.5 developer-days** against **8 build days** (§B): see §4 Risk 1. The estimate is from before the cut line (A24), which trims 57, 58 and 59.
 
-## A. All proposed DB changes, grouped into migrations (apply order)
+## A. All proposed DB changes, grouped into migrations (numbering by plan; **apply in filename order**)
+
+The rows below keep the plan's numbers (#17–#22), which are **not** the apply order. Apply the written files in **filename order**, as listed in `docs/DATABASE_SCHEMA.md` §7 and the HANDOFF (12 files, `20261204010000` … `20261206012000`; applied: unknown, owner to confirm). A new file must sort after the last written one (`20261206012000`).
 
 Each file needs the owner's yes before it is written; the owner applies it in the Supabase SQL Editor; verification queries go into DATABASE_SCHEMA §7.
 
 | # | File (proposed) | Contents | Used from |
 |---|---|---|---|
-| 17 | `20261204000000_v2_enum_values.sql` | `alter type user_role add value 'client'` (alone; Postgres needs it committed before use) | Day 8 (59) |
+| 17 | `20261204000000_v2_enum_values.sql` *(this name sorts before the 12 written files: rename to sort after `20261206012000` and before #22; Q36)* | `alter type user_role add value 'client'` (alone; Postgres needs it committed before use) | Day 8 (59) |
 | 18 | `20261204010000_v2_foundation.sql` (**written Dec 2, 2026; owner yes**) | `email_template` (+ 27 seed rows, RLS, `{client_name}` check); `notification.email_attempts`. *(Smaller than first planned: `email_template_key` and the pending index dropped; `audit_log`, the `system_setting` rows and `public-assets` moved to their first user, see below and decision 55)* | Day 1 |
 | 19a | `20261205000000_v2_applicant_consent.sql` (**written Dec 2, 2026; owner yes**) | enum `consent_kind`; `consent_record` (RLS); `user_account.talent_pool_opt_in` (default false, no backfill); `handle_confirmed_auth_user()` replaced (also writes the 3 sign-up consent rows; triggers unchanged) | Day 2 (41, 42, 49 Part B) |
 | 19b | `20261205005000_v2_applicant_photo.sql` (**written Dec 2, 2026; owner yes**) | `applicant.photo_path`, `applicant.photo_updated_at` (checks: path format, set together); new private bucket `photos` (2 MB, jpeg/png) | Day 2 (48) |
@@ -917,7 +922,7 @@ Each day = one or more tasks (plan → approval → build → tests → lint →
 | Day | Build | Migration applied (after yes) |
 |---|---|---|
 | 1 | **Foundations**: 60 full width; 61 shell part (bottom tab bar, sheet variant of ConfirmDialog, `100dvh`); 49 shared `useConfirmedSubmit` + `DeclarationDialog` and the confirm on every existing form; 55 core (outbox in `notify()`, Gmail SMTP mailer via nodemailer (A7), worker, footer, templates seeded) | #18 |
-| 2 | 41 + 42 sign-up wizard, OTP, consent evidence (**built Dec 2, 2026**, with 49 Part B); 48 profile photo (**built Dec 2, 2026**); 46 PSGC address (data files + geo API + form; **built Dec 2, 2026**) | #19a, #19b, #19c (written), #19d |
+| 2 | 41 + 42 sign-up wizard, OTP, consent evidence (**built Dec 2, 2026**, with 49 Part B); 48 profile photo (**built Dec 2, 2026**); 46 PSGC address (data files + geo API + form; **built Dec 2, 2026**) | #19a, #19b, #19c (written); #19d was written on Days 5–6 |
 | 3 | 50 skills bank (+ MAT-06 mapping, import; **Part A built Dec 2, 2026**, MAT-06 with 44); 51 job roles + templates + past postings; settings page shell (tabs) (**built Dec 2, 2026**) | #20a, #20b (written), #20c |
 | 4 | 47 vacancy cities + RANK-01 location + applicant job filters (**built Dec 2, 2026**); 52 reapply rules (RANK-06, settings tab, vacancy fields, early reapply) (**built Dec 2, 2026**) | #20c, #20d (written), #20e |
 | 5 | 43 svc multi-format extraction (EXT-05 OCR, EXT-06 DOCX) + capture check screen (**built Dec 3, 2026**; OCR did not slip) (OCR moves to Day 9 morning if the Tesseract setup slips, A24); 45 svc work-history extraction (EXT-07) (**built Dec 3, 2026**) | — |
@@ -929,7 +934,7 @@ Each day = one or more tasks (plan → approval → build → tests → lint →
 
 Day 8 is overfull and Days 1–7 are tight (≈ 27.5 developer-days of work in 8 days; §4 Risk 1). **Cut line accepted (A24, Dec 2, 2026):** build the **simplest version** of 57 (CSV only, no saved reports, no PDF export; `saved_report` removed from #21), 58 (phone "Move to" + desktop drag, no Undo window on dialog moves), 59 (data only; **#22 stays as listed**, confirmed A33: enum, `company_user`, `company.requires_client_approval`, the `job_vacancy.client_approval_*` columns and the publish guard; the default `false` means no behaviour change until the client UI exists), and move 43's OCR to Day 9 morning if Tesseract setup slips.
 
-## C. Open questions (all answered Dec 2, 2026: §0 A5–A32)
+## C. Open questions (1–28 answered Dec 2, 2026: §0 A5–A32; 29–36 open, from the Dec 5 audit)
 
 1. **Calendar account**: one agency Google account connected in Settings (p8, "hr.interviews@…", interviewer added as a guest) or each HR's own calendar (decision text "HR's calendar")? *Proposed: one agency account.* **→ Answered: A5.**
 2. Is the agency on **Google Workspace** (Internal OAuth app) or consumer Gmail (Testing mode, 7-day tokens, or app verification)? **→ Answered: A6.**
@@ -959,3 +964,11 @@ Day 8 is overfull and Days 1–7 are tight (≈ 27.5 developer-days of work in 8
 26. **Confirm exceptions** (49): Mark all read, filters, search, Save draft — no confirm? *Proposed: confirm only actions that send or change data for someone else or submit a form; Save draft and Mark all read excluded.* **→ Answered: A30.**
 27. **New DFD stores**: put the skills bank, templates and saved reports inside D3 / D12, or add D13 Skills Bank and D14 Reports? **→ Answered: A31.**
 28. **Default section weights** (54): A 30 / B 30 / C 40 (p10, the worked example) as the backfill? **→ Answered: A32.**
+29. **53 / 55 email wording** (audit M8): 53's schedule page and 55's template editor plan merge fields `{applicant_name} {job_title} {date} {time} {interviewer} {meeting_link}` and a template select, but the built templates only wrap the in-app notice (`{title} {message} {first_name} {link}`; owner: no vars column, the JS `TEMPLATES` are the one source of wording). Keep the wrapper and show the composed notice as read-only text, or add per-type merge fields? *Decide in 53's plan.*
+30. **53 `.ics` attachment**: the worker sends notification rows, which do not point at an interview. Look the interview up by `application_id` + type at send time, or store the event id on the notification? *Decide in 53's plan.*
+31. **54 rating reuse after an item is added**: WSM-03 reuse today refuses (422) a source interview that lacks a rating of an active item; once HR adds an item, every older interview lacks it. Reuse the source's own items (the plan's "WSM-03 unchanged"), so the 422 rule changes? *Decide in 54's plan.*
+32. **54 default weights vs templates**: the competency profile's default section weights are "copied into new vacancies", but 51's templates and past-posting copies also carry weights. Order: template / past posting first, else the profile default? *Decide in 54's plan.*
+33. **54 who edits, and `audit_log` order**: A14 says HR and admin; PRD FR-ADM-04, TRD and APP_FLOW still say admin only (A14 is assumed to win). `audit_log` (#20e rest) is also needed by 55's templates tab: whichever of 54 / 55 remainder is built first adds it. *Confirm in 54's plan.*
+34. **57 report definitions**: Prospect pool grouped by the job role of the **last** application's vacancy (A15) or the **source** application's vacancy (57 text)? Vacancies made before 51 have no job role: a "No job role" group? The City filter: the vacancy's deployment cities or the applicant's city? *Decide in 57's plan.*
+35. **58 board moves**: the status machine now has system-only moves (`waiting_pool` / `shortlisted` → `below_threshold`, recompute, decision 44). The board's move table must refuse them, so its test cannot simply mirror `MOVES`. *Confirm in 58's plan.*
+36. **59 migration name and a client login**: #17 `20261204000000_v2_enum_values.sql` sorts before the written files and must be renamed (after `20261206012000`, before #22). And until the client UI exists, what does a `client` login see (`STAFF_ROLES` and the web redirect know only admin / hr / applicant)? *Decide in 59's plan.*

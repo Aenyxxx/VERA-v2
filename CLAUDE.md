@@ -5,11 +5,13 @@ VERA (Virtual Employment and Recruitment Assistant) is a thesis recruitment syst
 ## Read before coding
 | Need | File |
 |---|---|
+| **v2 scope:** decisions 41–61, owner answers A1–A35, migrations plan, build order | `docs/V2_PANEL_CHANGES.md` |
+| Current state, applied migrations, owner to-dos, next step | `docs/HANDOFF.md` (top section) |
 | What to build, business rules, requirement IDs | `docs/PRD.md` |
 | Architecture, folder structure, conventions, endpoints, env | `docs/TRD.md` |
 | Tables, enums, key SQL patterns | `docs/DATABASE_SCHEMA.md` + `supabase/migrations/` |
 | Screens, routes, flows, state machines | `docs/APP_FLOW.md` |
-| What to do next: solo sprint slices S1–S18, demo script, deferred list | `docs/ROADMAP.md` |
+| v1 sprint slices S1–S18, demo script, deferred list (v1 record; v2 follows V2_PANEL_CHANGES) | `docs/ROADMAP.md` |
 | SBERT + cosine matching, WSM scoring, `VERA-ALGO` markers | `docs/ALGORITHM.md` (+ generated `docs/ALGORITHM_INDEX.md`) |
 | How screens look (tokens, components, page → mockup map) | `docs/UI_GUIDELINES.md` + `docs/DESIGN.md` |
 | Acceptance tests per requirement | `docs/test-cases.md` |
@@ -46,11 +48,11 @@ Developer machine is **Windows**: use cross-platform scripts (`scripts/run-py.mj
 2. **Scores:** matching 0–100 from svc; interview = two-level Weighted Sum Model (WSM-01) over the Competency Profile (3 sections, 15 items, each rated 1–5; section weights per vacancy): Sₛ = (mean rating of section s − 1) / 4 × 100;  I = Σ wₛ · Sₛ / 100, Σ wₛ = 100; final = (matching + interview) ÷ 2; passed = final ≥ passing score. First-time = skills only; experienced = 50/50 skills/experience.
 3. **Shortlist** = 2 × slots per applicant type, refreshed by `domain/shortlist.js` under a vacancy row lock. Locked slots (`verification_started_at`) are never displaced.
 4. **Applicants never see the client company.** Applicant vacancy endpoints must not return company fields.
-5. **One current resume** per applicant; replacement allowed (not while a job offer or invitation is pending); the new resume starts unverified. **Every confirmed save is a data version** (profile, employment history, review of extracted data, resume replace; decision 44, `domain/dataVersions.js`). While an application is `waiting_pool` / `shortlisted`, a version whose skills or work history changed **recomputes its matching** (svc before the transaction; locked slots keep their place), and a new file becomes `application.resume_id`; **from the interview on**, the application keeps its resume and score (screening, interviews and evaluations read `application.resume_id`). Matching runs from the stored `applicant_data_version.match_sections` (unedited data = the `resume_extraction` text, byte for byte), never by re-sending the file.
+5. **One current resume** per applicant; replacement allowed (not while a job offer or invitation is pending); the new resume starts unverified. **Every confirmed save is a data version** (profile, employment history, review of extracted data, resume replace; decision 44, `domain/dataVersions.js`). While an application is `waiting_pool` / `shortlisted`, a version whose skills or work history changed **recomputes its matching** (svc before the transaction; locked slots keep their place), and a new file becomes `application.resume_id`; **from the interview on**, the application keeps its resume and score (screening, interviews and evaluations read `application.resume_id`). Matching runs from the stored `applicant_data_version.match_sections` (unedited data = the `resume_extraction` text, byte for byte), never by re-sending the file. **While a job offer or invitation is pending**, a save that would change the matching input (skills, work-history job content) is refused with 409, like a resume replace (audit M2(a), Dec 5, 2026); profile edits, reasons for leaving and gap notes stay allowed.
 6. **Browser never reads app tables.** RLS is on with no policies; only the API (server connection) touches data. Only the publishable key goes to the web app.
 7. **Every multi-step write** uses `withTransaction(actorId, fn)` (sets `vera.actor_id` for the status-history trigger). Call the svc **before** opening the transaction.
 8. **Schema changes** = new file in `supabase/migrations/` + update `docs/DATABASE_SCHEMA.md`. Never edit an applied migration.
-9. **Security:** parameterized SQL only; validate input with zod; role check on every route; no secrets or PII (names, emails, resume text) in logs or commits; files are PDF ≤ 10 MB in private buckets with short signed URLs.
+9. **Security:** parameterized SQL only; validate input with zod; role check on every route; no secrets or PII (names, emails, resume text) in logs or commits; files live in private buckets with short signed URLs and are checked by magic bytes: resumes PDF / DOCX / JPG / PNG ≤ 10 MB (decision 43), supporting documents PDF ≤ 10 MB, profile photos JPG / PNG ≤ 2 MB (decision 48).
 10. **Deadlines** come from `system_setting` (`response_deadline_days`, default 3), not hard-coded.
 11. **Algorithm code is highlighted for the thesis defense.** Every matching/scoring step lives inside a `VERA-ALGO[ID] BEGIN … END` block whose ID is in the `docs/ALGORITHM.md` registry; the line after BEGIN states the formula. Keep markers when moving code, never put unrelated code inside a block, run `pnpm algo:check` after any change, and update ALGORITHM.md §4–§6 + tests whenever a formula or parameter changes. Keep this code simple, readable, and commented — the panel will read it.
 12. **UI** follows `docs/UI_GUIDELINES.md` (tokens from `docs/DESIGN.md`). Where the mockups and the PRD disagree, the PRD wins (UI_GUIDELINES §9).
@@ -61,23 +63,24 @@ Developer machine is **Windows**: use cross-platform scripts (`scripts/run-py.mj
 - Files: components `PascalCase.jsx`, others `camelCase.js`, folders lowercase-kebab.
 - Commits: conventional + IDs, e.g. `feat(screening): P5.2 lock slot on first verification (FR-SCR-03)`.
 
-## Sprint mode (solo, Oct 7–13, 2026)
-- One developer, one Claude account. Work is organized in **slices** `S1`–`S18` in `docs/ROADMAP.md` §4; each slice is built end to end (SQL/API/screen/tests) in one conversation.
-- Build the **simplest version that satisfies `docs/FINAL_DESIGN_DECISIONS.md` and the current `docs/DEFENSE_DEMO_CHECKLIST.md`** (ROADMAP §5 is superseded). Items marked *(simplified)* override longer PRD wording.
-- **Never build anything listed in ROADMAP §6 (deferred)**, even if it looks small. Mention it in your summary instead.
-- Keep context small: read only the docs sections the slice references; don't scan the whole repo.
+## v2 build mode (post-defense, from Dec 2, 2026)
+- One developer, one Claude account. v1 = tag `v1-defense` (github.com/Aenyxxx/VERA, never changed). v2 work is organized by **decision** (41–61) in `docs/V2_PANEL_CHANGES.md` (§2 decisions, §0 owner answers, §A migrations, §B build order); one decision (or part) per task, plan first.
+- **Scope = V2_PANEL_CHANGES.** Where it decides something, it supersedes ROADMAP §6 (deferred): e.g. the 6-digit code (41), emails (55), the Settings page (51), the competency profile UI (54) and Reports (57) are in v2 scope. Anything neither in V2_PANEL_CHANGES nor already built stays out; mention it in your summary instead.
+- Build the **simplest version** that satisfies the decision, its owner answers and the cut line (A24). Every DB change needs the owner's yes on its exact list before a migration is written (V2 header rule).
+- Keep context small: read only the docs sections the decision references; don't scan the whole repo.
 - Prefer plain, readable code over abstractions. The algorithm rules (rule 11) still apply in full.
+- *v1 sprint mode (Oct 7–13, 2026; slices S1–S18 in ROADMAP §4, ROADMAP §6 deferred list) is the record of the defense build.*
 
 ## Workflow for every task
-1. Read the task in `docs/ROADMAP.md` and the referenced PRD/TRD sections.
+1. Read the decision in `docs/V2_PANEL_CHANGES.md` (v1 tasks: `docs/ROADMAP.md`) and the referenced PRD/TRD sections.
 2. **Propose a plan** (files to add/change, tests) and wait for approval.
 3. Implement in small steps; keep unrelated files untouched.
 4. Add/update tests; run `pnpm test` and `pnpm lint`.
-5. Add a line under **Unreleased** in `CHANGELOG.md`; tick the task in `docs/ROADMAP.md`.
+5. Add lines under **v2 (post-defense)** in `CHANGELOG.md`; set the decision's **Status** in V2_PANEL_CHANGES and add its FINAL_DESIGN_DECISIONS row (A35); update HANDOFF's top section.
 6. If the docs conflict or a rule is missing, **stop and ask**. Do not invent business rules; write the answer into the PRD afterwards.
 
 ## Known gotchas
 - svc downloads the SBERT model on first start if `app/matchers/model/` is empty; preload happens in the FastAPI lifespan.
-- Resumes must be text-based English PDFs (no OCR). The svc returns 400 with a readable message otherwise; surface it in the UI.
+- Resumes are English **PDF, DOCX, JPG or PNG** (decision 43). Text PDFs are read as before; images and scanned PDF pages go through OCR (Tesseract 5, `TESSERACT_CMD`, must be installed on every machine that runs the svc). Unreadable files, `.doc`, non-English text or a missing Tesseract → svc 400 with a readable message; surface it in the UI.
 - Supabase email sign-up creates `user_account` only after the OTP is verified (DB trigger). Google and admin-created users are confirmed immediately.
 - Open decisions D1–D4 in `docs/PRD.md` §9 have defaults; do not change them without the team's confirmation.
