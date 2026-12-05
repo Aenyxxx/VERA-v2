@@ -34,6 +34,7 @@ import { reapplyRulesRouter } from "./modules/reapply-rules/reapply-rules.routes
 import { adminRankingRouter } from "./modules/ranking/ranking.routes.js";
 import { adminRematchRouter, applicantOffersRouter } from "./modules/rematch/rematch.routes.js";
 import { resumesRouter } from "./modules/resumes/resumes.routes.js";
+import { scoreSheetRouter } from "./modules/score-sheet/score-sheet.routes.js";
 import { screeningRouter } from "./modules/screening/screening.routes.js";
 import { skillCategoriesRouter, skillsRouter } from "./modules/skills/skills.routes.js";
 import { templatesRouter } from "./modules/templates/templates.routes.js";
@@ -99,5 +100,6 @@ admin.use(dataVersionsRouter); // decision 44: /applications/:id/history[/resume
 admin.use(adminInterviewsRouter); // /interviewers, /interviews (S13)
 admin.use(evaluationsRouter); // /applications/:id/evaluation[/reuse] (S14)
 admin.use(endorsementsRouter); // /endorsements, /endorsement-items/:id/outcome, /advance, /training-failed (S16, decision 37C)
+admin.use(scoreSheetRouter); // decision 56: /applications/:id/score-sheet[.pdf] (HR and admin only, A16; applicants 403)
 admin.use(adminRematchRouter); // /pool (S17; manual rematch removed 39-2; account control moved to /applicants, 39-4)
 routes.use("/admin", admin);

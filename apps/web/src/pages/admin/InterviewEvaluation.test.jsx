@@ -319,6 +319,37 @@ describe("Interview Assessment evaluation page", () => {
     expect(document.querySelector('[data-slot="photo-disc"]')).toHaveAttribute("aria-hidden", "true");
   });
 
+  it("decision 56: a saved (or reused) evaluation offers its Score sheet", async () => {
+    data = page({
+      application: { ...page().application, status: "did_not_pass" },
+      canEvaluate: false,
+      blockedReason: "This application already has an evaluation.",
+      evaluation: {
+        ratings: ITEMS.map((item, i) => ({ competencyId: item.competencyId, rating: WORKED[i] })),
+        sectionScores: { A: 83.33, B: 75, C: 75 },
+        interviewScore: 77.5,
+        overallRating: 4,
+        matchingScore: 79.31,
+        finalScore: 78.41,
+        passingScore: 80,
+        passed: false,
+        computedAt: "2026-10-10T05:00:00.000Z",
+        reused: false,
+        source: null,
+      },
+    });
+    renderPage();
+    const link = await screen.findByRole("link", { name: "Score sheet" });
+    expect(link).toHaveAttribute("href", "/admin/interviews/v1/a1/score-sheet");
+  });
+
+  it("decision 56: before the evaluation is saved there is no Score sheet button", async () => {
+    renderPage();
+    expect(await screen.findByRole("heading", { name: "Interview Assessment" })).toBeInTheDocument();
+    expect(saveButton()).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Score sheet" })).not.toBeInTheDocument();
+  });
+
   it("an unknown application shows the not-found state with a way back", async () => {
     api.get.mockRejectedValue(new ApiError(404, "NOT_FOUND", "Application not found."));
     renderPage();

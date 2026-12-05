@@ -100,6 +100,15 @@ v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`
   - ERD: entity `email_template`, attribute `notification.email_attempts`.
 
 ### Added
+- Decision 56 (v2, Dec 6, 2026): **Competency score sheet** (panel p11; A16 internal, A22). No migration.
+  - **API `modules/score-sheet`:** `GET /api/admin/applications/:id/score-sheet` (page data) and `…/score-sheet.pdf` (pdf-lib, never stored, `no-store`); admin area only (applicants 403); 409 without an evaluation.
+  - **Source version (owner, audit M8):** the latest data version at or before the application's first interview (reused ratings: the evaluation); none that old → v1 "(recorded after the interview)"; none at all → the live rows.
+  - **Stored scores only:** `final_evaluation` matching / interview / final and `section_scores`, the vacancy's weights; "Avg" = the 1-dp mean of the shown ratings (display only). The WSM-01 identity of the shown values is pinned by tests (77.50, 80.00, 83.33, 76.67).
+  - **Ratings** with their own wording (`competency_label`); reused ratings from the original interview, with a note.
+  - `packet.js` exports `safeText`, `wrap`, `drawPhoto`, `filePart` (no logic change; `packet.test.js` unchanged, 33 passed): WinAnsi text, "?" for anything else.
+  - **Web:** `pages/admin/ScoreSheet.jsx` (no admin layout; Sheet contents; Download PDF, Print, Open evaluation; Edit ratings only before an evaluation exists, owner), the Ranking **Score sheet** link, the evaluation page button.
+  - Tests: api `scoreSheet.test.js` (26); web `ScoreSheet.test.jsx` (12), `RankingTab.test.jsx` +1 (its harness now wraps the tab in a `MemoryRouter`, assertions unchanged), `InterviewEvaluation.test.jsx` +2. Suites: api 1,715 / 91, web 685 / 63, svc 245; algo 37 / 27.
+  - Docs: V2 §56, FINAL_DESIGN_DECISIONS row 56, PRD FR-INT-06 and §8, TRD §3.3 / §6.3, APP_FLOW §1.3 / §4.3, USER_GUIDE §2.2 / §4.20a, UI_REDESIGN §4 / §5, test-cases TC-165 to TC-172, HANDOFF.
 - Decision 55 remainder (v2, Dec 6, 2026): **Email templates** and **Email log** in System Settings (A14 HR and admin; A20; Q29). No migration; the templates API writes `audit_log` (file 14).
   - **Email templates** (`?tab=email-templates`):
     - one row per applicant email type (27), with **Edit** and **Turn off** / **Turn on** (asks first; Off = the pending emails of that type are not sent, and the toast gives the count);

@@ -1,13 +1,14 @@
 import { APPLICANT_TYPE_LABELS, APPLICATION_STATUS, PACKET_STATUSES, successProbabilityFor } from "@vera/shared";
-import { BarChart3, Send } from "lucide-react";
+import { BarChart3, FileText, Send } from "lucide-react";
 import { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 
 import { DataTable } from "@/components/shared/DataTable";
 import { PhotoDisc } from "@/components/shared/PhotoDisc";
 import { ScoreBar } from "@/components/shared/ScoreBar";
 import { ScoreChip } from "@/components/shared/ScoreChip";
 import { StatusBadge } from "@/components/shared/StatusBadge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 
 import { useRanking } from "./api";
@@ -121,6 +122,22 @@ export function RankingTab({ vacancyId }) {
           <BarChart3 aria-hidden="true" />
           Breakdown
         </Button>
+      ),
+    },
+    {
+      // Decision 56: the internal competency score sheet of every evaluated row (every Ranking row is evaluated).
+      id: "scoreSheet",
+      header: () => <span className="sr-only">Score sheet</span>,
+      enableSorting: false,
+      cell: ({ row }) => (
+        <Link
+          to={`/admin/interviews/${vacancyId}/${row.original.applicationId}/score-sheet`}
+          aria-label={`Score sheet for ${row.original.applicantName}`}
+          className={buttonVariants({ variant: "secondary", size: "sm" })}
+        >
+          <FileText aria-hidden="true" />
+          Score sheet
+        </Link>
       ),
     },
     {

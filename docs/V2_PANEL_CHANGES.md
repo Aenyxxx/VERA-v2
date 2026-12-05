@@ -1,6 +1,6 @@
 # VERA v2 — Panel feedback changes (decisions 41–61)
 
-> Plan for the post-defense build. Status (Dec 6, 2026): **41–55, 60 and the 61 shell are built** (each decision's **Status** line; HANDOFF top section); 56–59 and 61 remainder are open. The owner's answers A1–A35 are in §0 (Dec 2, 2026); new open questions Q29–Q36 are in §C. Repo `VERA-v2`, branch `master`; v1 = tag `v1-defense` in github.com/Aenyxxx/VERA (never changed).
+> Plan for the post-defense build. Status (Dec 6, 2026): **41–56, 60 and the 61 shell are built** (each decision's **Status** line; HANDOFF top section); 57–59 and 61 remainder are open. The owner's answers A1–A35 are in §0 (Dec 2, 2026); new open questions Q29–Q36 are in §C. Repo `VERA-v2`, branch `master`; v1 = tag `v1-defense` in github.com/Aenyxxx/VERA (never changed).
 > Sources: `docs/design/v2/panel-feedback-mockups.pdf` (pages p1–p15) and `docs/design/v2/schedule-interview.png`; current code read on Dec 2, 2026 (`master` = `5070e52`).
 > Rules: CLAUDE.md wins over older docs; ROADMAP §5 is superseded. Every DB change below is a **proposal**: nothing is written to `supabase/migrations/` until the owner answers yes to its exact table.column / bucket / setting list (session rule 4). FINAL_DESIGN_DECISIONS rows 41–61 are added **one by one, in the same task that builds each decision**, not ahead of the build (A35).
 > Baseline suites at the start (v1): svc **151**, web **377** (39 files), api **821** (49 files). Now (Dec 5, after `1d61cd8`): svc **245**, web **604** (58 files), api **1,396** (78 files).
@@ -760,6 +760,20 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 
 ### 56 — Score sheet with photo, work experience and reason for leaving; PDF and print (p11)
 
+**Status: built (Dec 6, 2026), one stage; no migration** (core diffs reviewed in `private-notes/56-batch1.diff`, `56-batch2.diff`).
+- **API** `modules/score-sheet/`:
+  - `GET /api/admin/applications/:id/score-sheet` (the page's data) and `…/score-sheet.pdf` (pdf-lib, never stored, `Cache-Control: no-store`, `<Last>_<First>_<Job>_ScoreSheet.pdf`);
+  - admin area only (HR and admin; applicants 403); 409 "This application has no evaluation yet."; any status otherwise (a record, like the Ranking).
+- **Version (owner, audit M8):**
+  - cutoff = this application's first interview (`min(interview_schedule.created_at)`), else (reused ratings, an accepted rematch offer) `final_evaluation.computed_at`;
+  - the latest version at or before it; none that old → v1, printed **"Version 1 (recorded after the interview)"** ("… after the evaluation"); no version at all → the live rows, "Current data (no data version on file)";
+  - name and mobile from that version's profile, the email from the account; total experience counted to the cutoff month.
+- **Scores (A22):** only the stored ones: `final_evaluation` matching / interview / final and `section_scores` (stored by evaluate, reuse and the rematch accept), the vacancy's weights. "Avg" = the 1-dp mean of the shown ratings (display only, no VERA-ALGO block). Tests prove Σ w · S / 100 of the shown values = the stored interview (worked example 77.50, Juan 80.00 / 83.33, reuse 76.67).
+- **Ratings:** the ratings source's own rows with `competency_label` (decision 54), by section in item order; reused ratings show the original interview's rows and "Ratings reused from the {job} ({client}) interview of {date} (WSM-03); interview score weighted for this vacancy."
+- **PDF text:** the packet's `safeText`, `wrap`, `drawPhoto`, `filePart` (now exported, no logic change): WinAnsi only, so "Peña" prints as it is and a character outside WinAnsi prints "?"; a missing photo never blocks.
+- **Web:** `/admin/interviews/:vacancyId/:applicationId/score-sheet` without the admin layout (Print shows only the sheet); the sheet + **Sheet contents** checklist from `xl` (one column on phones); **Download PDF**, **Print**, **Open evaluation**. Sheet no. = `CS-` + the first 8 hex digits of the application id.
+- **Owner answers (Dec 6, 2026):** evaluations are final, so **Edit ratings** shows only on the "No evaluation yet" state while the interview can be rated; entry points = a **Score sheet** link on every Ranking row and the evaluation page header (Interview Assessment lists open interviews only); section headers print the vacancy weight (as p11).
+
 **Current state**: no score sheet; `features/ranking/ScoreBreakdownDialog.jsx:71` (screen only); packet `packet.js:60,112` (client cover, decision 25: no section scores/weights); printable endorsement list `pages/admin/EndorsementPrint.jsx` (browser print).
 
 **Changes**
@@ -912,7 +926,7 @@ New dependencies to approve: `pytesseract`, `Pillow`, `python-docx` (svc) · `@d
 | 53 Google Calendar + Meet + settings — **built (Dec 5, 2026)** | L | yes (`20261206013000_v2_interviews.sql`) | 55, 49 |
 | 54 Editable competency profile — **built (Dec 5, 2026)** | M | yes (`20261206014000_v2_competency_profile.sql`) | 49 |
 | 55 Applicant emails, templates, log — **built** (core Dec 2, remainder Dec 6, 2026; HTML email and Retry not built, owner) | L | yes (#18 written) | — |
-| 56 Score sheet PDF/print | M | no | 44, 45, 48, 54 |
+| 56 Score sheet PDF/print — **built (Dec 6, 2026)** | M | no | 44, 45, 48, 54 |
 | 57 Reports builder + CSV export (A24) | L | no (`saved_report` cut, A24) | 47, 51 |
 | 58 Application board | L | no | 49, 53, 55 |
 | 59 Client accounts (data only) | M | yes | — |

@@ -6,6 +6,7 @@ import { notifyMessageDefault } from "@vera/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/apiClient", async (importOriginal) => ({
@@ -41,7 +42,9 @@ function renderTab() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
-      <RankingTab vacancyId="v1" />
+      <MemoryRouter>
+        <RankingTab vacancyId="v1" />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -256,6 +259,20 @@ describe("Final ranking tab", () => {
     ]);
     expect(within(await rowOf("Dan Uy")).queryByRole("button", { name: /endorsement packet/ })).toBeNull(); // did not pass
     expect(within(await rowOf("Fe Go")).queryByRole("button", { name: /endorsement packet/ })).toBeNull(); // standby
+  });
+
+  it("decision 56: every ranked (evaluated) row links to its score sheet, did_not_pass and reused included", async () => {
+    renderTab();
+    await rowOf("Ben Reyes");
+    const links = screen.getAllByRole("link", { name: /^Score sheet for / });
+    expect(links.map((l) => [l.getAttribute("aria-label"), l.getAttribute("href")])).toEqual([
+      ["Score sheet for Ben Reyes", "/admin/interviews/v1/b/score-sheet"],
+      ["Score sheet for Ana Cruz", "/admin/interviews/v1/a/score-sheet"],
+      ["Score sheet for Cora Lim", "/admin/interviews/v1/c/score-sheet"], // reused ratings
+      ["Score sheet for Dan Uy", "/admin/interviews/v1/d/score-sheet"], // did not pass
+      ["Score sheet for Eva Sy", "/admin/interviews/v1/e/score-sheet"],
+    ]);
+    expect(within(await rowOf("Dan Uy")).getByRole("link", { name: "Score sheet for Dan Uy" })).toHaveTextContent("Score sheet");
   });
 
   it("decision 33: Download saves the PDF from the route by application; an error is toasted", async () => {

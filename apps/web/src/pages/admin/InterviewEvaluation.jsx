@@ -1,9 +1,9 @@
-import { AlertCircle, ArrowLeft } from "lucide-react";
+import { AlertCircle, ArrowLeft, FileText } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 
 import { EmptyState } from "@/components/shared/EmptyState";
 import { PageHeader } from "@/components/shared/PageHeader";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useEvaluation } from "@/features/evaluations/api";
 import { EvaluationForm } from "@/features/evaluations/EvaluationForm";
@@ -54,6 +54,15 @@ export default function InterviewEvaluation() {
       <PageHeader
         title="Interview Assessment"
         description={`${data.application.applicantName} · ${data.vacancy.jobTitle} · ${data.vacancy.companyName}`}
+        actions={
+          // Decision 56: the internal score sheet once the evaluation is saved (or reused)
+          data.evaluation && (
+            <Link to={`/admin/interviews/${vacancyId}/${applicationId}/score-sheet`} className={buttonVariants({ variant: "secondary" })}>
+              <FileText aria-hidden="true" />
+              Score sheet
+            </Link>
+          )
+        }
       />
       <EvaluationForm data={data} />
     </>

@@ -19,8 +19,11 @@ import { conflict } from "../../lib/errors.js";
 const manilaDate = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Manila", month: "short", day: "numeric", year: "numeric" });
 const score = (value) => Number(value).toFixed(2);
 
-/** "Dela Cruz" → "Dela-Cruz", "Peña" → "Pena"; only A–Z, a–z, 0–9 and "-" stay. */
-function filePart(text) {
+/**
+ * "Dela Cruz" → "Dela-Cruz", "Peña" → "Pena"; only A–Z, a–z, 0–9 and "-" stay. Also the score sheet's file name
+ * (decision 56).
+ */
+export function filePart(text) {
   const plain = String(text ?? "")
     .normalize("NFD")
     .replace(/[̀-ͯ]/g, "")
@@ -77,8 +80,12 @@ export function coverLines(content) {
   return lines;
 }
 
-/** Text the standard PDF font cannot encode is replaced, character by character, with "?". */
-function safeText(font, text) {
+/**
+ * Text the standard PDF font cannot encode is replaced, character by character, with "?". pdf-lib's standard fonts
+ * encode WinAnsi only: "Peña" stays as it is (ñ is in WinAnsi), "Nguyễn" becomes "Nguy?n". Also used by the score sheet
+ * (decision 56).
+ */
+export function safeText(font, text) {
   return [...text]
     .map((ch) => {
       try {
@@ -91,8 +98,8 @@ function safeText(font, text) {
     .join("");
 }
 
-/** Greedy word wrap to the page width. */
-function wrap(font, text, size, width) {
+/** Greedy word wrap to the page width (also the score sheet, decision 56). */
+export function wrap(font, text, size, width) {
   const out = [];
   let line = "";
   for (const word of text.split(" ")) {
@@ -110,8 +117,11 @@ function wrap(font, text, size, width) {
 
 const PHOTO_BOX = 96; // pt (about 3.4 cm), top-right of the cover
 
-/** Decision 48: the photo drawn top-right, scaled into the box; an unreadable image is skipped (no photo, no error). */
-async function drawPhoto(doc, page, photo, { top, right }) {
+/**
+ * Decision 48: the photo drawn top-right, scaled into the box; an unreadable image is skipped (no photo, no error).
+ * Also the score sheet (decision 56).
+ */
+export async function drawPhoto(doc, page, photo, { top, right }) {
   if (!photo) return null;
   let image;
   try {

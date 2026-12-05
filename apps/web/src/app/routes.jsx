@@ -27,6 +27,7 @@ import Screening from "@/pages/admin/Screening";
 import Reports from "@/pages/admin/Reports";
 import ResumeHistory from "@/pages/admin/ResumeHistory";
 import ScheduleInterview from "@/pages/admin/ScheduleInterview";
+import ScoreSheet from "@/pages/admin/ScoreSheet";
 import ScreeningVacancy from "@/pages/admin/ScreeningVacancy";
 import Settings from "@/pages/admin/Settings";
 import SkillsBank from "@/pages/admin/SkillsBank";
@@ -130,6 +131,8 @@ export const routes = [
           },
           // S16: the printable endorsement has no admin layout, so Print → Save as PDF shows only the document.
           { path: "/admin/endorsements/:vacancyId/print/:endorsementId", element: <EndorsementPrint /> },
+          // Decision 56 (p11): the competency score sheet, also without the admin layout (Print shows only the sheet).
+          { path: "/admin/interviews/:vacancyId/:applicationId/score-sheet", element: <ScoreSheet /> },
         ],
       },
     ],

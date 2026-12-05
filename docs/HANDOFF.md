@@ -8,7 +8,13 @@ Short, factual status for the next session. Rules and conventions: `CLAUDE.md`. 
 
 1. **Repo state.** Repo **VERA-v2**, branch `master`. **v1** = tag **`v1-defense`** in github.com/Aenyxxx/VERA (points at `f119a32`; never changed). Working tree clean after each commit; the owner commits and pushes.
 2. **Built and committed** (newest first; details: each decision's **Status** in `docs/V2_PANEL_CHANGES.md` and FINAL_DESIGN_DECISIONS rows 41–61):
-   - **55 remainder, built, NOT committed yet (Dec 6, 2026; no migration; core diff reviewed in `private-notes/55r-batch1.diff`):**
+   - **56, built, NOT committed yet (Dec 6, 2026; no migration; core diffs reviewed in `private-notes/56-batch1.diff`, `56-batch2.diff`):**
+     - the **Competency score sheet** (p11): `GET /api/admin/applications/:id/score-sheet` + `.pdf` (pdf-lib, never stored; HR and admin only);
+     - the page `/admin/interviews/:vacancyId/:applicationId/score-sheet` (no admin layout; Sheet contents; Download PDF, Print); links on every Ranking row and the evaluation page header;
+     - stored scores only (2 dp); work experience from the data version at the first interview (audit M8; none that old → v1 "recorded after the interview");
+     - owner answers: Edit ratings only before an evaluation exists; no Interview Assessment link; section weights printed;
+     - tests and every doc (V2 §56, FINAL_DESIGN_DECISIONS row 56, PRD FR-INT-06, TRD §3.3 / §6.3, APP_FLOW §1.3 / §4.3, USER_GUIDE §4.20a, UI_REDESIGN §4 / §5, test-cases TC-165 to TC-172, CHANGELOG).
+   - `6aecc44` **55 remainder (Dec 6, 2026; no migration; core diff reviewed in `private-notes/55r-batch1.diff`):**
      - System Settings → **Email templates** (edit / preview / Reset to default / Turn off with the pending count; `audit_log` area `email_template`);
      - **Email log** (filters in the URL, Philippine dates, paging, Export CSV without the Email column);
      - Email log links from the review sheet and the Schedule interview page;
@@ -34,8 +40,8 @@ Short, factual status for the next session. Rules and conventions: `CLAUDE.md`. 
    - `eb596f0` **55 core** (applicant email outbox over Gmail SMTP; migration `20261204010000`).
    - `0fc8e25` **61 shell part**; `f6250e7` **49 Part A**; `d378596` **60**.
    - `015323a`, `3d027b5`, `559a153` docs: the v2 plan, mockups, owner answers A5–A35.
-   - **Not built yet:** 56, 57, 58, 59, 61 remainder. (HTML email and Retry for 55: not built, owner.)
-3. **Suites (Dec 6, after the 55 remainder):** svc **245**, web **670** (62 files), api **1,689** (90 files); `pnpm lint` clean; `pnpm algo:check` passed (**37 blocks**, 27 registered steps; 55 changes no algorithm). *(After 54 Stage B: web 651 / 60, api 1,581 / 86.)* *(After 54 Stage A: api 1,581 / 86, web 627 / 59. After 53 Stage B: svc 245, web 627 / 59, api 1,500 / 84, algo 36 / 27.)* *(After `1d61cd8`: svc 245, web 604 / 58, api 1,396 / 78; after Stage A: api 1,461 / 83, web 615 / 58.)*
+   - **Not built yet:** 57, 58, 59, 61 remainder. (HTML email and Retry for 55: not built, owner.)
+3. **Suites (Dec 6, after 56):** svc **245**, web **685** (63 files), api **1,715** (91 files); `pnpm lint` clean; `pnpm algo:check` passed (**37 blocks**, 27 registered steps; 56 changes no algorithm). *(After the 55 remainder: svc 245, web 670 / 62, api 1,689 / 90.)* *(After 54 Stage B: web 651 / 60, api 1,581 / 86.)* *(After 54 Stage A: api 1,581 / 86, web 627 / 59. After 53 Stage B: svc 245, web 627 / 59, api 1,500 / 84, algo 36 / 27.)* *(After `1d61cd8`: svc 245, web 604 / 58, api 1,396 / 78; after Stage A: api 1,461 / 83, web 615 / 58.)*
 4. **Database.** VERA-v2 still uses **the same Supabase project as v1** (v1 backup: `private-notes/backup/v1-db-2026-12-02.dump`; the fresh-start reset was run, keeping **admin@vera.test** and **hr.vera@email.test**). Applied there: v1 migrations #1–#16 (§2). **The 12 v2 migrations are written and approved. Applied status (owner verified Dec 5, 2026): 1–3 APPLIED; 4–12 (9 files) NOT applied.** The current API code needs all 12. Apply the rest **in filename order**, each followed by its verification block in `docs/DATABASE_SCHEMA.md` §7 (same order), **only after the v1 project move** (item 5):
    1. `20261204010000_v2_foundation.sql` (#18, 55 core) — **APPLIED** (verified Dec 5, 2026)
    2. `20261205000000_v2_applicant_consent.sql` (#19a, 42 / 49 Part B) — **APPLIED** (verified Dec 5, 2026)
@@ -68,7 +74,7 @@ Short, factual status for the next session. Rules and conventions: `CLAUDE.md`. 
    - The PSGC source CSV (`scripts/psgc-source/`) is git-ignored: only needed to rebuild `apps/api/data/psgc/` from a new PSA quarter (TRD §10).
    - **Check scripts for Day 9 (decision 54; listed, not edited, not run):** the evaluate POST now needs `profileVersion` (from `GET /api/admin/applications/:id/evaluation`), else 400: `check-s14.ps1` (rubric at lines 257–267; also its "15 ratings" checks at 444 / 496 and the SQL comments at 530–570), `check-s15.ps1` (275–283), `check-s16.ps1` (282–286), `check-s17.ps1` (317–325), `check-p2.ps1` (222–230). `check-s14-score.mjs` needs no change.
    - Open questions for 56–59 are in V2 §C (Q34–Q36); answer each in that decision's plan. (Q29 / Q30 answered in 53, Q31–Q33 in 54.)
-7. **Next:** commit the 55 remainder (owner); apply migrations 4–14 in filename order after the v1 project move (item 5; the Email templates writes need file 14's `audit_log`); run TC-155 to TC-164; then Day 8 (56, 57, 58, 59, 61 remainder). Plan first, one decision per task (V2 §B).
+7. **Next:** commit 56 (owner); apply migrations 4–14 in filename order after the v1 project move (item 5; the Email templates writes need file 14's `audit_log`, the score sheet reads files 11 and 14); run TC-155 to TC-172; then Day 8 (57, 58, 59, 61 remainder). Plan first, one decision per task (V2 §B).
 8. **Laptop setup needs.** These are git-ignored, so copy them by hand:
    - `apps/api/.env`, `apps/web/.env`, `apps/svc/.env`
    - `private-notes/`. It is excluded only through the PC's `.git/info/exclude`, so add `private-notes/` to the laptop's `.git/info/exclude` as well.
