@@ -80,8 +80,9 @@ describe("notification templates", () => {
     expect(message).not.toMatch(/verification|kabayan|company/i);
   });
 
-  // Forbidden words: no client company, no scores, no internal reasons, no meeting link in a notification (rule 4).
-  it("interview templates (S13) never name the company, scores, internal reasons, or the meeting link", () => {
+  // Forbidden words: no client company, no scores, no internal reasons (rule 4). Decision 53: the meeting link is in the
+  // interview notices only when the service passes it (tested below); these vars carry none.
+  it("interview templates (S13) never name the company, scores, internal reasons, or a link they were not given", () => {
     const interview = {
       jobTitle: "Store Crew",
       applicantName: "Ana Cruz",
@@ -136,10 +137,40 @@ describe("notification templates", () => {
     expect(scheduled).toEqual({
       title: "Interview scheduled: Store Crew",
       message:
-        "Your online interview for Store Crew is on Oct 12, 2026, 10:00 AM (Philippine time) (30 minutes). " +
+        "Your online interview for Store Crew is on Oct 12, 2026, 10:00 AM (Philippine time) (30 minutes) with your interviewer. " +
         "The meeting link is on your dashboard.",
     });
     expect(scheduled.message).not.toMatch(/confirm|Oct 11/i);
+  });
+
+  it("decision 53: interview_scheduled names the interviewer and carries the link (the approved wording)", () => {
+    const { message } = messageFor("interview_scheduled", {
+      jobTitle: "Store Crew",
+      scheduledAt: "2026-12-12T02:00:00.000Z",
+      durationMinutes: 30,
+      interviewerName: "Maria Santos",
+      meetingLink: "https://meet.google.com/abc-defg-hij",
+    });
+    expect(message).toBe(
+      "Your online interview for Store Crew is on Dec 12, 2026, 10:00 AM (Philippine time) (30 minutes) with Maria Santos. " +
+        "Join here: https://meet.google.com/abc-defg-hij You can also find the link on your dashboard.",
+    );
+  });
+
+  it("decision 53 (point 9): an interviewer without a name reads 'your interviewer'; no email address is ever in the notice", () => {
+    for (const interviewerName of [null, undefined, "", "   "]) {
+      for (const type of ["interview_scheduled", "interview_rescheduled"]) {
+        const { message } = messageFor(type, {
+          jobTitle: "Store Crew",
+          scheduledAt: "2026-12-12T02:00:00.000Z",
+          durationMinutes: 30,
+          interviewerName,
+          meetingLink: "https://meet.google.com/abc-defg-hij",
+        });
+        expect(message).toContain("(30 minutes) with your interviewer. Join here: https://meet.google.com/abc-defg-hij");
+        expect(message).not.toContain("@");
+      }
+    }
   });
 
   it("evaluation_did_not_pass (S14): neutral, no company, score, reason, or interview; may apply elsewhere (BR-18)", () => {
@@ -355,11 +386,18 @@ describe("notification templates", () => {
     expect(messageFor("hr_rematch_declined", vars).message).not.toMatch(/rematch again/i);
   });
 
-  it("interview_rescheduled (decision 37): the new time, the link on the dashboard, the contact line; never a confirm line", () => {
-    const vars = { jobTitle: "Store Crew", scheduledAt: "2026-10-12T02:00:00.000Z", durationMinutes: 45 };
+  it("interview_rescheduled (decisions 37, 53): the new time, the interviewer, the link, the contact line; never a confirm line", () => {
+    const vars = {
+      jobTitle: "Store Crew",
+      scheduledAt: "2026-10-12T02:00:00.000Z",
+      durationMinutes: 45,
+      interviewerName: "Maria Santos",
+      meetingLink: "https://zoom.us/j/123",
+    };
     const expected =
-      "Your online interview for Store Crew is now on Oct 12, 2026, 10:00 AM (Philippine time) (45 minutes). " +
-      "The meeting link is on your dashboard. If you can't attend at the new time, please contact Confiable Manpower.";
+      "Your online interview for Store Crew is now on Oct 12, 2026, 10:00 AM (Philippine time) (45 minutes) with Maria Santos. " +
+      "Join here: https://zoom.us/j/123 You can also find the link on your dashboard. " +
+      "If you can't attend at the new time, please contact Confiable Manpower.";
     expect(messageFor("interview_rescheduled", vars).message).toBe(expected);
     // a deadline passed by mistake is never shown
     expect(messageFor("interview_rescheduled", { ...vars, confirmDueAt: "2026-10-11T02:00:00.000Z" }).message).toBe(expected);

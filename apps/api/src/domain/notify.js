@@ -22,6 +22,13 @@ const FINAL_INTERVIEW_LABEL = "Final interview: ";
 const CONFIRM_BY = "Please confirm on your dashboard by";
 export const finalInterviewLine = (at, details) => `${FINAL_INTERVIEW_LABEL}${due(at)}. ${details.trim().replace(/\s+/g, " ")}`;
 
+// Decision 53 (owner-approved wording): the interview notice, and so its email (decision 55 wraps the notice), carries
+// the interviewer's name and the meeting link. The interviewer's email is never in a notice; a missing name reads
+// "your interviewer". Without a link (never sent by the services since 53) the old dashboard sentence stays.
+const withWhom = (interviewerName) => interviewerName?.trim() || "your interviewer";
+const joinLine = (meetingLink) =>
+  meetingLink ? `Join here: ${meetingLink} You can also find the link on your dashboard.` : "The meeting link is on your dashboard.";
+
 const TEMPLATES = {
   [N.APPLICATION_SUBMITTED]: ({ jobTitle }) => ({
     title: "Application received",
@@ -62,19 +69,20 @@ const TEMPLATES = {
     title: `Requested document uploaded: ${documentLabel}`,
     message: `${applicantName} uploaded the requested ${documentLabel} for ${jobTitle}. It is ready to verify.`,
   }),
-  // S13: the meeting link is never in a notification; the dashboard shows it (decision 37: at once, no confirmation).
-  [N.INTERVIEW_SCHEDULED]: ({ jobTitle, scheduledAt, durationMinutes }) => ({
+  // Decision 37: set at once, nothing to confirm. Decision 53: the interviewer's name and the meeting link are in the
+  // notice (S13 kept the link out only while it waited for the applicant's confirmation). Never the company.
+  [N.INTERVIEW_SCHEDULED]: ({ jobTitle, scheduledAt, durationMinutes, interviewerName, meetingLink }) => ({
     title: `Interview scheduled: ${jobTitle}`,
     message:
-      `Your online interview for ${jobTitle} is on ${due(scheduledAt)} (${durationMinutes} minutes). ` +
-      "The meeting link is on your dashboard.",
+      `Your online interview for ${jobTitle} is on ${due(scheduledAt)} (${durationMinutes} minutes) with ${withWhom(interviewerName)}. ` +
+      joinLine(meetingLink),
   }),
   // Edit time or an approved reschedule (decision 37: set at once, nothing to confirm).
-  [N.INTERVIEW_RESCHEDULED]: ({ jobTitle, scheduledAt, durationMinutes }) => ({
+  [N.INTERVIEW_RESCHEDULED]: ({ jobTitle, scheduledAt, durationMinutes, interviewerName, meetingLink }) => ({
     title: `Interview time changed: ${jobTitle}`,
     message:
-      `Your online interview for ${jobTitle} is now on ${due(scheduledAt)} (${durationMinutes} minutes). ` +
-      "The meeting link is on your dashboard. If you can't attend at the new time, please contact Confiable Manpower.",
+      `Your online interview for ${jobTitle} is now on ${due(scheduledAt)} (${durationMinutes} minutes) with ${withWhom(interviewerName)}. ` +
+      `${joinLine(meetingLink)} If you can't attend at the new time, please contact Confiable Manpower.`,
   }),
   // S14: no score, no company, no reason; did_not_pass frees the applicant (BR-18). The same text after an
   // interview and after reused ratings (BR-21), so it never mentions the interview. Not "selected": S15's

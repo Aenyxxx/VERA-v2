@@ -52,7 +52,8 @@ export async function listUpcomingInterviews(db = pool) {
             s.scheduled_at as "scheduledAt", s.duration_minutes as "durationMinutes",
             trim(concat_ws(' ', p.first_name, p.last_name)) as "applicantName",
             v.job_vacancy_id as "vacancyId", v.job_title as "jobTitle", c.company_name as "companyName",
-            coalesce(u.full_name, u.email) as "interviewerName"
+            coalesce(u.full_name, u.email) as "interviewerName",
+            s.meeting_link as "meetingLink" -- decision 53: the Join link (staff only)
        from public.interview_schedule s
        join public.application a on a.application_id = s.application_id
        join public.applicant p on p.applicant_id = a.applicant_id

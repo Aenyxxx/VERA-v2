@@ -111,6 +111,19 @@ describe("HR Dashboard", () => {
     expect(frame).not.toHaveClass("ring-1");
   });
 
+  it("decision 53: a Join link opens the interview's meeting link in a new tab; no link, no Join", async () => {
+    api.get.mockResolvedValue({
+      tiles: TILES,
+      upcomingInterviews: [{ ...INTERVIEWS[0], meetingLink: "https://meet.google.com/abc-defg-hij" }, INTERVIEWS[1]],
+    });
+    renderPage();
+    const join = await screen.findByRole("link", { name: "Join the interview with Ana Cruz" });
+    expect(join).toHaveAttribute("href", "https://meet.google.com/abc-defg-hij");
+    expect(join).toHaveAttribute("target", "_blank");
+    expect(join).toHaveAttribute("rel", "noopener noreferrer");
+    expect(screen.queryByRole("link", { name: "Join the interview with Ben Reyes" })).not.toBeInTheDocument();
+  });
+
   it("decision 40-2: a just-scheduled interview (set at once) that already started today is listed as Scheduled", async () => {
     // the API now lists from the start of today (Philippine time); the page shows every row it receives
     const startedToday = { ...INTERVIEWS[0], interviewId: "i3", applicantName: "Cora Lim", scheduledAt: new Date(Date.now() - 30 * 60 * 1000).toISOString() };

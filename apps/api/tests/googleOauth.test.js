@@ -90,6 +90,8 @@ beforeEach(() => {
     if (sql.includes("from public.google_calendar_connection c")) return { rows: connection ? [connection] : [] };
     if (sql.includes("insert into public.google_calendar_connection")) {
       saved = { accountEmail: params[0], refreshTokenEncrypted: params[1], scopes: params[2], connectedBy: params[3] };
+      // the row the database now holds: new token, new connected_at, last_error cleared (saveConnection)
+      connection = storedConnection({ ...saved, lastError: null });
       return { rows: [] };
     }
     if (sql.includes("delete from public.google_calendar_connection")) {
@@ -275,6 +277,28 @@ describe("calls with the stored token (Send test invite)", () => {
     // the next call does not try Google again until the admin reconnects
     expect((await call("post", "/api/admin/integrations/google/test-invite")).status).toBe(502);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("a reconnect clears it: invalid_grant → reconnect_needed → callback success → connected, and the next insert calls Google", async () => {
+    connection = storedConnection();
+    fetchMock.mockResolvedValueOnce(reply(400, { error: "invalid_grant" }));
+    expect((await call("post", "/api/admin/integrations/google/test-invite")).status).toBe(502);
+    expect((await call("get", "/api/admin/integrations/google")).body.data.state).toBe("reconnect_needed");
+
+    const state = await connectState();
+    fetchMock.mockResolvedValueOnce(tokenReply()).mockResolvedValueOnce(reply(200, {})); // code exchange, old token revoked
+    expect((await callback({ code: "c", state })).headers.location).toBe(`${WEB}&calendar=connected`);
+    const status = await call("get", "/api/admin/integrations/google");
+    expect(status.body.data.state).toBe("connected");
+    expect(status.body.data.lastError).toBeNull();
+
+    fetchMock.mockClear();
+    fetchMock
+      .mockResolvedValueOnce(reply(200, { access_token: "ya29.after-reconnect", expires_in: 3600 }))
+      .mockResolvedValueOnce(reply(200, { id: "ev9", hangoutLink: "https://meet.google.com/new-link", htmlLink: "https://cal/ev9" }));
+    expect((await call("post", "/api/admin/integrations/google/test-invite")).status).toBe(200);
+    expect(Object.fromEntries(fetchMock.mock.calls[0][1].body)).toMatchObject({ refresh_token: "1//new-refresh" });
+    expect(fetchMock.mock.calls[1][1].headers.Authorization).toBe("Bearer ya29.after-reconnect");
   });
 
   it("Google unreachable → 502 'not reachable', the short code recorded", async () => {

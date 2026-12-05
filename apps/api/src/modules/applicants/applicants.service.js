@@ -11,6 +11,7 @@ import {
 } from "@vera/shared";
 
 import { withTransaction } from "../../db/tx.js";
+import { deleteEvents } from "../calendar/calendarSync.js";
 import { refreshShortlist } from "../../domain/shortlist.js";
 import { transition } from "../../domain/statusMachine.js";
 import { conflict, notFound } from "../../lib/errors.js";
@@ -67,6 +68,9 @@ export async function searchApplicants({ search, status, skillId, page, pageSize
  *   expired, availability unavailable. Then the account: inactive + reason.
  * Activate: unban first (502: nothing changes), then active, reason null, the pool entry available again. A closed
  * application and expired offers are not restored.
+ * Decision 53: the calendar events of the cancelled interviews are deleted LAST, after the commit and the sign-in ban,
+ * best effort (a Google failure never rolls the deactivation back). No notice, as before (Q4-b): the applicant's own
+ * .ics entry stays.
  */
 export async function changeApplicantAccountStatus(actorId, applicantId, { accountStatus, reason }) {
   const account = await findApplicantAccount(applicantId);
@@ -94,10 +98,11 @@ export async function changeApplicantAccountStatus(actorId, applicantId, { accou
       throw conflict("This applicant's application changed meanwhile. Refresh the page.");
     }
     let closed = null;
+    let eventIds = [];
     if (current) {
       const locked = await lockApplication(client, current.applicationId); // 3. application
       await transition(client, locked, A.ARCHIVED, CLOSED_REASON); // HR = actor; 409 if it moved
-      await cancelLiveInterviews(client, locked.applicationId);
+      eventIds = await cancelLiveInterviews(client, locked.applicationId);
       await cancelPendingRequests(client, locked.applicationId);
       if (WITH_CLIENT_STATUSES.includes(locked.status)) await markItemDeactivated(client, locked.applicationId);
       if (SHORTLIST_STAGES.includes(locked.status)) await refreshShortlist(client, locked.vacancyId, locked.applicantType);
@@ -107,9 +112,10 @@ export async function changeApplicantAccountStatus(actorId, applicantId, { accou
     const expiredOffers = entry ? await expirePendingOffers(client, entry.talentPoolId) : 0;
     if (entry) await setPoolAvailability(client, entry.talentPoolId, POOL_AVAILABILITY.UNAVAILABLE);
     await setApplicantAccount(client, account.userId, { accountStatus: ACCOUNT_STATUS.INACTIVE, reason: reason.trim() });
-    return { closed, expiredOffers };
+    return { closed, expiredOffers, eventIds };
   });
   const signInBlocked = await blockSignIn(account.userId, "deactivate applicant");
+  await deleteEvents(result.eventIds); // decision 53: last, after the ban; best effort, never throws
   return {
     applicantId,
     accountStatus: ACCOUNT_STATUS.INACTIVE,

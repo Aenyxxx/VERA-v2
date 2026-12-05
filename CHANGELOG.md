@@ -16,6 +16,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`f119a32` in this repository's history, Oct 27, 2026). Everything from **[Unreleased]** below downward is v1; v2 changes go in this section.
 
 ### Database
+- Decision 53 (v2, Dec 5, 2026; owner yes): migration `20261206013000_v2_interviews.sql` (#21, 53's part).
+  - `google_calendar_connection` (one row: the agency Google account, the refresh token AES-256-GCM encrypted, `connected_by`, `last_ok_at`, `last_error`; 6 checks; RLS on, no policies).
+  - `interview_schedule.calendar_event_id`, `meeting_link_source` (manual / google_meet), `calendar_synced_at`, `reminders_minutes` (≤ 5, 0..10080); 4 checks. Existing rows: manual, no event, no reminders.
+  - `system_setting` rows `calendar_settings`, `interview_default_reminders`.
+  - ERD: entity `google_calendar_connection`, 4 attributes on `interview_schedule`. DFD: new external entity Google Calendar.
+  - **Not yet applied:** the owner runs it (after files 4–12) before starting the new API code; verification in DATABASE_SCHEMA §7.
 - Decision 50 Part B (v2, Dec 3, 2026; owner yes): migration `20261206012000_v2_applicant_skills.sql` (#20e Part B).
   - `applicant_skill` (applicant, skill, data version; the latest skill-mapping version).
   - `unmapped_skill_term` (normalized term, display, occurrences, status new / mapped / ignored, mapped skill, first / last seen).
@@ -88,6 +94,13 @@ v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`
   - ERD: entity `email_template`, attribute `notification.email_attempts`.
 
 ### Added
+- Decision 53 (v2, Dec 5, 2026): **Google Calendar and Meet** (p8, schedule-interview.png; A5, A6, A14). No new dependency (plain `fetch`, `node:crypto`).
+  - **System Settings → Google Calendar:** Connect / Change account / Reconnect / Disconnect (admin only; OAuth with `calendar.events` + `openid email`, one-time state + PKCE, `offline` + `consent`, a rate-limited callback, the token encrypted), status with the Testing-mode end (7 days), options, **Send test invite**, the invite preview. **Interview defaults:** default duration and reminders.
+  - **Schedule interview page** (`/admin/screening/:vacancyId/:applicationId/schedule`, `/admin/interviews/:vacancyId/:interviewId/edit|approve`): reminders, the Meet link created automatically or "Use my own meeting link instead", what one click sends, the email shown read-only (`POST /api/admin/interviews/email-preview`), one column on phones. `GET /api/admin/interviews/:id`.
+  - **Calendar sync:** Meet = Google before the transaction (502 `CALENDAR_UNAVAILABLE`, nothing written; undone if the transaction fails); own link = the event after the commit, best effort; no-show / close-out / deactivation delete the events last, concurrently, best effort. Final interview: no event.
+  - **Emails:** the .ics invite (REQUEST on the newest interview notice of a live attempt; CANCEL with the close-out email after an earlier invite), looked up in a savepoint (a failed lookup never blocks the email).
+  - **Dashboard:** a **Join** link on Upcoming interviews.
+  - Env names `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, `TOKEN_ENCRYPTION_KEY` (optional). Tests: `googleCalendar`, `googleOauth`, `calendarSettings`, `calendarSync`, `ics`, `interviews-migration`, interviews / close-out / deactivation / fill / worker / notify / dashboard cases; web `ScheduleInterview.test.jsx`, Settings tabs, links, Join.
 - Decision 50 Part B (v2, Dec 3, 2026): **the skills bank on the applicant side** (p7).
   - **MAT-06:** an alias hit becomes the skill's name in the matching input; a name hit keeps the chip's text but is counted (owner). It maps only on saves that build the skills and is never retroactive.
   - **Chip labels:** `POST /api/applicant/skills/lookup`.
@@ -208,6 +221,7 @@ v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`
   - Nothing new is sent or stored; Part B (API + `consent_record`) comes with decision 42.
 
 ### Changed
+- Decision 53: the interview notices (and so their emails) name the interviewer ("your interviewer" when there is no name; never an email address) and carry the meeting link (owner-approved wording; was "The meeting link is on your dashboard."). The 560px Schedule interview dialog is replaced by the page (Edit time and Approve too; `ScheduleInterviewDialog.jsx` removed). `closeOutVacancy` also returns the cancelled attempts' event ids.
 - Audit M2(a) (owner, Dec 5, 2026; `1d61cd8`): while a job offer or job invitation is pending, a save that would change the matching input (Review extracted details skills, Employment history job content) is refused with 409 "You have a pending job offer or invitation. Answer it first, then update your skills or work history." (`domain/dataVersions.js`: checked before any svc call and again under the applicant lock). Profile edits, reasons for leaving and gap notes are still saved. CLAUDE.md rule 5 notes it.
 - Audit M1 (`1d61cd8`): an accepted job invitation stores the applicant's current `data_version_id` on the new application (it was null).
 - Audit L1 / L2 (`1d61cd8`): Setup has no width cap (decision 60 rules); the supporting-document upload error says "Save your document as a PDF".

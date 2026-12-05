@@ -13,6 +13,28 @@ export function useInterviews() {
   return useQuery({ queryKey: [...interviewsKey, "list"], queryFn: () => api.get("/admin/interviews") });
 }
 
+/** GET /api/admin/interviews/:id → one live attempt (decision 53: the Schedule interview page, Edit time / Approve). */
+export function useInterview(interviewId) {
+  return useQuery({
+    queryKey: [...interviewsKey, "one", interviewId],
+    queryFn: () => api.get(`/admin/interviews/${interviewId}`),
+    enabled: Boolean(interviewId),
+  });
+}
+
+/**
+ * POST /api/admin/interviews/email-preview (decision 53, read-only) → { emailEnabled, active, subject, text,
+ * attachInvite, notice }: the exact email the applicant gets (the notice wrapped by its template). `body` null = off.
+ */
+export function useEmailPreview(body) {
+  return useQuery({
+    queryKey: [...interviewsKey, "email-preview", body],
+    queryFn: () => api.post("/admin/interviews/email-preview", body),
+    enabled: Boolean(body),
+    placeholderData: (previous) => previous,
+  });
+}
+
 /** GET /api/admin/interviewers → active HR and admin accounts. */
 export function useInterviewers() {
   return useQuery({
@@ -33,7 +55,7 @@ function useHrInterviewMutation(mutationFn) {
   });
 }
 
-/** POST /api/admin/interviews { applicationId, scheduledAt (+08:00), durationMinutes, meetingLink, interviewerId } */
+/** POST /api/admin/interviews { applicationId, scheduledAt (+08:00), durationMinutes, interviewerId, linkMode, meetingLink?, reminders } */
 export function useScheduleInterview() {
   return useHrInterviewMutation((body) => api.post("/admin/interviews", body));
 }
@@ -48,7 +70,7 @@ export function useMarkNoShow() {
   return useHrInterviewMutation((interviewId) => api.post(`/admin/interviews/${interviewId}/no-show`));
 }
 
-/** Phase 4: POST /api/admin/interviews/:id/reschedule/approve { scheduledAt (+08:00), durationMinutes, meetingLink, interviewerId } */
+/** Phase 4: POST /api/admin/interviews/:id/reschedule/approve — the same body as Edit time (decision 53: linkMode, reminders) */
 export function useApproveReschedule() {
   return useHrInterviewMutation(({ interviewId, ...body }) => api.post(`/admin/interviews/${interviewId}/reschedule/approve`, body));
 }

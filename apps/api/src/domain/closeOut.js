@@ -12,6 +12,8 @@
 // Both enter the applicant pool and get a neutral notice. Open interview attempts and pending document requests of
 // not-selected applications are cancelled (APP_FLOW §5.1).
 // The moves are recorded as the system (changed_by null) with reason "close-out: vacancy archived|filled".
+// Decision 53: the Google Calendar events of the cancelled attempts are returned (cancelledEventIds); the CALLER
+// deletes them after its commit, best effort and last, so a Google failure never rolls the close-out back.
 import {
   APPLICATION_STATUS as A,
   ENDORSEMENT_OUTCOME,
@@ -88,14 +90,15 @@ export async function countEndorsed(client, vacancyId) {
  * @param {import("pg").PoolClient} client inside withTransaction
  * @param {string} vacancyId
  * @param {"archived"|"filled"} cause
- * @returns {Promise<{ notSelected: string[], standby: string[] }>} application ids
+ * @returns {Promise<{ notSelected: string[], standby: string[], cancelledEventIds: string[] }>} application ids, and the
+ *   calendar events of the attempts it cancelled (decision 53; the caller deletes them after the commit)
  */
 export async function closeOutVacancy(client, vacancyId, cause) {
   const reason = CLOSE_OUT_REASON[cause];
   if (!reason) throw new Error(`Unknown close-out cause: ${cause}`);
 
   const affected = await closeOutCandidates(client, vacancyId, cause);
-  if (affected.length === 0) return { notSelected: [], standby: [] };
+  if (affected.length === 0) return { notSelected: [], standby: [], cancelledEventIds: [] };
 
   // 2. applicant rows (the pool entry is per applicant), ascending id
   const applicantIds = [...new Set(affected.map((a) => a.applicantId))].sort();
@@ -123,7 +126,7 @@ export async function closeOutVacancy(client, vacancyId, cause) {
   );
   const { jobTitle } = vacancy[0];
 
-  const result = { notSelected: [], standby: [] };
+  const result = { notSelected: [], standby: [], cancelledEventIds: [] };
   await asSystem(client, async () => {
     for (const application of locked) {
       const target = closeOutTarget(application.status, cause);
@@ -144,11 +147,14 @@ export async function closeOutVacancy(client, vacancyId, cause) {
 
       if (target === A.NOT_SELECTED) {
         // Phase 4: also a reschedule request still waiting for HR (LIVE = the one-open DB index)
-        await client.query(
+        const { rows: cancelled } = await client.query(
           `update public.interview_schedule set status = $2::public.interview_status, updated_at = now()
-            where application_id = $1::uuid and status = any($3::public.interview_status[])`,
+            where application_id = $1::uuid and status = any($3::public.interview_status[])
+            returning calendar_event_id as "calendarEventId"`,
           [application.applicationId, I.CANCELLED, LIVE_INTERVIEW_STATUSES],
         );
+        // decision 53: the caller deletes these events after its commit
+        for (const { calendarEventId } of cancelled) if (calendarEventId) result.cancelledEventIds.push(calendarEventId);
         await client.query(
           `update public.document_request set status = $2::public.request_status
             where application_id = $1::uuid and status = $3::public.request_status`,

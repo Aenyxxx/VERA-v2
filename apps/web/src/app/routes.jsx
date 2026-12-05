@@ -25,6 +25,7 @@ import Interviews from "@/pages/admin/Interviews";
 import Screening from "@/pages/admin/Screening";
 import Reports from "@/pages/admin/Reports";
 import ResumeHistory from "@/pages/admin/ResumeHistory";
+import ScheduleInterview from "@/pages/admin/ScheduleInterview";
 import ScreeningVacancy from "@/pages/admin/ScreeningVacancy";
 import Settings from "@/pages/admin/Settings";
 import SkillsBank from "@/pages/admin/SkillsBank";
@@ -103,9 +104,13 @@ export const routes = [
               { path: "/admin/screening/:vacancyId", element: <ScreeningVacancy /> },
               { path: "/admin/screening/:vacancyId/:applicationId", element: <ScreeningVacancy /> },
               { path: "/admin/screening/:vacancyId/:applicationId/history", element: <ResumeHistory /> }, // decision 44 (p6)
+              // decision 53: the Schedule interview page (schedule / edit time / approve a reschedule)
+              { path: "/admin/screening/:vacancyId/:applicationId/schedule", element: <ScheduleInterview mode="schedule" /> },
               { path: "/admin/interviews", element: <Interviews /> },
               { path: "/admin/interviews/:vacancyId", element: <Interviews /> },
               { path: "/admin/interviews/:vacancyId/:applicationId", element: <InterviewEvaluation /> },
+              { path: "/admin/interviews/:vacancyId/:interviewId/edit", element: <ScheduleInterview mode="edit" /> },
+              { path: "/admin/interviews/:vacancyId/:interviewId/approve", element: <ScheduleInterview mode="approve" /> },
               { path: "/admin/endorsements", element: <Endorsements /> },
               { path: "/admin/endorsements/:vacancyId", element: <EndorsementVacancy /> },
               { path: "/admin/talent-pool", element: <TalentPool /> },

@@ -87,3 +87,20 @@ export async function findAccount(userId, db = pool) {
   );
   return rows[0] ?? null;
 }
+
+/**
+ * Owner change 1 (own link, after the commit): writes the attempt's event id only while the attempt is still live and
+ * still has the id read before (compare-and-set, one statement, so it needs no application lock: a concurrent edit or
+ * cancel makes it a no-op). Returns true when the row was updated.
+ */
+export async function setAttemptEvent(interviewId, eventId, expectedEventId, liveStatuses, db = pool) {
+  const { rowCount } = await db.query(
+    `update public.interview_schedule
+        set calendar_event_id = $2, calendar_synced_at = now()
+      where interview_schedule_id = $1::uuid
+        and calendar_event_id is not distinct from $3::text
+        and status = any($4::public.interview_status[])`,
+    [interviewId, eventId, expectedEventId, liveStatuses],
+  );
+  return rowCount === 1;
+}

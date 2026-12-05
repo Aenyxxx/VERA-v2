@@ -6,6 +6,7 @@ import { validate } from "../../middleware/validate.js";
 
 import {
   edit,
+  emailPreview,
   interviewers,
   list,
   mine,
@@ -14,10 +15,12 @@ import {
   rescheduleDecline,
   rescheduleRequest,
   schedule,
+  show,
 } from "./interviews.controller.js";
 import {
   approveRescheduleSchema,
   editSchema,
+  emailPreviewSchema,
   idParams,
   listQuery,
   rescheduleRequestSchema,
@@ -29,6 +32,8 @@ export const adminInterviewsRouter = Router();
 adminInterviewsRouter.get("/interviewers", interviewers);
 adminInterviewsRouter.get("/interviews", validate({ query: listQuery }), list);
 adminInterviewsRouter.post("/interviews", validate({ body: scheduleSchema }), schedule);
+adminInterviewsRouter.post("/interviews/email-preview", validate({ body: emailPreviewSchema }), emailPreview); // decision 53
+adminInterviewsRouter.get("/interviews/:id", validate({ params: idParams }), show); // decision 53
 adminInterviewsRouter.patch("/interviews/:id", validate({ params: idParams, body: editSchema }), edit);
 adminInterviewsRouter.post("/interviews/:id/no-show", validate({ params: idParams }), noShow);
 // Phase 4 (decision 20): answer the applicant's reschedule request

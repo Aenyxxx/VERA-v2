@@ -29,6 +29,7 @@ import {
 
 import { withTransaction } from "../../db/tx.js";
 import { closeOutCandidates, closeOutVacancy } from "../../domain/closeOut.js";
+import { deleteEvents } from "../calendar/calendarSync.js";
 import { expireJobInvitations } from "../../domain/invitationExpiry.js";
 import { notify } from "../../domain/notify.js";
 import { addToPool } from "../../domain/pool.js";
@@ -200,7 +201,7 @@ export async function recordOutcome(hrId, itemId, { outcome, remarks }) {
   if (!item) throw notFound("Endorsement item not found.");
   const hiring = outcome === ENDORSEMENT_OUTCOME.HIRED;
 
-  const result = await withTransaction(hrId, async (client) => {
+  const { cancelledEventIds, ...result } = await withTransaction(hrId, async (client) => {
     const vacancy = await lockVacancy(client, item.vacancyId); // 1. job_vacancy (the close-out relies on it)
     // Decided under the vacancy lock: does this hire fill the vacancy (hired = slots)?
     const willFill = hiring && (await countHired(client, item.vacancyId)) + 1 >= vacancy.slotsNeeded;
@@ -244,13 +245,17 @@ export async function recordOutcome(hrId, itemId, { outcome, remarks }) {
       status,
       vacancyStatus,
       closeOut: closeOut ? { notSelected: closeOut.notSelected.length, standby: closeOut.standby.length } : null,
+      cancelledEventIds: closeOut?.cancelledEventIds ?? [], // decision 53: deleted last (not in the response)
     };
   });
 
   // S17 (BR-23): after the not_hired commit, the automatic rematch runs OUTSIDE the transaction (it calls svc). It never
   // throws: the not_hired stays committed; without an offer the applicant stays in the pool (decision 39-2).
-  if (hiring) return result;
-  return { ...result, rematch: await runRematchAfterNotHired(hrId, item.applicationId) };
+  const rematch = hiring ? null : await runRematchAfterNotHired(hrId, item.applicationId);
+  // Decision 53: the Google cleanup runs LAST (best effort, never throws). Only a hire that fills cancels interviews
+  // (the close-out), so in practice a not-hired outcome has no event to delete.
+  await deleteEvents(cancelledEventIds);
+  return hiring ? result : { ...result, rematch };
 }
 
 /**

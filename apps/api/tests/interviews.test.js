@@ -1,10 +1,20 @@
 // Interview scheduling (S13; PRD FR-INT-01/02/05 simplified; TC-43): schedule from the review sheet (decision 37:
 // set at once, the applicant is only notified), HR edit, Mark no-show through the S12 drop service, lock order,
 // the applicant list with the final interview, reschedule requests.
+// Decision 53: Google is configured in this file (env stubbed, fetch mocked) and NOT connected unless a test sets
+// `connection`; the read-only checks run before Google too (pool), and again under the locks (transaction client).
+import { randomBytes } from "node:crypto";
+
 import request from "supertest";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { account, USER_ID } from "./helpers.js";
+
+const KEY = randomBytes(32).toString("base64");
+vi.stubEnv("GOOGLE_CLIENT_ID", "client-id");
+vi.stubEnv("GOOGLE_CLIENT_SECRET", "client-secret");
+vi.stubEnv("GOOGLE_REDIRECT_URI", "http://localhost:5000/api/admin/integrations/google/callback");
+vi.stubEnv("TOKEN_ENCRYPTION_KEY", KEY);
 
 const txClient = { query: vi.fn() };
 vi.mock("../src/db/pool.js", () => ({ pool: { query: vi.fn() } }));
@@ -16,6 +26,7 @@ const { pool } = await import("../src/db/pool.js");
 const { withTransaction } = await import("../src/db/tx.js");
 const { supabaseAdmin } = await import("../src/lib/supabaseAdmin.js");
 const { signedUrls } = await import("../src/lib/storage.js");
+const { encryptToken } = await import("../src/lib/tokenCrypto.js");
 const { app } = await import("../src/app.js");
 
 const VACANCY_ID = "66666666-6666-4666-8666-666666666666";
@@ -41,6 +52,9 @@ let interviewerActive;
 let duplicate;
 let txCalls;
 let poolSql;
+let connection; // decision 53: the Google Calendar connection row (null = not connected)
+let fetchMock;
+let stamp = 0;
 
 const scheduleBody = (overrides = {}) => ({
   applicationId: APP_ID,
@@ -84,13 +98,35 @@ beforeEach(() => {
   duplicate = false;
   txCalls = [];
   poolSql = [];
+  connection = null;
+  fetchMock = vi.fn(async () => {
+    throw new Error("Google must not be called");
+  });
+  vi.stubGlobal("fetch", fetchMock);
 
   supabaseAdmin.auth.getUser.mockResolvedValue({ data: { user: { id: USER_ID } }, error: null });
 
   const interviewRow = () => (attempt ? [{ ...attempt }] : []);
+  // Reads that run before Google on the pool (decision 53) and again under the locks on the transaction client.
+  const verificationRead = (sql) => {
+    if (sql.includes('as "newUpload"')) return { rows: documents };
+    if (sql.includes("join public.resume r on r.resume_id = a.resume_id")) return { rows: resume ? [resume] : [] }; // decision 16
+    if (sql.includes("from public.document_request\n")) return { rows: requests };
+    if (sql.includes("with latest as")) return { rows: reuse };
+    if (sql.includes('as "active"')) {
+      return { rows: interviewerActive ? [{ active: 1, userId: INTERVIEWER_ID, fullName: "Maria HR", email: "maria@agency.test" }] : [] };
+    }
+    return null;
+  };
   pool.query.mockImplementation(async (sql, params) => {
+    // the interviewer lookup reads user_account too: answer it before the sign-in lookup (decision 53)
+    if (sql.includes('as "active"')) return verificationRead(sql);
     if (sql.includes("from public.user_account\n") && sql.includes("where user_account_id = $1")) return { rows: [account({ role })] };
     poolSql.push({ sql: sql.replace(/\s+/g, " ").trim(), params });
+    const read = verificationRead(sql);
+    if (read) return read;
+    if (sql.includes("from public.google_calendar_connection c")) return { rows: connection ? [connection] : [] };
+    if (sql.includes("update public.interview_schedule") && sql.includes("calendar_event_id is not distinct from")) return { rows: [], rowCount: 1 };
     if (sql.includes("where s.interview_schedule_id = $1")) return { rows: interviewRow() };
     if (sql.includes("join public.v_applicant_profile p")) return { rows: appRow ? [appRow] : [] };
     if (sql.includes('c.company_name as "companyName"') && sql.includes("interview_schedule")) return { rows: [{ interviewId: INTERVIEW_ID }] };
@@ -105,11 +141,8 @@ beforeEach(() => {
     if (sql.includes("from public.applicant where applicant_id = $1 for update")) return { rows: [] };
     if (sql.includes("from public.application where application_id = $1 for update")) return { rows: lockedApp ? [{ ...lockedApp }] : [] };
     if (sql.includes("where s.interview_schedule_id = $1")) return { rows: interviewRow() };
-    if (sql.includes('as "newUpload"')) return { rows: documents };
-    if (sql.includes("join public.resume r on r.resume_id = a.resume_id")) return { rows: resume ? [resume] : [] }; // decision 16
-    if (sql.includes("from public.document_request\n")) return { rows: requests };
-    if (sql.includes("with latest as")) return { rows: reuse };
-    if (sql.includes("select 1 from public.user_account")) return { rows: interviewerActive ? [{ "?column?": 1 }] : [] };
+    const read = verificationRead(sql);
+    if (read) return read;
     if (sql.includes("from public.system_setting")) return { rows: [{ days: 3 }] };
     if (sql.includes("insert into public.interview_schedule")) {
       if (duplicate) throw Object.assign(new Error("duplicate key"), { code: "23505", constraint: duplicate });
@@ -139,6 +172,20 @@ beforeEach(() => {
     return { rows: [], rowCount: 1 };
   });
 });
+afterEach(() => vi.unstubAllGlobals());
+
+const reply = (status, body = {}) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+/** Decision 53: the agency calendar is connected (a fresh connected_at, so no access token is reused across tests). */
+function connectCalendar() {
+  stamp += 1;
+  connection = {
+    accountEmail: "agency@gmail.com",
+    refreshTokenEncrypted: encryptToken("1//refresh", KEY),
+    calendarId: "primary",
+    connectedAt: new Date(Date.UTC(2026, 11, 1, 0, stamp)).toISOString(),
+    lastError: null,
+  };
+}
 
 /** An open attempt for APP_ID; userId = the signed-in user so applicant routes see it as theirs. */
 function openAttempt(overrides = {}) {
@@ -153,9 +200,13 @@ function openAttempt(overrides = {}) {
     userId: USER_ID,
     applicantName: "Ana Cruz",
     jobTitle: "Store Crew",
+    meetingLinkSource: "manual",
+    calendarEventId: null,
+    remindersMinutes: [],
     ...overrides,
   };
   lockedApp.status = attempt.status === "confirmed" ? "interview_confirmed" : "interview_scheduled";
+  attempt.applicationStatus = lockedApp.status; // decision 53: findInterview also reads it (assertOpen before Google)
 }
 
 describe("roles", () => {
@@ -220,8 +271,11 @@ describe("POST /api/admin/interviews (FR-INT-02; TC-43)", () => {
     expect(others).toHaveLength(0); // no staff notice either
     expect(note.params.slice(0, 3)).toEqual([APPLICANT_USER, APP_ID, "interview_scheduled"]);
     expect(note.params[6]).toBe(false); // nothing to answer
-    expect(note.params[4]).toMatch(/The meeting link is on your dashboard\.$/);
-    expect(note.params[4]).not.toMatch(/confirm|meet\.google|claygo|company/i); // no confirm line, no link, no company
+    // decision 53: the interviewer's name and the link are in the notice (and so in the email); never the company
+    expect(note.params[4]).toMatch(
+      /\(30 minutes\) with Maria HR\. Join here: https:\/\/meet\.google\.com\/abc-defg-hij You can also find the link on your dashboard\.$/,
+    );
+    expect(note.params[4]).not.toMatch(/confirm|claygo|company|@/i); // no confirm line, no company, no email address
   });
 
   it("decision 37: no response deadline is read or written, even for an interview a week away", async () => {
@@ -290,6 +344,64 @@ describe("POST /api/admin/interviews (FR-INT-02; TC-43)", () => {
   it("404 for an unknown application", async () => {
     appRow = null;
     expect((await call("post", "/api/admin/interviews").send(scheduleBody())).status).toBe(404);
+  });
+
+  it("decision 53 (fix 7): not fully verified + Meet → 422 before Google: no event, nothing written", async () => {
+    connectCalendar();
+    documents = [{ documentId: "d1", documentType: "diploma", verificationStatus: "pending" }];
+    const res = await call("post", "/api/admin/interviews").send(scheduleBody({ linkMode: "google_meet", meetingLink: undefined }));
+    expect(res.status).toBe(422);
+    expect(res.body.error.message).toBe("Verify the resume and every document before scheduling the interview.");
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(withTransaction).not.toHaveBeenCalled();
+  });
+
+  it("decision 53 (fix 7): ratings on file + Meet → 422 before Google", async () => {
+    connectCalendar();
+    reuse = [{ sourceApplicationId: NEXT_APP, jobTitle: "Cashier", companyName: "Kabayan Mart", ratedAt: "2026-10-01" }];
+    const res = await call("post", "/api/admin/interviews").send(scheduleBody({ linkMode: "google_meet", meetingLink: undefined }));
+    expect(res.status).toBe(422);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(withTransaction).not.toHaveBeenCalled();
+  });
+
+  it("decision 53 (fix 10): connected + own link + Google timeout → 201, the interview is written, no event id", async () => {
+    connectCalendar();
+    fetchMock.mockReset();
+    fetchMock
+      .mockResolvedValueOnce(reply(200, { access_token: "ya29.a", expires_in: 3600 }))
+      .mockRejectedValueOnce(Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }));
+    const res = await call("post", "/api/admin/interviews").send(scheduleBody());
+    expect(res.status).toBe(201);
+    const [insert] = txSql("insert into public.interview_schedule");
+    expect(insert.params[4]).toBe("https://meet.google.com/abc-defg-hij"); // the own link, as typed
+    expect(insert.params[9]).toBeNull(); // calendar_event_id
+    expect(insert.params[10]).toBe("manual");
+    expect(insert.params[11]).toBe(false); // calendar_synced_at stays null
+    // Google was tried only AFTER the commit, and nothing wrote an event id afterwards
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(poolSql.some((c) => c.sql.includes("calendar_event_id is not distinct from"))).toBe(false);
+    expect(poolSql.some((c) => c.sql.includes("set last_error = $1") && String(c.params[0]).startsWith("unreachable"))).toBe(true);
+  });
+
+  it("decision 53 (point 9): an interviewer without a full name → 'with your interviewer', never their email address", async () => {
+    const basePool = pool.query.getMockImplementation();
+    const noName = { active: 1, userId: INTERVIEWER_ID, fullName: null, email: "maria@agency.test" };
+    pool.query.mockImplementation(async (sql, params) => (sql.includes('as "active"') ? { rows: [noName] } : basePool(sql, params)));
+    const baseTx = txClient.query.getMockImplementation();
+    txClient.query.mockImplementation(async (sql, params) => (sql.includes('as "active"') ? { rows: [noName] } : baseTx(sql, params)));
+    const res = await call("post", "/api/admin/interviews").send(scheduleBody());
+    expect(res.status).toBe(201);
+    const [note] = notifications();
+    expect(note.params[4]).toContain("(30 minutes) with your interviewer. Join here: https://meet.google.com/abc-defg-hij");
+    expect(note.params[4]).not.toContain("maria@agency.test");
+    expect(note.params[4]).not.toContain("@");
+  });
+
+  it("decision 53: own link while not connected → no Google call at all, today's path", async () => {
+    const res = await call("post", "/api/admin/interviews").send(scheduleBody());
+    expect(res.status).toBe(201);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
 
@@ -422,7 +534,9 @@ describe("PATCH /api/admin/interviews/:id (HR edits the time)", () => {
     expect(txSql("from public.system_setting")).toHaveLength(0);
     const [note] = notifications();
     expect(note.params[2]).toBe("interview_rescheduled");
-    expect(note.params[4]).toMatch(/The meeting link is on your dashboard\. If you can't attend at the new time, please contact Confiable Manpower\.$/);
+    expect(note.params[4]).toMatch(
+      /with Maria HR\. Join here: https:\/\/meet\.google\.com\/abc-defg-hij You can also find the link on your dashboard\. If you can't attend at the new time, please contact Confiable Manpower\.$/,
+    );
     expect(note.params[4]).not.toMatch(/confirm/i);
     expect(note.params[6]).toBe(false);
   });
@@ -672,9 +786,9 @@ describe("reschedule requests (decision 20)", () => {
       const [note] = applicantNotices();
       expect(note.params[2]).toBe("interview_rescheduled");
       expect(note.params[4]).toMatch(
-        /The meeting link is on your dashboard\. If you can't attend at the new time, please contact Confiable Manpower\.$/,
+        /with Maria HR\. Join here: https:\/\/meet\.google\.com\/abc-defg-hij You can also find the link on your dashboard\. If you can't attend at the new time, please contact Confiable Manpower\.$/,
       );
-      expect(note.params[4]).not.toMatch(/confirm|ClayGo|https?:/i);
+      expect(note.params[4]).not.toMatch(/confirm|ClayGo|@/i);
       expect(note.params[6]).toBe(false);
     });
 
@@ -685,7 +799,9 @@ describe("reschedule requests (decision 20)", () => {
       expect(res.status).toBe(200);
       expect(res.body.data.applicationStatus).toBe("interview_confirmed");
       expect(appMoves().map((c) => c.params.slice(1))).toEqual([["interview_scheduled", "interview_confirmed", "Reschedule approved"]]);
-      expect(txSql("insert into public.interview_schedule")[0].params.slice(7)).toEqual([3, "confirmed"]);
+      expect(txSql("insert into public.interview_schedule")[0].params.slice(7, 9)).toEqual([3, "confirmed"]);
+      // decision 53: own link, no event, nothing synced yet, no reminders sent
+      expect(txSql("insert into public.interview_schedule")[0].params.slice(9)).toEqual([null, "manual", false, []]);
     });
 
     it("409 when no request waits (nothing written); 422 for an inactive interviewer", async () => {

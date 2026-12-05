@@ -3,9 +3,11 @@ import {
   declineReschedule,
   editInterview,
   getInterviewers,
+  getInterviewForHr,
   getInterviewsForHr,
   getMyInterviews,
   markNoShow,
+  previewInterviewEmail,
   requestReschedule,
   scheduleInterview,
 } from "./interviews.service.js";
@@ -18,6 +20,16 @@ export async function interviewers(req, res) {
 // GET /api/admin/interviews?vacancyId=
 export async function list(req, res) {
   res.json({ data: await getInterviewsForHr(req.valid.query) });
+}
+
+// GET /api/admin/interviews/:id (decision 53: the Schedule interview page, Edit time / Approve)
+export async function show(req, res) {
+  res.json({ data: await getInterviewForHr(req.valid.params.id) });
+}
+
+// POST /api/admin/interviews/email-preview (decision 53, read-only)
+export async function emailPreview(req, res) {
+  res.json({ data: await previewInterviewEmail(req.valid.body) });
 }
 
 // POST /api/admin/interviews

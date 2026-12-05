@@ -3,10 +3,19 @@
 // neutrally (archived, no pool entry, no company block, no notice) with its interviews and document requests
 // cancelled, the shortlist refreshed or the endorsement item marked, a Deployed application untouched, the pool entry's
 // offers expired, the Supabase ban after the commit, Activate (unban first), lock order, validation and roles.
+import { randomBytes } from "node:crypto";
+
 import request from "supertest";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { account, USER_ID } from "./helpers.js";
+
+// Decision 53: Google is configured here (not connected unless a test says so); fetch is mocked per test.
+const KEY = randomBytes(32).toString("base64");
+vi.stubEnv("GOOGLE_CLIENT_ID", "client-id");
+vi.stubEnv("GOOGLE_CLIENT_SECRET", "client-secret");
+vi.stubEnv("GOOGLE_REDIRECT_URI", "http://localhost:5000/api/admin/integrations/google/callback");
+vi.stubEnv("TOKEN_ENCRYPTION_KEY", KEY);
 
 const txClient = { query: vi.fn() };
 vi.mock("../src/db/pool.js", () => ({ pool: { query: vi.fn() } }));
@@ -20,6 +29,7 @@ const { withTransaction } = await import("../src/db/tx.js");
 const { supabaseAdmin } = await import("../src/lib/supabaseAdmin.js");
 const { matchResume } = await import("../src/lib/svcClient.js");
 const { LIVE_INTERVIEW_STATUSES } = await import("../src/domain/interview.js");
+const { encryptToken } = await import("../src/lib/tokenCrypto.js");
 const { app } = await import("../src/app.js");
 
 const APPLICANT_ID = "a0000000-0000-4000-8000-0000000000a1";
@@ -272,5 +282,58 @@ describe("PATCH /api/admin/applicants/:applicantId/account — validation and ro
     withTransaction.mockClear();
     expect((await patch({ accountStatus: "active" })).status).toBe(403);
     expect(withTransaction).not.toHaveBeenCalled();
+  });
+});
+
+describe("decision 53: the calendar events of the cancelled interviews (deactivation)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("Google timing out: 200 and committed; the ban runs BEFORE any Google request; the events are deleted last", async () => {
+    apps[APP].status = "interview_confirmed";
+    const order = [];
+    const base = txClient.query.getMockImplementation();
+    txClient.query.mockImplementation(async (sql, params) => {
+      if (sql.includes('returning calendar_event_id as "calendarEventId"')) {
+        txCalls.push({ sql: sql.replace(/\s+/g, " ").trim(), params });
+        return { rows: [{ calendarEventId: "ev-1" }], rowCount: 1 };
+      }
+      return base(sql, params);
+    });
+    const errors = [];
+    const basePool = pool.query.getMockImplementation();
+    pool.query.mockImplementation(async (sql, params) => {
+      if (sql.includes("from public.google_calendar_connection c")) {
+        return { rows: [{ accountEmail: "agency@gmail.com", refreshTokenEncrypted: encryptToken("1//r", KEY), calendarId: "primary", connectedAt: "2026-12-01T00:00:00.000Z", lastError: null }] };
+      }
+      if (sql.includes("set last_error = $1")) {
+        errors.push(params[0]);
+        return { rows: [] };
+      }
+      return basePool(sql, params);
+    });
+    supabaseAdmin.auth.admin.updateUserById.mockImplementation(async () => {
+      order.push("ban");
+      return { data: {}, error: null };
+    });
+    const fetchMock = vi.fn(async (url) => {
+      order.push(String(url).includes("oauth2") ? "google:token" : "google:delete");
+      if (String(url).includes("oauth2")) return { ok: true, status: 200, json: async () => ({ access_token: "a", expires_in: 3600 }) };
+      throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await patch({ accountStatus: "inactive", reason: REASON });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({
+      applicantId: APPLICANT_ID,
+      accountStatus: "inactive",
+      closedApplication: { applicationId: APP, from: "interview_confirmed" },
+      expiredOffers: 0,
+      signInBlocked: true,
+    });
+    expect(accountWrites()).toHaveLength(1); // committed (one transaction, never rolled back)
+    expect(withTransaction.mock.calls).toHaveLength(1);
+    expect(order).toEqual(["ban", "google:token", "google:delete"]); // the ban first, the Google cleanup last
+    expect(errors).toEqual(["unreachable"]); // last_error recorded, the response unaffected
   });
 });

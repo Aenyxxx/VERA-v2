@@ -16,7 +16,6 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { useDeclineReschedule, useInterviews, useMarkNoShow } from "@/features/interviews/api";
 import { evaluateState, noShowState } from "@/features/interviews/rules";
-import { ScheduleInterviewDialog } from "@/features/interviews/ScheduleInterviewDialog";
 import { formatDateTime } from "@/lib/format";
 import { manilaTimeRange } from "@/lib/manilaTime";
 
@@ -56,8 +55,6 @@ export default function Interviews() {
   const { vacancyId } = useParams();
   const [searchParams] = useSearchParams();
   const vacancyFilter = vacancyId ?? searchParams.get("vacancy") ?? "";
-  const [editing, setEditing] = useState(null);
-  const [approving, setApproving] = useState(null);
   const [declining, setDeclining] = useState(null);
   const [markingNoShow, setMarkingNoShow] = useState(null);
 
@@ -170,10 +167,14 @@ export default function Interviews() {
         if (i.status === INTERVIEW_STATUS.RESCHEDULE_REQUESTED) {
           return (
             <div className="flex min-w-72 flex-wrap gap-2">
-              <Button size="sm" aria-label={`Approve the reschedule for ${i.applicantName}`} onClick={() => setApproving(i)}>
+              <Link
+                to={`/admin/interviews/${i.vacancyId}/${i.interviewId}/approve`}
+                aria-label={`Approve the reschedule for ${i.applicantName}`}
+                className={buttonVariants({ size: "sm" })}
+              >
                 <CalendarCheck aria-hidden="true" />
                 Approve
-              </Button>
+              </Link>
               <Button
                 variant="secondary"
                 size="sm"
@@ -207,15 +208,14 @@ export default function Interviews() {
                 Evaluate
               </Button>
             )}
-            <Button
-              variant="secondary"
-              size="sm"
+            <Link
+              to={`/admin/interviews/${i.vacancyId}/${i.interviewId}/edit`}
               aria-label={`Edit time for ${i.applicantName}`}
-              onClick={() => setEditing(i)}
+              className={buttonVariants({ variant: "secondary", size: "sm" })}
             >
               <CalendarClock aria-hidden="true" />
               Edit time
-            </Button>
+            </Link>
             <Button
               variant="destructive"
               size="sm"
@@ -281,31 +281,6 @@ export default function Interviews() {
           ),
         }}
       />
-
-      {editing && (
-        <ScheduleInterviewDialog
-          key={editing.interviewId}
-          open
-          onOpenChange={(open) => !open && setEditing(null)}
-          interview={editing}
-          applicantName={editing.applicantName}
-          jobTitle={editing.jobTitle}
-          onDone={() => setEditing(null)}
-        />
-      )}
-
-      {approving && (
-        <ScheduleInterviewDialog
-          key={`approve-${approving.interviewId}`}
-          open
-          approve
-          onOpenChange={(open) => !open && setApproving(null)}
-          interview={approving}
-          applicantName={approving.applicantName}
-          jobTitle={approving.jobTitle}
-          onDone={() => setApproving(null)}
-        />
-      )}
 
       {declining && (
         <ConfirmDialog

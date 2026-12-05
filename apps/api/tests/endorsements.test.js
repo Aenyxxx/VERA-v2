@@ -2,10 +2,24 @@
 // decision 39-3: no Create endorsement (Notify creates each batch, rankingApi.test.js) and Remove at the final
 // interview; outcomes (hired / not_hired, pool, notices, compare-and-set), the fill at hired = slots with the close-out
 // in the same transaction and its lock order, training failed, the Outcomes view, and roles.
+import { randomBytes } from "node:crypto";
+
 import request from "supertest";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { account, USER_ID } from "./helpers.js";
+
+// Decision 53: Google is configured here (not connected unless a test says so). deleteEvents is the real function,
+// wrapped in a spy so the tests can see WHEN it runs.
+const KEY = randomBytes(32).toString("base64");
+vi.stubEnv("GOOGLE_CLIENT_ID", "client-id");
+vi.stubEnv("GOOGLE_CLIENT_SECRET", "client-secret");
+vi.stubEnv("GOOGLE_REDIRECT_URI", "http://localhost:5000/api/admin/integrations/google/callback");
+vi.stubEnv("TOKEN_ENCRYPTION_KEY", KEY);
+vi.mock("../src/modules/calendar/calendarSync.js", async (importOriginal) => {
+  const real = await importOriginal();
+  return { ...real, deleteEvents: vi.fn((ids) => real.deleteEvents(ids)) };
+});
 
 const txClient = { query: vi.fn() };
 vi.mock("../src/db/pool.js", () => ({ pool: { query: vi.fn() } }));
@@ -24,6 +38,8 @@ const { runRematchAfterNotHired } = await import("../src/modules/rematch/rematch
 const { withTransaction } = await import("../src/db/tx.js");
 const { supabaseAdmin } = await import("../src/lib/supabaseAdmin.js");
 const { signedUrls } = await import("../src/lib/storage.js");
+const { deleteEvents } = await import("../src/modules/calendar/calendarSync.js");
+const { encryptToken } = await import("../src/lib/tokenCrypto.js");
 const { app } = await import("../src/app.js");
 
 const VACANCY_ID = "66666666-6666-4666-8666-666666666666";
@@ -717,5 +733,64 @@ describe("decision 48: photos on the Outcomes view and the printable endorsement
       ["Ana Cruz 2", null],
     ]);
     expect(JSON.stringify(res.body)).not.toContain("photoPath");
+  });
+});
+
+describe("decision 53: the Google cleanup runs last (outcome / fill)", () => {
+  const outcome = (n, body) => call("patch", `/api/admin/endorsement-items/${ITEM(n)}/outcome`).send(body);
+  afterEach(() => vi.unstubAllGlobals());
+
+  beforeEach(() => {
+    vacancy = { status: "endorsing", slotsNeeded: 2 };
+    addApp(1, "for_orientation");
+    addApp(2, "hired");
+    addApp(5, "interview_confirmed"); // has a live interview with a calendar event: cancelled by the fill's close-out
+    items[ITEM(1)] = { applicationId: id(1), outcome: "pending" };
+    items[ITEM(2)] = { applicationId: id(2), outcome: "hired" };
+  });
+
+  it("not hired: the rematch runs first, then deleteEvents (nothing to delete: no close-out), no Google call", async () => {
+    vi.stubGlobal("fetch", vi.fn());
+    const res = await outcome(1, { outcome: "not_hired" });
+    expect(res.status).toBe(200);
+    expect(res.body.data.rematch).toEqual(REMATCH_RESULT);
+    expect(deleteEvents).toHaveBeenCalledWith([]);
+    expect(runRematchAfterNotHired.mock.invocationCallOrder[0]).toBeLessThan(deleteEvents.mock.invocationCallOrder[0]);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("the hire that fills, Google timing out: 200 and committed; no rematch (a hire); the events are deleted after the commit, last", async () => {
+    const base = txClient.query.getMockImplementation();
+    txClient.query.mockImplementation(async (sql, params) => {
+      if (sql.includes('returning calendar_event_id as "calendarEventId"')) {
+        txCalls.push({ sql: sql.replace(/\s+/g, " ").trim(), params });
+        return { rows: [{ calendarEventId: `ev-${params[0]}` }], rowCount: 1 };
+      }
+      return base(sql, params);
+    });
+    const basePool = pool.query.getMockImplementation();
+    pool.query.mockImplementation(async (sql, params) => {
+      if (sql.includes("from public.google_calendar_connection c")) {
+        return { rows: [{ accountEmail: "agency@gmail.com", refreshTokenEncrypted: encryptToken("1//r", KEY), calendarId: "primary", connectedAt: "2026-12-02T00:00:00.000Z", lastError: null }] };
+      }
+      return basePool(sql, params);
+    });
+    const fetchMock = vi.fn(async (url) => {
+      if (String(url).includes("oauth2")) return { ok: true, status: 200, json: async () => ({ access_token: "a", expires_in: 3600 }) };
+      throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await outcome(1, { outcome: "hired" });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({
+      itemId: ITEM(1), applicationId: id(1), outcome: "hired", status: "hired", vacancyStatus: "filled",
+      closeOut: { notSelected: 1, standby: 0 },
+    }); // the event ids never reach the response
+    expect(apps[id(5)].status).toBe("not_selected"); // committed
+    expect(runRematchAfterNotHired).not.toHaveBeenCalled(); // a hire never rematches
+    expect(deleteEvents.mock.calls).toEqual([[[`ev-${id(5)}`]]]);
+    expect(deleteEvents.mock.invocationCallOrder[0]).toBeGreaterThan(withTransaction.mock.invocationCallOrder[0]);
+    expect(fetchMock.mock.invocationCallOrder[0]).toBeGreaterThan(deleteEvents.mock.invocationCallOrder[0]);
   });
 });

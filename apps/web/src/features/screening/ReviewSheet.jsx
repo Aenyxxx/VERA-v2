@@ -23,7 +23,7 @@ import { ScoreChip } from "@/components/shared/ScoreChip";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { TONE_CLASSES } from "@/components/shared/tones";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -31,7 +31,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { useApplicantPhotoUrl } from "@/features/applicants/api";
 import { openSignedUrl } from "@/features/documents/api";
 import { useReuseRatings } from "@/features/evaluations/api";
-import { ScheduleInterviewDialog } from "@/features/interviews/ScheduleInterviewDialog";
 import { formatBytes, formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -329,7 +328,7 @@ function EvaluationResult({ data }) {
  * After full verification (FR-SCR-06): Schedule interview (S13), or for ratings on file (BR-21) Compute final
  * score (S14). Once scheduled, the interview is managed elsewhere; once scored, the result is shown.
  */
-function NextStep({ data, onSchedule, onComputeReused }) {
+function NextStep({ data, onComputeReused }) {
   if (data.evaluation) return <EvaluationResult data={data} />;
   if (IN_INTERVIEW.includes(data.application.status)) {
     return (
@@ -363,11 +362,15 @@ function NextStep({ data, onSchedule, onComputeReused }) {
       </div>
     );
   }
+  // Decision 53: the Schedule interview page (Meet link, reminders, the email preview) replaces the dialog.
   return (
-    <Button className="self-start" onClick={onSchedule}>
+    <Link
+      to={`/admin/screening/${data.vacancy.vacancyId}/${data.application.applicationId}/schedule`}
+      className={cn(buttonVariants(), "self-start")}
+    >
       <CalendarClock aria-hidden="true" />
       Schedule interview
-    </Button>
+    </Link>
   );
 }
 
@@ -388,7 +391,6 @@ export function ReviewSheet({ applicationId, onClose }) {
   const [withdrawing, setWithdrawing] = useState(null); // the pending request (decision 49)
   const [requesting, setRequesting] = useState(null); // {} or { documentType, documentId }
   const [dropping, setDropping] = useState(false);
-  const [scheduling, setScheduling] = useState(false);
   const [computing, setComputing] = useState(false);
   const reuse = useReuseRatings();
 
@@ -640,7 +642,6 @@ export function ReviewSheet({ applicationId, onClose }) {
             <Section title="Next step">
               <NextStep
                 data={data}
-                onSchedule={() => setScheduling(true)}
                 onComputeReused={() => {
                   reuse.reset();
                   setComputing(true);
@@ -711,19 +712,6 @@ export function ReviewSheet({ applicationId, onClose }) {
                 },
               )
             }
-          />
-        )}
-        {scheduling && data && (
-          <ScheduleInterviewDialog
-            open
-            onOpenChange={(open) => !open && setScheduling(false)}
-            applicationId={applicationId}
-            applicantName={fullName(data.applicant)}
-            jobTitle={data.vacancy.jobTitle}
-            onDone={() => {
-              setScheduling(false);
-              onClose(); // the application left screening (interview_scheduled)
-            }}
           />
         )}
         {computing && data?.reusableEvaluation && (

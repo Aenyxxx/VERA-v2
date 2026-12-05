@@ -255,42 +255,12 @@ describe("Evaluate (FR-INT-06, S14)", () => {
 });
 
 describe("Edit time", () => {
-  it("prefills Philippine date/time and sends PATCH with +08:00; the new time is set at once (decision 37)", async () => {
-    const user = userEvent.setup();
-    rows = [row({ status: "confirmed", scheduledAt: "2030-01-15T02:00:00.000Z", confirmDueAt: "2030-01-15T02:00:00.000Z" })];
-    api.patch.mockResolvedValue({ interviewId: "i1", status: "confirmed" });
+  it("opens the Schedule interview page in Edit mode for that attempt (decision 53; the form is tested in ScheduleInterview.test.jsx)", async () => {
+    rows = [row({ status: "confirmed", applicationStatus: "interview_confirmed" })];
     renderPage();
     const ana = await rowOf("Ana Cruz");
-    await user.click(within(ana).getByRole("button", { name: "Edit time for Ana Cruz" }));
-    const dialog = await screen.findByRole("dialog", { name: "Edit interview time" });
-    expect(within(dialog).getByLabelText("Date")).toHaveValue("2030-01-15");
-    expect(within(dialog).getByLabelText("Time (Philippine time)")).toHaveValue("10:00");
-    expect(within(dialog).getByLabelText("Meeting link")).toHaveValue("https://meet.google.com/aaa-bbbb-ccc");
-    expect(
-      within(dialog).getByText("The new time is set at once; the applicant is notified and asked to contact the agency if they can't attend."),
-    ).toBeInTheDocument();
-    expect(dialog.textContent).not.toMatch(/confirms|already confirmed/);
-
-    await user.clear(within(dialog).getByLabelText("Time (Philippine time)"));
-    await user.type(within(dialog).getByLabelText("Time (Philippine time)"), "10:01");
-    await user.click(within(dialog).getByRole("button", { name: "Save new time" }));
-    // decision 49: asks first; Cancel sends nothing, then confirm
-    let confirm = await screen.findByRole("dialog", { name: "Save the new interview time?" });
-    expect(confirm).toHaveTextContent("Jan 15, 2030, 10:01 AM (Philippine time). The applicant is notified.");
-    await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
-    await vi.waitFor(() => expect(screen.queryByRole("dialog", { name: "Save the new interview time?" })).not.toBeInTheDocument());
+    expect(within(ana).getByRole("link", { name: "Edit time for Ana Cruz" })).toHaveAttribute("href", "/admin/interviews/v1/i1/edit");
     expect(api.patch).not.toHaveBeenCalled();
-    await user.click(within(dialog).getByRole("button", { name: "Save new time" }));
-    confirm = await screen.findByRole("dialog", { name: "Save the new interview time?" });
-    await user.click(within(confirm).getByRole("button", { name: "Save new time" }));
-    await vi.waitFor(() =>
-      expect(api.patch).toHaveBeenCalledWith("/admin/interviews/i1", {
-        scheduledAt: "2030-01-15T10:01:00+08:00",
-        durationMinutes: 30,
-        meetingLink: "https://meet.google.com/aaa-bbbb-ccc",
-        interviewerId: "hr1",
-      }),
-    );
   });
 });
 
@@ -313,44 +283,10 @@ describe("reschedule requests", () => {
     expect(within(ana).getByText("Reschedule requested")).toBeInTheDocument();
     expect(within(ana).getByText("Reason: Medical check-up that morning")).toBeInTheDocument();
     expect(within(ana).getByText("Request 1 of 2")).toBeInTheDocument();
-    expect(within(ana).getAllByRole("button").map((b) => b.textContent)).toEqual(["Approve", "Decline"]);
+    // decision 53: Approve opens the Schedule interview page (a link); Decline stays a button
+    expect(within(ana).getByRole("link", { name: "Approve the reschedule for Ana Cruz" })).toHaveAttribute("href", "/admin/interviews/v1/i1/approve");
+    expect(within(ana).getAllByRole("button").map((b) => b.textContent)).toEqual(["Decline"]);
     expect(within(ana).queryByRole("button", { name: /Edit time|no-show|Evaluate/ })).not.toBeInTheDocument();
-  });
-
-  it("Approve: empty date and time, the rest prefilled, posts the new time with +08:00", async () => {
-    const user = userEvent.setup();
-    rows = [requested()];
-    api.post.mockResolvedValue({ interviewId: "i9", attemptNumber: 2, status: "confirmed", applicationStatus: "interview_confirmed" });
-    renderPage();
-    await user.click(within(await rowOf("Ana Cruz")).getByRole("button", { name: "Approve the reschedule for Ana Cruz" }));
-    const dialog = await screen.findByRole("dialog", { name: "Set the new interview time" });
-    expect(within(dialog).getByLabelText("Date")).toHaveValue("");
-    expect(within(dialog).getByLabelText("Time (Philippine time)")).toHaveValue("");
-    expect(within(dialog).getByLabelText("Meeting link")).toHaveValue("https://meet.google.com/aaa-bbbb-ccc");
-    expect(
-      within(dialog).getByText(
-        'The applicant asked to reschedule: "Medical check-up that morning". The current time is cancelled and the new time is set at once; the applicant is notified.',
-      ),
-    ).toBeInTheDocument();
-
-    await user.type(within(dialog).getByLabelText("Date"), "2030-01-17");
-    await user.type(within(dialog).getByLabelText("Time (Philippine time)"), "14:30");
-    await user.click(within(dialog).getByRole("button", { name: "Approve with this time" }));
-    // decision 49: asks first
-    const confirm = await screen.findByRole("dialog", { name: "Approve with the new time?" });
-    expect(confirm).toHaveTextContent("Jan 17, 2030, 2:30 PM (Philippine time). The applicant is notified.");
-    expect(api.post).not.toHaveBeenCalled();
-    await user.click(within(confirm).getByRole("button", { name: "Approve with this time" }));
-    await vi.waitFor(() =>
-      expect(api.post).toHaveBeenCalledWith("/admin/interviews/i1/reschedule/approve", {
-        scheduledAt: "2030-01-17T14:30:00+08:00",
-        durationMinutes: 30,
-        meetingLink: "https://meet.google.com/aaa-bbbb-ccc",
-        interviewerId: "hr1",
-      }),
-    );
-    expect(api.patch).not.toHaveBeenCalled();
-    expect(toast.success).toHaveBeenCalledWith("New time set. The applicant was notified.");
   });
 
   it("Decline: states that the time stays, then posts; a 409 stays in the dialog", async () => {

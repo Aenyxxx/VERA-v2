@@ -335,96 +335,14 @@ describe("Review sheet (FR-SCR-02..06)", () => {
     expect(within(dialog).queryByRole("button", { name: "Schedule interview" })).not.toBeInTheDocument();
   });
 
-  it("fully verified → Schedule interview (S13): Philippine time sent as +08:00, interviewer defaults to me, sheet closes", async () => {
-    const user = userEvent.setup();
+  it("fully verified → Schedule interview opens the Schedule interview page (decision 53; the form is tested in ScheduleInterview.test.jsx)", async () => {
     review = sheet({ fullyVerified: true, nextStep: "schedule_interview" });
-    api.post.mockResolvedValue({ interviewId: "i1", applicationStatus: "interview_scheduled" });
-    const router = renderAt(`/admin/screening/${V}/a1`);
+    renderAt(`/admin/screening/${V}/a1`);
     const dialog = await openSheet();
-    const button = within(dialog).getByRole("button", { name: "Schedule interview" });
-    expect(button).toBeEnabled();
+    const link = within(dialog).getByRole("link", { name: "Schedule interview" });
+    expect(link).toHaveAttribute("href", `/admin/screening/${V}/a1/schedule`);
     expect(within(dialog).queryByText("Available in S13")).not.toBeInTheDocument();
-    await user.click(button);
-
-    const form = await screen.findByRole("dialog", { name: "Schedule interview" });
-    expect(within(form).getByLabelText("Interviewer")).toHaveValue("hr1"); // defaults to the signed-in HR user
-    expect(within(form).getByLabelText("Duration")).toHaveValue("30");
-
-    // Empty submit: every required field explains itself; nothing is sent.
-    await user.click(within(form).getByRole("button", { name: "Schedule interview" }));
-    expect(await within(form).findByText("Pick the interview date.")).toBeInTheDocument();
-    expect(within(form).getByText("Pick the interview time.")).toBeInTheDocument();
-    expect(within(form).getByText("Enter the meeting link (https://…).")).toBeInTheDocument();
     expect(api.post).not.toHaveBeenCalled();
-
-    await user.type(within(form).getByLabelText("Date"), "2030-01-15");
-    await user.type(within(form).getByLabelText("Time (Philippine time)"), "10:00");
-    await user.type(within(form).getByLabelText("Meeting link"), "http://meet.google.com/abc");
-    await user.click(within(form).getByRole("button", { name: "Schedule interview" }));
-    expect(await within(form).findByText("Enter the meeting link (https://…).")).toBeInTheDocument(); // https only
-    expect(api.post).not.toHaveBeenCalled();
-
-    await user.clear(within(form).getByLabelText("Meeting link"));
-    await user.type(within(form).getByLabelText("Meeting link"), "https://meet.google.com/abc-defg-hij");
-    await user.click(within(form).getByRole("button", { name: "Schedule interview" }));
-    // decision 49: asks first, with the applicant and the time
-    const confirm = await screen.findByRole("dialog", { name: "Schedule the interview?" });
-    expect(confirm).toHaveTextContent("Jan 15, 2030, 10:00 AM (Philippine time). The applicant is notified.");
-    expect(api.post).not.toHaveBeenCalled();
-    await user.click(within(confirm).getByRole("button", { name: "Schedule interview" }));
-    await vi.waitFor(() =>
-      expect(api.post).toHaveBeenCalledWith("/admin/interviews", {
-        applicationId: "a1",
-        scheduledAt: "2030-01-15T10:00:00+08:00",
-        durationMinutes: 30,
-        meetingLink: "https://meet.google.com/abc-defg-hij",
-        interviewerId: "hr1",
-      }),
-    );
-    await vi.waitFor(() => expect(router.state.location.pathname).toBe(`/admin/screening/${V}`));
-  });
-
-  it("schedule: a past time is refused in the form; an API error (e.g. 422) is shown in the dialog", async () => {
-    const user = userEvent.setup();
-    review = sheet({ fullyVerified: true, nextStep: "schedule_interview" });
-    renderAt(`/admin/screening/${V}/a1`);
-    const dialog = await openSheet();
-    await user.click(within(dialog).getByRole("button", { name: "Schedule interview" }));
-    const form = await screen.findByRole("dialog", { name: "Schedule interview" });
-
-    await user.type(within(form).getByLabelText("Date"), "2020-01-15");
-    await user.type(within(form).getByLabelText("Time (Philippine time)"), "10:00");
-    await user.type(within(form).getByLabelText("Meeting link"), "https://meet.google.com/abc-defg-hij");
-    await user.click(within(form).getByRole("button", { name: "Schedule interview" }));
-    expect(await within(form).findByText("The interview time must be in the future.")).toBeInTheDocument();
-    expect(screen.queryByRole("dialog", { name: "Schedule the interview?" })).not.toBeInTheDocument(); // decision 49: invalid → no confirm
-    expect(api.post).not.toHaveBeenCalled();
-
-    const { ApiError } = await import("@/lib/apiClient");
-    api.post.mockRejectedValue(new ApiError(422, "BUSINESS_RULE", "Verify the resume and every document before scheduling the interview."));
-    await user.clear(within(form).getByLabelText("Date"));
-    await user.type(within(form).getByLabelText("Date"), "2030-01-15");
-    await user.click(within(form).getByRole("button", { name: "Schedule interview" }));
-    await user.click(within(await screen.findByRole("dialog", { name: "Schedule the interview?" })).getByRole("button", { name: "Schedule interview" }));
-    expect(await within(form).findByRole("alert")).toHaveTextContent("Verify the resume and every document before scheduling the interview.");
-  });
-
-  it("decision 49: Cancel on 'Schedule the interview?' sends nothing and keeps the form", async () => {
-    const user = userEvent.setup();
-    review = sheet({ fullyVerified: true, nextStep: "schedule_interview" });
-    renderAt(`/admin/screening/${V}/a1`);
-    const dialog = await openSheet();
-    await user.click(within(dialog).getByRole("button", { name: "Schedule interview" }));
-    const form = await screen.findByRole("dialog", { name: "Schedule interview" });
-    await user.type(within(form).getByLabelText("Date"), "2030-01-15");
-    await user.type(within(form).getByLabelText("Time (Philippine time)"), "10:00");
-    await user.type(within(form).getByLabelText("Meeting link"), "https://meet.google.com/abc-defg-hij");
-    await user.click(within(form).getByRole("button", { name: "Schedule interview" }));
-    await user.click(within(await screen.findByRole("dialog", { name: "Schedule the interview?" })).getByRole("button", { name: "Cancel" }));
-
-    await vi.waitFor(() => expect(screen.queryByRole("dialog", { name: "Schedule the interview?" })).not.toBeInTheDocument());
-    expect(api.post).not.toHaveBeenCalled();
-    expect(within(screen.getByRole("dialog", { name: "Schedule interview" })).getByLabelText("Date")).toHaveValue("2030-01-15");
   });
 
   it("once scheduled, the sheet points to Interview Assessment instead of a next-step button", async () => {

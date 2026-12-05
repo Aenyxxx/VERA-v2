@@ -3,6 +3,7 @@ import { APPLICATION_STATUS as A, SECTION_CODES, VACANCY_STATUS, WITH_CLIENT_STA
 import { pool } from "../../db/pool.js";
 import { withTransaction } from "../../db/tx.js";
 import { closeOutVacancy, countEndorsed } from "../../domain/closeOut.js";
+import { deleteEvents } from "../calendar/calendarSync.js";
 import { expireJobInvitations } from "../../domain/invitationExpiry.js";
 import { assertTransition, PUBLISHED_EDITABLE_STATUSES, unarchiveStatus } from "../../domain/vacancyStatus.js";
 import { AppError, businessRule, notFound, validationError } from "../../lib/errors.js";
@@ -282,6 +283,8 @@ export async function editVacancy(vacancyId, body, userId) {
  * endorsed applicant waits for the client's decision. Close (pause or cap) never closes out.
  * Unarchive (decision 40-5) changes only the status, to draft / filled / closed (never open): no notice, no pool
  * matching, nothing the archive's close-out moved is restored.
+ * Decision 53: the calendar events of the interviews the archive cancelled are deleted LAST, after the commit and the
+ * read-back, best effort (deleteEvents never throws), so a Google failure never rolls the archive back.
  */
 export async function changeVacancyStatus(vacancyId, action, body, userId) {
   const closeOut = await withTransaction(userId, async (client) => {
@@ -328,5 +331,6 @@ export async function changeVacancyStatus(vacancyId, action, body, userId) {
     return null;
   });
   const vacancy = await getVacancy(vacancyId);
+  if (closeOut) await deleteEvents(closeOut.cancelledEventIds); // decision 53: last, best effort
   return closeOut ? { ...vacancy, closeOut: { notSelected: closeOut.notSelected.length, standby: closeOut.standby.length } } : vacancy;
 }

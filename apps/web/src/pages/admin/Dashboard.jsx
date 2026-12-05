@@ -8,6 +8,7 @@ import {
   Handshake,
   Users,
   UsersRound,
+  Video,
 } from "lucide-react";
 import { Link } from "react-router-dom";
 
@@ -92,6 +93,25 @@ const interviewColumns = [
     header: "Interviewer",
     enableSorting: false,
     cell: ({ row }) => row.original.interviewerName ?? <span className="text-muted-foreground">Not set</span>,
+  },
+  {
+    // Decision 53: the interview's meeting link (Google Meet or HR's own), opened in a new tab
+    id: "join",
+    header: () => <span className="sr-only">Join</span>,
+    enableSorting: false,
+    cell: ({ row }) =>
+      row.original.meetingLink ? (
+        <a
+          href={row.original.meetingLink}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={`Join the interview with ${row.original.applicantName}`}
+          className="inline-flex min-h-11 items-center gap-1.5 rounded-md font-semibold text-primary outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/40"
+        >
+          <Video className="size-4" aria-hidden="true" />
+          Join
+        </a>
+      ) : null,
   },
 ];
 

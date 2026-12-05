@@ -8,7 +8,7 @@ import { CLOSE_OUT_REASON, closeOutCandidates, closeOutTarget, closeOutVacancy, 
 const VACANCY = "66666666-6666-4666-8666-666666666666";
 
 /** A fake transaction client over a list of applications (stale-read safe updates like the real SQL). */
-function fakeClient(applications, { actor = "hr-1" } = {}) {
+function fakeClient(applications, { actor = "hr-1", eventIds = {} } = {}) {
   const calls = [];
   const client = {
     calls,
@@ -42,6 +42,10 @@ function fakeClient(applications, { actor = "hr-1" } = {}) {
         return { rows: [], rowCount: 1 };
       }
       if (flat.includes('as "endorsed"')) return { rows: [{ endorsed: applications.filter((a) => params[1].includes(a.status)).length }] };
+      // decision 53: the cancelled attempts' calendar events (eventIds: applicationId → event ids, null = no event)
+      if (flat.startsWith("update public.interview_schedule set status = $2")) {
+        return { rows: (eventIds[params[0]] ?? []).map((calendarEventId) => ({ calendarEventId })), rowCount: 1 };
+      }
       return { rows: [], rowCount: 1 };
     },
   };
@@ -88,7 +92,7 @@ describe("closeOutVacancy", () => {
       app("a7", A.DID_NOT_PASS),
     ];
     const client = fakeClient(apps);
-    await expect(closeOutVacancy(client, VACANCY, "archived")).resolves.toEqual({ notSelected: ["a1", "a2", "a3"], standby: ["a4", "a5"] });
+    await expect(closeOutVacancy(client, VACANCY, "archived")).resolves.toEqual({ notSelected: ["a1", "a2", "a3"], standby: ["a4", "a5"], cancelledEventIds: [] });
 
     expect(apps.map((a) => [a.applicationId, a.status])).toEqual([
       ["a1", A.NOT_SELECTED],
@@ -187,7 +191,7 @@ describe("closeOutVacancy", () => {
 
   it("nothing open: no locks beyond the caller's, no writes", async () => {
     const client = fakeClient([app("d1", A.HIRED), app("d2", A.DID_NOT_PASS)]);
-    await expect(closeOutVacancy(client, VACANCY, "archived")).resolves.toEqual({ notSelected: [], standby: [] });
+    await expect(closeOutVacancy(client, VACANCY, "archived")).resolves.toEqual({ notSelected: [], standby: [], cancelledEventIds: [] });
     expect(client.calls).toHaveLength(1);
   });
 
@@ -200,7 +204,7 @@ describe("closeOutVacancy", () => {
   it("S16 fill: an endorsed applicant still waiting for the client → standby; the item keeps outcome pending with remarks", async () => {
     const apps = [app("g1", A.ENDORSED), app("g2", A.HIRED), app("g3", A.PASSED_AWAITING_CONFIRMATION), app("g4", A.WAITING_POOL)];
     const client = fakeClient(apps);
-    await expect(closeOutVacancy(client, VACANCY, "filled")).resolves.toEqual({ notSelected: ["g4"], standby: ["g1", "g3"] });
+    await expect(closeOutVacancy(client, VACANCY, "filled")).resolves.toEqual({ notSelected: ["g4"], standby: ["g1", "g3"], cancelledEventIds: [] });
     expect(apps.map((a) => [a.applicationId, a.status])).toEqual([
       ["g1", A.STANDBY],
       ["g2", A.HIRED],
@@ -226,7 +230,7 @@ describe("closeOutVacancy", () => {
   it("archive never moves an endorsed applicant (the caller refuses archive while anyone is endorsed)", async () => {
     const apps = [app("h1", A.ENDORSED), app("h2", A.PASSED)];
     const client = fakeClient(apps);
-    await expect(closeOutVacancy(client, VACANCY, "archived")).resolves.toEqual({ notSelected: [], standby: ["h2"] });
+    await expect(closeOutVacancy(client, VACANCY, "archived")).resolves.toEqual({ notSelected: [], standby: ["h2"], cancelledEventIds: [] });
     expect(apps[0].status).toBe(A.ENDORSED);
     expect(closeOutTarget(A.ENDORSED, "archived")).toBeNull();
     expect(closeOutTarget(A.ENDORSED, "filled")).toBe(A.STANDBY);
@@ -264,7 +268,7 @@ describe("closeOutVacancy", () => {
   it("decision 37C fill: the client stages → standby like the final interview; items keep outcome pending with remarks", async () => {
     const apps = [app("s1", A.FOR_TRAINING), app("s2", A.FOR_REQUIREMENTS), app("s3", A.FOR_ORIENTATION), app("s4", A.HIRED)];
     const client = fakeClient(apps);
-    await expect(closeOutVacancy(client, VACANCY, "filled")).resolves.toEqual({ notSelected: [], standby: ["s1", "s2", "s3"] });
+    await expect(closeOutVacancy(client, VACANCY, "filled")).resolves.toEqual({ notSelected: [], standby: ["s1", "s2", "s3"], cancelledEventIds: [] });
     expect(apps.map((a) => a.status)).toEqual([A.STANDBY, A.STANDBY, A.STANDBY, A.HIRED]);
     expect(sqlOf(client, "update public.endorsement_item set outcome_remarks = $2").map((c) => c.params[0])).toEqual(["s1", "s2", "s3"]);
   });
@@ -272,7 +276,7 @@ describe("closeOutVacancy", () => {
   it("Phase 2 fill: final interview scheduled and for hiring → standby, items keep outcome pending with remarks", async () => {
     const apps = [app("m1", A.FINAL_INTERVIEW_SCHEDULED), app("m2", A.FOR_HIRING), app("m3", A.HIRED)];
     const client = fakeClient(apps);
-    await expect(closeOutVacancy(client, VACANCY, "filled")).resolves.toEqual({ notSelected: [], standby: ["m1", "m2"] });
+    await expect(closeOutVacancy(client, VACANCY, "filled")).resolves.toEqual({ notSelected: [], standby: ["m1", "m2"], cancelledEventIds: [] });
     expect(apps.map((a) => a.status)).toEqual([A.STANDBY, A.STANDBY, A.HIRED]);
     expect(sqlOf(client, "update public.endorsement_item set outcome_remarks = $2").map((c) => c.params)).toEqual([
       ["m1", "vacancy filled", "pending"],
@@ -301,8 +305,19 @@ describe("closeOutVacancy", () => {
     // then HR archives the filled vacancy
     const client = fakeClient(apps);
     await expect(countEndorsed(client, VACANCY)).resolves.toBe(0);
-    await expect(closeOutVacancy(client, VACANCY, "archived")).resolves.toEqual({ notSelected: [], standby: [] });
+    await expect(closeOutVacancy(client, VACANCY, "archived")).resolves.toEqual({ notSelected: [], standby: [], cancelledEventIds: [] });
     expect(apps.map((a) => a.status)).toEqual(afterFill); // nothing moved
     expect(client.calls.filter((c) => /^(insert|update|delete)/.test(c.sql))).toEqual([]); // nothing written
+  });
+});
+
+describe("decision 53: the calendar events of the cancelled attempts", () => {
+  it("are returned (never null ones) for the caller to delete after its commit; closeOut itself never calls Google", async () => {
+    const apps = [app("c1", A.INTERVIEW_CONFIRMED), app("c2", A.SHORTLISTED), app("c3", A.WAITING_POOL), app("c4", A.PASSED)];
+    const client = fakeClient(apps, { eventIds: { c1: ["ev-c1"], c2: [null] } });
+    const result = await closeOutVacancy(client, VACANCY, "archived");
+    expect(result).toEqual({ notSelected: ["c1", "c2", "c3"], standby: ["c4"], cancelledEventIds: ["ev-c1"] });
+    const attempts = sqlOf(client, "update public.interview_schedule set status = $2::public.interview_status");
+    expect(attempts[0].sql).toContain('returning calendar_event_id as "calendarEventId"');
   });
 });

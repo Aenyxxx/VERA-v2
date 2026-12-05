@@ -100,13 +100,18 @@ export async function findActivePoolEntry(client, applicantId) {
   return rows[0] ?? null;
 }
 
-/** The application's live interview attempts → cancelled (the same rule as the close-out). */
+/**
+ * The application's live interview attempts → cancelled (the same rule as the close-out). Decision 53: returns the
+ * calendar event ids of the cancelled attempts (the caller deletes them after the commit).
+ */
 export async function cancelLiveInterviews(client, applicationId) {
-  await client.query(
+  const { rows } = await client.query(
     `update public.interview_schedule set status = $2::public.interview_status, updated_at = now()
-      where application_id = $1::uuid and status = any($3::public.interview_status[])`,
+      where application_id = $1::uuid and status = any($3::public.interview_status[])
+      returning calendar_event_id as "calendarEventId"`,
     [applicationId, I.CANCELLED, LIVE_INTERVIEW_STATUSES],
   );
+  return rows.map((row) => row.calendarEventId).filter(Boolean);
 }
 
 /** With the client: the item keeps outcome pending with HR's marker (like the close-out's "vacancy filled"). */

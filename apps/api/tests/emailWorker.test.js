@@ -8,6 +8,8 @@ import { NOTIFICATION_TYPE as N } from "@vera/shared";
 import { notifyStaff } from "../src/domain/notify.js";
 import {
   BATCH_SIZE,
+  findInviteFor,
+  INVITE_SQL,
   MAX_ATTEMPTS,
   NEXT_PENDING_SQL,
   processOne,
@@ -237,5 +239,179 @@ describe("shortError", () => {
   it("keeps only the nodemailer code and SMTP reply code", () => {
     expect(shortError(Object.assign(new Error("535 Username and Password not accepted"), { code: "EAUTH", responseCode: 535 }))).toBe("EAUTH 535");
     expect(shortError(new Error("anything"))).toBe("SEND_FAILED");
+  });
+});
+
+describe("decision 53: the calendar invite (.ics) on interview emails (Q30)", () => {
+  const APP_ID = "77777777-7777-4777-8777-777777777777";
+  const ORGANIZER = "agency@gmail.com";
+  const interviewRow = (over = {}) =>
+    pendingRow({
+      notification_id: "11111111-1111-4111-8111-111111111111",
+      notification_type: "interview_scheduled",
+      application_id: APP_ID,
+      title: "Interview scheduled: Cashier",
+      message: "Your online interview for Cashier is on … Join here: https://meet.google.com/abc-defg-hij …",
+      ...over,
+    });
+  const attempt = (over = {}) => ({
+    status: "confirmed",
+    scheduledAt: "2026-12-12T02:00:00.000Z",
+    durationMinutes: 30,
+    meetingLink: "https://meet.google.com/abc-defg-hij",
+    reminders: [1440, 30],
+    jobTitle: "Cashier",
+    before: 0,
+    after: 0,
+    inviteSent: false,
+    inviteWithNotice: true,
+    ...over,
+  });
+  /** A pool whose single client serves one pending row and the invite lookup. */
+  function invitePool(row, found) {
+    const { pool, clients } = fakePool([row]);
+    const connect = pool.connect;
+    pool.connect = vi.fn(async () => {
+      const client = await connect();
+      const base = client.query.getMockImplementation();
+      client.query.mockImplementation(async (sql, params) => {
+        if (sql !== INVITE_SQL) return base(sql, params);
+        client.queries.push([sql.trim(), params]);
+        return { rows: found ? [found] : [] };
+      });
+      return client;
+    });
+    return { pool, clients };
+  }
+  async function send(row, found) {
+    const { pool, clients } = invitePool(row, found);
+    const mailer = { send: vi.fn().mockResolvedValue({ messageId: "m" }) };
+    const counts = await runEmailBatch({ pool, mailer, origin: "https://vera.example", now: NOW, organizer: ORGANIZER });
+    return { counts, email: mailer.send.mock.calls[0]?.[0], clients };
+  }
+
+  it("the newest interview notice of a live attempt → METHOD:REQUEST, UID per application, SEQUENCE = notices before it", async () => {
+    const { counts, email, clients } = await send(interviewRow(), attempt({ before: 1 }));
+    expect(counts.sent).toBe(1);
+    expect(email.icalEvent.method).toBe("REQUEST");
+    const ics = email.icalEvent.content.replace(/\r\n /g, "");
+    expect(ics).toContain("METHOD:REQUEST");
+    expect(ics).toContain(`UID:interview-${APP_ID}@vera`);
+    expect(ics).toContain("SEQUENCE:1");
+    expect(ics).toContain("DTSTART:20261212T020000Z"); // 10:00 Philippine time
+    expect(ics).toContain("ORGANIZER;CN=Confiable Manpower Solutions Inc.:mailto:agency@gmail.com");
+    expect(ics).toContain("ATTENDEE;ROLE=REQ-PARTICIPANT;RSVP=FALSE:mailto:ana@example.com");
+    expect(ics).toContain("TRIGGER:-PT1440M");
+    expect(email.text).toContain("This is an automated message."); // the body and footer are unchanged
+    // the lookup is by application id + type, in the same short transaction, read-only
+    const lookup = clients[0].queries.find(([sql]) => sql === INVITE_SQL.trim());
+    expect(lookup[1]).toEqual([APP_ID, ["interview_scheduled", "interview_rescheduled"], "2026-12-04T01:59:00.000Z", "11111111-1111-4111-8111-111111111111"]);
+  });
+
+  it("interview_rescheduled is a REQUEST too (the same UID moves to the new time)", async () => {
+    const { email } = await send(interviewRow({ notification_type: "interview_rescheduled" }), attempt({ before: 2, scheduledAt: "2026-12-13T06:30:00.000Z" }));
+    expect(email.icalEvent.content).toContain("SEQUENCE:2");
+    expect(email.icalEvent.content).toContain("DTSTART:20261213T063000Z");
+  });
+
+  it("a newer interview notice exists → no attachment (the newer email carries the current invite); the email still goes", async () => {
+    const { counts, email } = await send(interviewRow(), attempt({ after: 1 }));
+    expect(counts.sent).toBe(1);
+    expect(email).not.toHaveProperty("icalEvent");
+  });
+
+  it.each([["cancelled"], ["no_show"], ["completed"], ["rescheduled"]])("the attempt is %s by now → no attachment", async (status) => {
+    const { email } = await send(interviewRow(), attempt({ status }));
+    expect(email).not.toHaveProperty("icalEvent");
+  });
+
+  it("a waiting reschedule request is still live → REQUEST", async () => {
+    const { email } = await send(interviewRow(), attempt({ status: "reschedule_requested" }));
+    expect(email.icalEvent.method).toBe("REQUEST");
+  });
+
+  it("inviteWithNotice off → no attachment", async () => {
+    const { email } = await send(interviewRow(), attempt({ inviteWithNotice: false }));
+    expect(email).not.toHaveProperty("icalEvent");
+  });
+
+  it("not_selected after an earlier interview email was SENT, attempt cancelled → METHOD:CANCEL, SEQUENCE one above the last REQUEST", async () => {
+    const row = interviewRow({ notification_type: "not_selected", title: "Job closed: Cashier", message: "The Cashier job is no longer open…" });
+    const { email } = await send(row, attempt({ status: "cancelled", before: 2, inviteSent: true }));
+    expect(email.icalEvent.method).toBe("CANCEL");
+    expect(email.icalEvent.content).toContain("METHOD:CANCEL");
+    expect(email.icalEvent.content).toContain("STATUS:CANCELLED");
+    expect(email.icalEvent.content).toContain("SEQUENCE:2");
+  });
+
+  it("not_selected without an earlier SENT interview email (or no cancelled attempt) → no CANCEL", async () => {
+    const row = interviewRow({ notification_type: "not_selected" });
+    expect((await send(row, attempt({ status: "cancelled", inviteSent: false }))).email).not.toHaveProperty("icalEvent");
+    expect((await send(row, attempt({ status: "confirmed", inviteSent: true }))).email).not.toHaveProperty("icalEvent");
+    expect((await send(row, null)).email).not.toHaveProperty("icalEvent"); // never interviewed
+  });
+
+  it("other types and staff-free rows never look anything up (no extra query)", async () => {
+    const { clients, email } = await send(pendingRow({ notification_type: "application_submitted", application_id: APP_ID }), attempt());
+    expect(email).not.toHaveProperty("icalEvent");
+    expect(sqlOf(clients[0])).toEqual(["BEGIN", "select", "update", "COMMIT"]);
+  });
+
+  it("the invite never names the client company (rule 4): the lookup selects the job title only", async () => {
+    expect(INVITE_SQL).not.toMatch(/company/i);
+    const { email } = await send(interviewRow(), attempt());
+    expect(email.icalEvent.content).not.toMatch(/Kabayan|ClayGo/);
+    expect(email.icalEvent.content.replace(/\r\n /g, "")).toContain("SUMMARY:Online interview: Cashier");
+  });
+
+  it("owner: a failed invite lookup (e.g. 42703) never blocks the queue: savepoint rolled back, email sent without the invite, next row sent", async () => {
+    const second = pendingRow({ notification_id: "22222222-2222-4222-8222-222222222222", title: "Application received" });
+    const { pool, clients } = fakePool([interviewRow(), second]);
+    const connect = pool.connect;
+    pool.connect = vi.fn(async () => {
+      const client = await connect();
+      const base = client.query.getMockImplementation();
+      client.query.mockImplementation(async (sql, params) => {
+        if (sql !== INVITE_SQL) return base(sql, params);
+        client.queries.push([sql.trim(), params]);
+        throw Object.assign(new Error('column "reminders_minutes" does not exist'), { code: "42703" });
+      });
+      return client;
+    });
+    const warn = vi.fn();
+    const mailer = { send: vi.fn().mockResolvedValue({ messageId: "m" }) };
+    const counts = await runEmailBatch({ pool, mailer, origin: "https://vera.example", now: NOW, organizer: ORGANIZER, logger: { warn, info: vi.fn(), error: vi.fn() } });
+
+    expect(counts).toMatchObject({ sent: 2, error: 0 }); // the batch went on to the next row
+    expect(mailer.send).toHaveBeenCalledTimes(2);
+    expect(mailer.send.mock.calls[0][0]).not.toHaveProperty("icalEvent"); // the invite is optional, the email is not
+    const first = clients[0].queries.map(([sql]) => sql);
+    expect(first).toContain("savepoint invite_lookup");
+    expect(first).toContain("rollback to savepoint invite_lookup");
+    expect(first).not.toContain("release savepoint invite_lookup");
+    expect(first.at(-1)).toBe("COMMIT");
+    expect(first.indexOf("rollback to savepoint invite_lookup")).toBeLessThan(first.findIndex((sql) => sql.startsWith("update public.notification")));
+    expect(updatesOf(clients[0])[0][1].slice(0, 2)).toEqual(["11111111-1111-4111-8111-111111111111", "sent"]);
+    // the log holds the notification id and the code only (no address, no text)
+    expect(warn).toHaveBeenCalledWith({ notificationId: "11111111-1111-4111-8111-111111111111", code: "42703" }, "email sent without the calendar invite");
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(/ana@example.com|Cashier|reminders_minutes/);
+  });
+
+  it("a successful lookup releases its savepoint", async () => {
+    const { clients } = await send(interviewRow(), attempt());
+    const sqls = clients[0].queries.map(([sql]) => sql);
+    expect(sqls).toContain("savepoint invite_lookup");
+    expect(sqls).toContain("release savepoint invite_lookup");
+    expect(sqls).not.toContain("rollback to savepoint invite_lookup");
+  });
+
+  it("findInviteFor without an organizer (MAIL_FROM unset) → null, no query", async () => {
+    const client = { query: vi.fn() };
+    expect(await findInviteFor(client, interviewRow(), { organizer: null, now: NOW })).toBeNull();
+    expect(client.query).not.toHaveBeenCalled();
+  });
+
+  it("NEXT_PENDING_SQL reads the type and the application id for the lookup", () => {
+    expect(NEXT_PENDING_SQL).toContain("n.notification_type, n.application_id");
   });
 });

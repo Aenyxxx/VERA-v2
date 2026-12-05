@@ -1,4 +1,5 @@
 // SQL for interview scheduling (S13). HR queries may show the company and scores; the applicant query never does.
+// Decision 53: the attempt also stores its Google Calendar event, where its link came from, and its reminders.
 // Functions that write take the transaction client first. interview_schedule rows are only written while their
 // application row is locked (DATABASE_SCHEMA §8), so they need no lock of their own.
 import { ACCOUNT_STATUS, APPLICATION_STATUS as A, ENDORSEMENT_OUTCOME, INTERVIEW_STATUS as I, STAFF_ROLES } from "@vera/shared";
@@ -23,14 +24,23 @@ export async function listInterviewers(db = pool) {
   return rows;
 }
 
-export async function isActiveInterviewer(interviewerId, db = pool) {
+/**
+ * The active HR / admin interviewer, or null. Decision 53: fullName is the stored name only (null when none: the
+ * notice then says "with your interviewer"); the email is used only as the calendar guest, never in a notice.
+ */
+export async function findActiveInterviewer(interviewerId, db = pool) {
   const { rows } = await db.query(
-    `select 1 from public.user_account
+    `select 1 as "active", user_account_id as "userId", full_name as "fullName", email
+       from public.user_account
       where user_account_id = $1 and role = any($2::public.user_role[]) and account_status = $3`,
     [interviewerId, STAFF_ROLES, ACCOUNT_STATUS.ACTIVE],
   );
-  return rows.length === 1;
+  return rows[0] ?? null;
 }
+
+// Decision 53: the columns the Schedule interview page and the services read.
+const CALENDAR_COLUMNS = `s.meeting_link_source as "meetingLinkSource", s.calendar_event_id as "calendarEventId",
+            s.reminders_minutes as "remindersMinutes"`;
 
 /** Open interview attempts for HR (combined list, both groups; FR-INT-01), incl. reschedule requests (Phase 4). */
 export async function listInterviewsForHr({ vacancyId }, db = pool) {
@@ -45,7 +55,8 @@ export async function listInterviewsForHr({ vacancyId }, db = pool) {
             a.status as "applicationStatus", a.applicant_type as "applicantType",
             trim(concat_ws(' ', p.first_name, p.last_name)) as "applicantName", p.photo_path as "photoPath",
             m.matching_score::float as "matchingScore",
-            v.job_vacancy_id as "vacancyId", v.job_title as "jobTitle", c.company_name as "companyName"
+            v.job_vacancy_id as "vacancyId", v.job_title as "jobTitle", c.company_name as "companyName",
+            ${CALENDAR_COLUMNS}
        from public.interview_schedule s
        join public.application a on a.application_id = s.application_id
        join public.applicant p on p.applicant_id = a.applicant_id
@@ -59,6 +70,39 @@ export async function listInterviewsForHr({ vacancyId }, db = pool) {
     [vacancyId ?? null],
   );
   return rows;
+}
+
+/** One live attempt for the Schedule interview page (Edit time / Approve; decision 53), same columns as the list. */
+export async function findInterviewForHr(interviewId, db = pool) {
+  const { rows } = await db.query(
+    `select s.interview_schedule_id as "interviewId", s.application_id as "applicationId",
+            s.status, s.attempt_number as "attemptNumber", s.scheduled_at as "scheduledAt",
+            s.duration_minutes as "durationMinutes", s.meeting_link as "meetingLink",
+            s.interviewer_id as "interviewerId", coalesce(u.full_name, u.email) as "interviewerName",
+            case when s.status = '${I.RESCHEDULE_REQUESTED}' then s.reschedule_reason end as "rescheduleReason",
+            a.reschedule_requests as "rescheduleRequests", a.status as "applicationStatus",
+            trim(concat_ws(' ', p.first_name, p.last_name)) as "applicantName",
+            v.job_vacancy_id as "vacancyId", v.job_title as "jobTitle", c.company_name as "companyName",
+            ${CALENDAR_COLUMNS}
+       from public.interview_schedule s
+       join public.application a on a.application_id = s.application_id
+       join public.applicant p on p.applicant_id = a.applicant_id
+       join public.job_vacancy v on v.job_vacancy_id = a.job_vacancy_id
+       join public.company c on c.company_id = v.company_id
+       left join public.user_account u on u.user_account_id = s.interviewer_id
+      where s.interview_schedule_id = $1 and s.status in (${LIVE}) and a.status in (${IN_INTERVIEW})`,
+    [interviewId],
+  );
+  return rows[0] ?? null;
+}
+
+/** The active email template of a notice type (decision 55), for the email preview; null when none is active. */
+export async function findEmailTemplate(type, db = pool) {
+  const { rows } = await db.query(
+    "select subject, body from public.email_template where template_key = $1 and is_active",
+    [type],
+  );
+  return rows[0] ?? null;
 }
 
 /**
@@ -116,12 +160,14 @@ export async function findInterview(interviewId, db = pool) {
             s.duration_minutes as "durationMinutes", a.reschedule_requests as "rescheduleRequests",
             a.job_vacancy_id as "vacancyId", a.applicant_id as "applicantId",
             p.user_account_id as "userId", trim(concat_ws(' ', p.first_name, p.last_name)) as "applicantName",
-            v.job_title as "jobTitle", c.company_name as "companyName"
+            v.job_title as "jobTitle", c.company_name as "companyName", a.status as "applicationStatus",
+            s.meeting_link as "meetingLink", iu.email as "interviewerEmail", ${CALENDAR_COLUMNS}
        from public.interview_schedule s
        join public.application a on a.application_id = s.application_id
        join public.applicant p on p.applicant_id = a.applicant_id
        join public.job_vacancy v on v.job_vacancy_id = a.job_vacancy_id
        join public.company c on c.company_id = v.company_id
+       left join public.user_account iu on iu.user_account_id = s.interviewer_id
       where s.interview_schedule_id = $1`,
     [interviewId],
   );
@@ -131,33 +177,64 @@ export async function findInterview(interviewId, db = pool) {
 /**
  * Decision 37: new attempts are inserted `confirmed` (set at once, confirmed_at stays null: the applicant never
  * confirmed). confirm_due_at is NOT NULL and gets the interview time; it is no confirmation deadline any more.
+ * Decision 53: the event id, the link's source (manual / google_meet), calendar_synced_at (now when the event was
+ * written before the transaction) and the reminders ($10–$13).
  */
 export async function insertInterview(
   client,
-  { applicationId, interviewerId, scheduledAt, durationMinutes, meetingLink, status, confirmDueAt, hrId, attemptNumber = 1 },
+  {
+    applicationId,
+    interviewerId,
+    scheduledAt,
+    durationMinutes,
+    meetingLink,
+    status,
+    confirmDueAt,
+    hrId,
+    attemptNumber = 1,
+    calendarEventId = null,
+    meetingLinkSource = "manual",
+    calendarSynced = false,
+    reminders = [],
+  },
 ) {
   const { rows } = await client.query(
     `insert into public.interview_schedule
        (application_id, interviewer_id, scheduled_at, duration_minutes, meeting_link, confirm_due_at, created_by, attempt_number,
-        status)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9::public.interview_status)
+        status, calendar_event_id, meeting_link_source, calendar_synced_at, reminders_minutes)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9::public.interview_status, $10, $11,
+             case when $12::boolean then now() end, $13::smallint[])
      returning interview_schedule_id as "interviewId", status, attempt_number as "attemptNumber",
-               scheduled_at as "scheduledAt", confirm_due_at as "confirmDueAt"`,
-    [applicationId, interviewerId, scheduledAt, durationMinutes, meetingLink, confirmDueAt, hrId, attemptNumber, status],
+               scheduled_at as "scheduledAt", confirm_due_at as "confirmDueAt", meeting_link as "meetingLink",
+               meeting_link_source as "meetingLinkSource"`,
+    [
+      applicationId, interviewerId, scheduledAt, durationMinutes, meetingLink, confirmDueAt, hrId, attemptNumber, status,
+      calendarEventId, meetingLinkSource, calendarSynced, reminders,
+    ],
   );
   return rows[0];
 }
 
-/** HR edits the open attempt in place (attempt_number unchanged); confirm_due_at follows the new time (decision 37). */
-export async function updateInterview(client, interviewId, { interviewerId, scheduledAt, durationMinutes, meetingLink, confirmDueAt }) {
+/**
+ * HR edits the open attempt in place (attempt_number unchanged); confirm_due_at follows the new time (decision 37).
+ * Decision 53: the event id, the link's source, calendar_synced_at (now, or kept when only the commit follows) and
+ * the reminders ($7–$10).
+ */
+export async function updateInterview(
+  client,
+  interviewId,
+  { interviewerId, scheduledAt, durationMinutes, meetingLink, confirmDueAt, calendarEventId = null, meetingLinkSource = "manual", calendarSynced = false, reminders = [] },
+) {
   const { rows } = await client.query(
     `update public.interview_schedule
         set interviewer_id = $2, scheduled_at = $3, duration_minutes = $4, meeting_link = $5,
-            confirm_due_at = $6, updated_at = now()
+            confirm_due_at = $6, calendar_event_id = $7, meeting_link_source = $8,
+            calendar_synced_at = case when $9::boolean then now() else calendar_synced_at end,
+            reminders_minutes = $10::smallint[], updated_at = now()
       where interview_schedule_id = $1 and status in (${OPEN})
       returning interview_schedule_id as "interviewId", status, scheduled_at as "scheduledAt",
-                confirm_due_at as "confirmDueAt"`,
-    [interviewId, interviewerId, scheduledAt, durationMinutes, meetingLink, confirmDueAt],
+                confirm_due_at as "confirmDueAt", meeting_link as "meetingLink", meeting_link_source as "meetingLinkSource"`,
+    [interviewId, interviewerId, scheduledAt, durationMinutes, meetingLink, confirmDueAt, calendarEventId, meetingLinkSource, calendarSynced, reminders],
   );
   return rows[0] ?? null;
 }

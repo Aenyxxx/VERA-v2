@@ -188,6 +188,7 @@ describe("GET /api/admin/dashboard (FR-ADM-01)", () => {
     expect(sql).toContain("s.scheduled_at >= (date_trunc('day', now() at time zone $4::text) at time zone $4::text)");
     expect(sql).not.toContain("s.scheduled_at >= now()");
     expect(sql).toContain("order by s.scheduled_at, s.interview_schedule_id");
+    expect(sql).toContain('s.meeting_link as "meetingLink"'); // decision 53: the Join link (HR dashboard only)
     expect(sql).toContain("limit $3");
   });
 

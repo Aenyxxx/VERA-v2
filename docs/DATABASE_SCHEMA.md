@@ -76,6 +76,7 @@ erDiagram
   user_account ||--o{ notification : receives
   user_account ||--o{ consent_record : "gives (v2, decision 42)"
   user_account |o--o{ email_template : "last edited"
+  user_account |o--o{ google_calendar_connection : "connected (v2, decision 53)"
 
   applicant ||--o{ applicant_data_version : "versions (v2, decision 44)"
   resume ||--o{ applicant_data_version : "file of"
@@ -90,7 +91,8 @@ erDiagram
 *`email_template` (v2, decision 55, migration #18) is keyed by `template_key` = `notification.notification_type`; it has no foreign key to `notification`.*
 *`applicant` gains two attributes in v2 (decision 48, `20261205005000`): `photo_path`, `photo_updated_at`; no new entity or relationship (the file is in the `photos` bucket).*
 *`applicant` gains five more (decision 46, `20261205006000`): `province_code`, `city_code`, `barangay_code`, `barangay`, `zip_code`. The PSGC lists are reference JSON in the API (`apps/api/data/psgc/`), not tables, so no new entity.*
-*v2 attributes on existing entities: `resume_extraction.extraction_source`, `ocr_confidence` (43); `applicant.current_data_version_id`, `application.data_version_id` (44); `user_account.talent_pool_opt_in` (42); `job_vacancy.job_role_id`, `created_from_template_id` (51) and the six `reapply_*` columns (52); `notification.email_attempts` (55).*
+*`google_calendar_connection` (v2, decision 53, `20261206013000`) is one row (`connection_id = 1`): the agency's Google account; `connected_by` → `user_account` (set null).*
+*v2 attributes on existing entities: `interview_schedule.calendar_event_id`, `meeting_link_source`, `calendar_synced_at`, `reminders_minutes` (53); `resume_extraction.extraction_source`, `ocr_confidence` (43); `applicant.current_data_version_id`, `application.data_version_id` (44); `user_account.talent_pool_opt_in` (42); `job_vacancy.job_role_id`, `created_from_template_id` (51) and the six `reapply_*` columns (52); `notification.email_attempts` (55).*
 
 ---
 
@@ -274,6 +276,12 @@ erDiagram
 **`interview_schedule`** — one row per attempt; `attempt_number` 1–3 (original + max 2 reschedules). Only one open attempt per application (partial unique index `interview_one_open_per_application`; the API turns a violation into 409). `meeting_link` required (online only). `confirm_due_at` default now + 3 days.
 - *Sprint (S13):* the API sets `confirm_due_at` = min(now + `response_deadline_days`, `scheduled_at`); HR's **Edit time** updates the open attempt in place (`attempt_number` stays 1 while reschedule requests are deferred); Mark no-show sets `expired` (unconfirmed) or `no_show` (confirmed). Status parameters are cast to `public.interview_status` in SQL.
 - *Decision 37 (Oct 24, 2026; **no migration, no ERD change**):* interviews are **notify only**. A new attempt is inserted with `status = 'confirmed'` (= the interview is set; existing enum value reused) and the application moves `shortlisted → interview_confirmed`; `confirmed_at` stays **null** (the applicant never confirmed). `confirm_due_at` stays NOT NULL but is **no confirmation deadline** any more: Schedule, Edit time and an approved reschedule write the interview time into it, and no query treats it as a deadline (the applicant status panel no longer reads it; the applicant list no longer returns it; Mark no-show on a set attempt uses `scheduled_at` only). `pending_confirmation` and `interview_scheduled` remain only on old rows (their old no-show rule still reads `confirm_due_at`).
+- *v2, decision 53 (migration `20261206013000_v2_interviews.sql`):*
+  - **`calendar_event_id text null`**: the attempt's Google Calendar event in the agency calendar (1–1024 characters; null = no event: not connected, or an own-link event not created yet / Google failed).
+  - **`meeting_link_source text not null default 'manual'`** (`manual` | `google_meet`, check `interview_schedule_link_source_check`): `google_meet` = VERA created the Meet link with the event; check `interview_schedule_meet_has_event`: a `google_meet` row always has an event id.
+  - **`calendar_synced_at timestamptz null`**: when the event last matched the row (insert / patch).
+  - **`reminders_minutes smallint[] not null default '{}'`**: at most 5, each 0..10080, no nulls (check `interview_schedule_reminders_check`); the Google event's reminders and the .ics VALARMs.
+  - Existing rows: `manual`, no event, no reminders (no backfill). An approved reschedule copies the event id to the new attempt; the `rescheduled` row keeps it as history (owner). Every cancel, sync and compare-and-set acts on **live** attempts only, and nothing looks an attempt up by `calendar_event_id`.
 - The initial migration's comments on `interview_confirmed` ("other applications terminated") and `terminated` are out of date: confirming an interview does not touch any other application, because an applicant has at most one ongoing application (BR-17). Applied migrations are not edited.
 
 **`competency_rating`** — rating 1–5 for **every one of the 15 items**, per application. Reuse source for talent-pool applicants (`v_latest_competency_rating`).
@@ -334,7 +342,12 @@ erDiagram
   - The API always appends the footer ("This is an automated message. Please do not reply to this email." / "Confiable Manpower Solutions Inc.").
 - RLS on, no policies.
 
-**`system_setting`** — key/value (jsonb): `response_deadline_days` (3), `max_reschedules` (2), `interview_reminder_hours` (24), `default_matching_threshold` (40), `default_cap_multiplier` (8); *v2, decision 52:* `default_reapply_rule` (System Settings → Reapply rules). The other keys have no settings screen (seeded values); System Settings (decision 51) holds job roles, templates and reapply rules.
+**`system_setting`** — key/value (jsonb): `response_deadline_days` (3), `max_reschedules` (2), `interview_reminder_hours` (24), `default_matching_threshold` (40), `default_cap_multiplier` (8); *v2, decision 52:* `default_reapply_rule` (System Settings → Reapply rules); *v2, decision 53:* `calendar_settings` (`{"autoMeet":true,"inviteWithNotice":true,"addInterviewerGuest":false,"defaultDurationMinutes":30}`; no time-zone key: always Asia/Manila) and `interview_default_reminders` (`[1440,30,10]`), both edited by HR and the admin (A14).
+
+**`google_calendar_connection`** (v2, decision 53, migration `20261206013000_v2_interviews.sql`) — the ONE agency Google account (A5).
+- **Columns:** `connection_id smallint` pk (always 1, check `google_calendar_connection_single`), `account_email` (3–320), `refresh_token_encrypted` (`v1:<iv>:<tag>:<ciphertext>` base64, AES-256-GCM with `TOKEN_ENCRYPTION_KEY`, check `google_calendar_connection_token_format`), `calendar_id` (default `primary`), `scopes`, `connected_by` → `user_account` (set null), `connected_at`, `last_ok_at`, `last_error` (a short code ≤ 200, e.g. `invalid_grant` = Reconnect needed, `unreachable 503`; never a token or a message).
+- **Writers:** the OAuth callback (admin only; Connect / Change account replace the row, clear `last_error`), Disconnect (deletes it), every Google call (`last_ok_at` / `last_error`). The token is never returned to a route or logged.
+- RLS on, no policies. The other keys have no settings screen (seeded values); System Settings (decision 51) holds job roles, templates and reapply rules.
 
 ---
 
@@ -599,7 +612,7 @@ The exact text lives in the repository; the fragments are `freePoolEntry` (`doma
 
 ## 7. Applying this schema to your existing Supabase project
 
-**v2 migrations: apply in filename order** (audit H1, Dec 5, 2026). Each one is written and approved by the owner. **Applied status (owner verified Dec 5, 2026): files 1–3 are applied; files 4–12 (`20261205006000` … `20261206012000`, 9 files) are NOT applied.** The API code needs all 12. Run the remaining ones in this order in the SQL Editor, each followed by its verification block below (the blocks are in the same order):
+**v2 migrations: apply in filename order** (audit H1, Dec 5, 2026). Each one is written and approved by the owner. **Applied status (owner verified Dec 5, 2026): files 1–3 are applied; files 4–12 (`20261205006000` … `20261206012000`, 9 files) are NOT applied.** The API code needs all 12 (13 with decision 53). Run the remaining ones in this order in the SQL Editor, each followed by its verification block below (the blocks are in the same order):
 
 | # | File | Decision | Needs first | Applied |
 |---|---|---|---|---|
@@ -615,6 +628,7 @@ The exact text lives in the repository; the fragments are `freePoolEntry` (`doma
 | 10 | `20261206010000_v2_employment_history.sql` (#19d, 45) | 45 | — | **no** |
 | 11 | `20261206011000_v2_applicant_data_versions.sql` (#19d, 44) | 44 | — | **no** |
 | 12 | `20261206012000_v2_applicant_skills.sql` (#20e, 50 Part B) | 50 Part B | 5 and 11 (`applicant_data_version`) | **no** |
+| 13 | `20261206013000_v2_interviews.sql` (#21, 53's part) | 53 | — | **no** (written Dec 5, 2026; owner yes) |
 
 **Before file 4:** v2 still shares v1's Supabase project (HANDOFF), and files 1–3 are already applied there. **Move v1 to its own Supabase project before the 9 remaining files are applied.**
 
@@ -1063,6 +1077,29 @@ select (select count(*) from information_schema.tables where table_schema = 'pub
 - **Expected:** `2, 2, 0, 0, 0`.
 - **After an applicant saves skills** in Review extracted details: one `applicant_skill` row per bank skill hit (with that version's id), and new terms in `unmapped_skill_term` (status `new`).
 
+**Verifying `20261206013000_v2_interviews.sql`** (v2, decision 53; approved by the owner Dec 5, 2026).
+- Run it in the SQL Editor **before** starting the new API code: scheduling writes the four `interview_schedule` columns, and System Settings reads the two settings and the connection.
+- Then run:
+```sql
+select (select count(*) from information_schema.tables
+          where table_schema = 'public' and table_name = 'google_calendar_connection')                       as tbl,         -- 1
+       (select relrowsecurity from pg_class where oid = 'public.google_calendar_connection'::regclass)       as rls_on,      -- true
+       (select count(*) from pg_policies
+          where schemaname = 'public' and tablename = 'google_calendar_connection')                          as policies,    -- 0
+       (select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'interview_schedule'
+          and column_name in ('calendar_event_id', 'meeting_link_source', 'calendar_synced_at', 'reminders_minutes')) as cols,  -- 4
+       (select count(*) from pg_constraint where conname in ('interview_schedule_link_source_check',
+          'interview_schedule_meet_has_event', 'interview_schedule_event_id_check', 'interview_schedule_reminders_check')) as checks, -- 4
+       (select count(*) from public.interview_schedule
+          where meeting_link_source <> 'manual' or calendar_event_id is not null or reminders_minutes <> '{}') as changed,     -- 0
+       (select count(*) from public.system_setting
+          where setting_key in ('calendar_settings', 'interview_default_reminders'))                         as settings,    -- 2
+       (select count(*) from public.google_calendar_connection)                                             as connections; -- 0
+```
+- **Expected:** `1, true, 0, 4, 4, 0, 2, 0`.
+- **After the admin connects:** one row, `calendar_id = primary`, `refresh_token_encrypted` starts `v1:`, `last_error` null.
+- **After HR schedules with the Meet link:** the attempt has `meeting_link_source = google_meet`, an event id and `meeting_link` = `https://meet.google.com/…`.
+
 **Checking the document types (decision 29; no migration, read-only)** — run once before the final test:
 ```sql
 -- Expect 0 rows on the reset database. Later, only certificate / diploma / other may appear;
@@ -1095,7 +1132,9 @@ A transaction may skip a level, but never locks an earlier level after a later o
 | Document request (S12) | job_vacancy → application | same |
 | Drop (S12) | job_vacancy → applicant → application, then `refreshShortlist` (vacancy already held) | `screening.service.js` → `dropApplication` |
 | Data version save + recompute (v2, decision 44) | job_vacancy (only when recomputing) → applicant (`lockForVersion`, first in the save) → application (`lockApplicationForRecompute`), then `refreshShortlist`; svc `/match` ran before the transaction | `domain/dataVersions.js` |
-| Schedule interview / edit time / applicant confirm (S13) | job_vacancy → application; the attempt is read again after the application lock | `interviews.service.js` |
+| Schedule interview / edit time / applicant confirm (S13) | job_vacancy → application; the attempt is read again after the application lock. *Decision 53:* a Meet change calls Google **before** the transaction (no lock held); inside it, the attempt's `calendar_event_id` is re-read and must equal the first read (else 409 "The calendar was just updated…"); a transaction that fails afterwards deletes / moves back the event | `interviews.service.js` |
+| Own-link calendar event after the commit (decision 53, owner change 1) | **Exception: no lock.** After the schedule / edit / approve commits, `calendar.repository.setAttemptEvent` writes the new event id in ONE statement: `update … set calendar_event_id = $2, calendar_synced_at = now() where interview_schedule_id = $1 and calendar_event_id is not distinct from $3 and status = any(live)` (compare-and-set). Safe because every other writer of the attempt holds the application lock and changes `status` or `calendar_event_id`, so a concurrent edit, cancel or no-show makes it a no-op; the new event is then deleted again | `modules/calendar/calendarSync.js` → `syncOwnLinkEvent` |
+| Calendar cleanup after a cancel (decision 53) | none: the archive / fill close-out, the 39-4 deactivation and the no-show return the cancelled attempts' event ids from their own transaction; the Google deletes run **after** the commit (and after the ban / the rematch / the read-back), concurrently, best effort | `calendarSync.deleteEvents` |
 | Mark no-show (S13) | the Drop transaction above (job_vacancy → applicant → application); its `checkLocked` hook re-reads and closes the attempt under those locks | `interviews.service.js` → `markNoShow` |
 | Evaluate (S14) | job_vacancy → applicant (the `talent_pool` entry is per applicant) → application; the latest attempt (with `scheduled_at <= now()`) and the application's matching/passing scores are read again after the application lock; then `competency_rating` × 15, `final_evaluation`, attempt → `completed`, status change, pool entry | `evaluations.service.js` → `evaluateApplication` |
 | Reuse ratings (S14) | job_vacancy → applicant → application; verification, the WSM-03 source lookup, and the scores are read again after the application lock; then `final_evaluation`, status change, pool entry | `evaluations.service.js` → `reuseRatings` |
