@@ -276,3 +276,75 @@ describe("decision 51: New vacancy (p14)", () => {
     expect(await screen.findByRole("heading", { name: "New vacancy", level: 1 })).toBeInTheDocument();
   });
 });
+
+// Decision 54 (Q32): a template's or past posting's weights first; otherwise the Competency Profile's default weights
+// (GET /admin/vacancies/defaults → sectionWeights). Defaults here differ from the template's 30 / 30 / 40 on purpose.
+describe("decision 54: section weight precedence for a new vacancy", () => {
+  const PROFILE_DEFAULTS = [
+    { sectionCode: "A", weight: 25 },
+    { sectionCode: "B", weight: 25 },
+    { sectionCode: "C", weight: 50 },
+  ];
+  const withDefaults = (copy = COPY) => {
+    const base = api.get.getMockImplementation();
+    api.get.mockImplementation(async (path) => {
+      if (path === "/admin/vacancies/defaults") return { matchingThreshold: 40, capMultiplier: 8, sectionWeights: PROFILE_DEFAULTS };
+      if (path === "/admin/vacancies/v1/copy") return copy;
+      return base(path);
+    });
+  };
+  const weightFields = () => [
+    screen.getByLabelText("A. Communication and Interpersonal Skills"),
+    screen.getByLabelText("B. Personal Effectiveness Skills and Traits"),
+    screen.getByLabelText("C. Job Specific Skills and Experience"),
+  ];
+  async function saveDraft(user) {
+    await user.selectOptions(screen.getByLabelText("Company"), "co-1");
+    if (screen.getByLabelText("Job role").value === "") await user.selectOptions(screen.getByLabelText("Job role"), "r1");
+    if (screen.getByLabelText("Job title").value === "") await set(user, "Job title", "Cashier");
+    await set(user, "Passing score (%)", "75");
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/admin/vacancies", expect.anything()));
+    return api.post.mock.calls.find(([path]) => path === "/admin/vacancies")[1];
+  }
+
+  it("Start blank: the form starts at the profile's default weights", async () => {
+    withDefaults();
+    const { user } = renderNew();
+    await user.click(await screen.findByRole("button", { name: "Start blank" }));
+    await screen.findByRole("heading", { name: "Create job vacancy", level: 1 });
+    expect(weightFields().map((f) => f.value)).toEqual(["25", "25", "50"]);
+  });
+
+  it("a template's weights win over the profile's defaults", async () => {
+    withDefaults();
+    const { user } = renderNew();
+    await user.click(await screen.findByRole("button", { name: /Cashier · standard/ }));
+    await screen.findByText("From template: Cashier · standard");
+    await user.click(screen.getByRole("button", { name: "Use this template" }));
+    await screen.findByRole("heading", { name: "Create job vacancy", level: 1 });
+    expect(weightFields().map((f) => f.value)).toEqual(["30", "30", "40"]);
+    expect((await saveDraft(user)).sectionWeights).toEqual(WEIGHTS);
+  });
+
+  it("a past posting's own weights win over the profile's defaults", async () => {
+    withDefaults({ ...COPY, sectionWeights: [{ sectionCode: "A", weight: 50 }, { sectionCode: "B", weight: 50 }, { sectionCode: "C", weight: 0 }] });
+    const first = renderNew();
+    await first.user.click(await screen.findByRole("tab", { name: "Past postings" }));
+    await first.user.click(await screen.findByRole("button", { name: /Cashier · Kabayan Mart/ }));
+    await first.user.click(await screen.findByRole("button", { name: "Continue to vacancy form" }));
+    await screen.findByRole("heading", { name: "Create job vacancy", level: 1 });
+    expect(weightFields().map((f) => f.value)).toEqual(["50", "50", "0"]);
+  });
+
+  it("a past posting without weights → the profile's defaults are saved with the vacancy", async () => {
+    withDefaults(); // COPY has sectionWeights: []
+    const { user } = renderNew();
+    await user.click(await screen.findByRole("tab", { name: "Past postings" }));
+    await user.click(await screen.findByRole("button", { name: /Cashier · Kabayan Mart/ }));
+    await user.click(await screen.findByRole("button", { name: "Continue to vacancy form" }));
+    await screen.findByRole("heading", { name: "Create job vacancy", level: 1 });
+    expect(weightFields().map((f) => f.value)).toEqual(["25", "25", "50"]);
+    expect((await saveDraft(user)).sectionWeights).toEqual(PROFILE_DEFAULTS);
+  });
+});

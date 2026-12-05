@@ -8,7 +8,9 @@ Short, factual status for the next session. Rules and conventions: `CLAUDE.md`. 
 
 1. **Repo state.** Repo **VERA-v2**, branch `master`. **v1** = tag **`v1-defense`** in github.com/Aenyxxx/VERA (points at `f119a32`; never changed). Working tree clean after each commit; the owner commits and pushes.
 2. **Built and committed** (newest first; details: each decision's **Status** in `docs/V2_PANEL_CHANGES.md` and FINAL_DESIGN_DECISIONS rows 41–61):
-   - **53 Stage B, built, NOT committed yet (Dec 5, 2026):** the interviews (Meet before the transaction, own link after the commit), the cancel paths (close-out, deactivation, no-show: events deleted last), the notice texts, the email `.ics` (savepoint), the Dashboard Join link, the Schedule interview page (the dialog removed), web tests, every doc. The owner reviewed the core diffs in batches (`private-notes/53-batch1..3.diff`) and commits.
+   - **54 Stage B, built, NOT committed yet (Dec 5, 2026):** the Competency profile page (`/admin/interviews/competency-profile`, the button on Interview Assessment; rename, Add item, Remove, Move up / Move down, Section weights, Edit log, a confirm listing every change, 409 Reload, phone layout), EvaluationForm (any item count, `profileVersion`, **Reload the form** on the 409), VacancyForm default weights (template / past posting first), web tests, every doc (PRD, TRD, APP_FLOW, DATABASE_SCHEMA §2 / §3 / §6.3 / §7, ALGORITHM + regenerated index / handout, UI_REDESIGN, CLAUDE.md rule 2, V2_PANEL_CHANGES, FINAL_DESIGN_DECISIONS row 54, USER_GUIDE §4.20, CHANGELOG).
+   - `398f4d9` **54 Stage A** (WSM-03 reuse on the source's own items with the goldens unchanged, the competency profile API + `audit_log`, evaluate `profileVersion` 409 / 400 / 422 + the shared profile lock, `competency_label`, default section weights; migration `20261206014000` written, not applied; core diffs reviewed in `private-notes/54-batch1..3.diff`).
+   - `909d06d` **53 Stage B** (Meet / own-link calendar sync, cancel cleanup after commit, interview notices + .ics, Join link, Schedule interview page).
    - `8e96ae4` **53 Stage A** (Google Calendar connection, OAuth, settings tabs, `.ics` builder; migration `20261206013000` written, not applied).
    - `1d61cd8` audit fixes: M2(a) match-input edits refused (409) while a job offer or invitation is pending; M1 `application.data_version_id` stamped at invitation accept; L1 Setup full width; L2 supporting-document upload message; a date-independent email worker test.
    - `36ba1f7` **50 Part B** (MAT-06 alias mapping, applicant skill counts, Review terms; migration `20261206012000`).
@@ -26,8 +28,8 @@ Short, factual status for the next session. Rules and conventions: `CLAUDE.md`. 
    - `eb596f0` **55 core** (applicant email outbox over Gmail SMTP; migration `20261204010000`).
    - `0fc8e25` **61 shell part**; `f6250e7` **49 Part A**; `d378596` **60**.
    - `015323a`, `3d027b5`, `559a153` docs: the v2 plan, mockups, owner answers A5–A35.
-   - **Not built yet:** 54, 55 remainder (templates tab, email log, HTML email), 56, 57, 58, 59, 61 remainder.
-3. **Suites (Dec 5, after 53 Stage B):** svc **245**, web **627** (59 files), api **1,500** (84 files); `pnpm lint` clean; `pnpm algo:check` passed (36 blocks, 27 registered steps; 53 touches no algorithm). *(After `1d61cd8`: svc 245, web 604 / 58, api 1,396 / 78; after Stage A: api 1,461 / 83, web 615 / 58.)*
+   - **Not built yet:** 55 remainder (templates tab, email log, HTML email), 56, 57, 58, 59, 61 remainder.
+3. **Suites (Dec 5, after 54 Stage B):** svc **245**, web **651** (60 files), api **1,581** (86 files); `pnpm lint` clean; `pnpm algo:check` passed (**37 blocks**, 27 registered steps: 54 adds a second WSM-03 block). *(After 54 Stage A: api 1,581 / 86, web 627 / 59. After 53 Stage B: svc 245, web 627 / 59, api 1,500 / 84, algo 36 / 27.)* *(After `1d61cd8`: svc 245, web 604 / 58, api 1,396 / 78; after Stage A: api 1,461 / 83, web 615 / 58.)*
 4. **Database.** VERA-v2 still uses **the same Supabase project as v1** (v1 backup: `private-notes/backup/v1-db-2026-12-02.dump`; the fresh-start reset was run, keeping **admin@vera.test** and **hr.vera@email.test**). Applied there: v1 migrations #1–#16 (§2). **The 12 v2 migrations are written and approved. Applied status (owner verified Dec 5, 2026): 1–3 APPLIED; 4–12 (9 files) NOT applied.** The current API code needs all 12. Apply the rest **in filename order**, each followed by its verification block in `docs/DATABASE_SCHEMA.md` §7 (same order), **only after the v1 project move** (item 5):
    1. `20261204010000_v2_foundation.sql` (#18, 55 core) — **APPLIED** (verified Dec 5, 2026)
    2. `20261205000000_v2_applicant_consent.sql` (#19a, 42 / 49 Part B) — **APPLIED** (verified Dec 5, 2026)
@@ -42,11 +44,12 @@ Short, factual status for the next session. Rules and conventions: `CLAUDE.md`. 
    11. `20261206011000_v2_applicant_data_versions.sql` (#19d, 44) — not applied
    12. `20261206012000_v2_applicant_skills.sql` (#20e, 50 Part B; needs 5 and 11) — not applied
    13. `20261206013000_v2_interviews.sql` (#21, 53's part; owner yes Dec 5, 2026) — not applied (the API code of 53 needs it)
-   - Still planned (not written): #20e rest (54: `competency_section.default_weight`, `competency_rating.competency_label`, `audit_log`), ~~#21 `v2_interviews`~~ (written as file 13 above) (53), #17 + #22 client accounts (59; #17 must be renamed to sort after `20261206012000`, see V2 §C).
+   14. `20261206014000_v2_competency_profile.sql` (#20e rest, 54's part; owner yes 2026-12-05) — **not applied** (the API code of 54 needs it: rating inserts write `competency_label`; the profile page and `/vacancies/defaults` read `default_weight` and `audit_log`)
+   - Still planned (not written): ~~#20e rest (54)~~ (written as file 14 above), ~~#21 `v2_interviews`~~ (written as file 13 above) (53), #17 + #22 client accounts (59; #17 must be renamed to sort after `20261206012000`, see V2 §C).
 5. **Owner items before the next test round** (Claude changes nothing in dashboards or `.env`):
    - [x] **v2 migrations 1–3 applied** (`20261204010000`, `20261205000000`, `20261205005000`; owner verified Dec 5, 2026), on the project v1 still shares.
    - [ ] **v1 project move:** move v1 to its own Supabase project **before** the 9 remaining v2 migrations are applied.
-   - [ ] **Apply the 9 remaining v2 migrations** (item 4, files 4–12, filename order) and run each verification block; then record "applied" here, in DATABASE_SCHEMA §7 and in the CHANGELOG.
+   - [ ] **Apply the 9 remaining v2 migrations** (item 4, files 4–12, filename order) and run each verification block; then record "applied" here, in DATABASE_SCHEMA §7 and in the CHANGELOG. *(Files 13 (53) and 14 (54) follow, in the same order; each has its verification block.)*
    - Until then, the API code at `master` needs tables that do not exist yet (files 4–12): do not run `pnpm dev` against that project.
    - [ ] **Supabase / Brevo checklist (41):** Brevo account, the agency Gmail as a verified single sender, an SMTP key; Supabase → Authentication: custom SMTP (Brevo, port 587, sender name "VERA"), Confirm email on, OTP length 6, the **Confirm signup** template with `{{ .Token }}` and the no-reply footer, rate limits raised. Status: not confirmed.
    - [ ] **Applicant emails (55):** a Gmail **App Password** in `apps/api/.env` (`SMTP_*`, `MAIL_FROM`) and `JOBS_ENABLED=true`.
@@ -57,8 +60,9 @@ Short, factual status for the next session. Rules and conventions: `CLAUDE.md`. 
 6. **Open items (code / scripts):**
    - `scripts/check-*.ps1` still send `city` / `province` text in profile bodies; they need the PSGC codes (46) and the v2 rules (declaration, address, reapply) before they are run again (V2 §B Day 9).
    - The PSGC source CSV (`scripts/psgc-source/`) is git-ignored: only needed to rebuild `apps/api/data/psgc/` from a new PSA quarter (TRD §10).
-   - Open questions for 54, 56–59 are in V2 §C (Q31–Q36); answer each in that decision's plan. (Q29 / Q30 answered in 53.)
-7. **Next:** commit 53 Stage B (owner); then 55's templates tab / email log (with `audit_log`, Q33) and 54; then Day 8 (56, 57, 58, 59, 61 remainder). Plan first, one decision per task (V2 §B).
+   - **Check scripts for Day 9 (decision 54; listed, not edited, not run):** the evaluate POST now needs `profileVersion` (from `GET /api/admin/applications/:id/evaluation`), else 400: `check-s14.ps1` (rubric at lines 257–267; also its "15 ratings" checks at 444 / 496 and the SQL comments at 530–570), `check-s15.ps1` (275–283), `check-s16.ps1` (282–286), `check-s17.ps1` (317–325), `check-p2.ps1` (222–230). `check-s14-score.mjs` needs no change.
+   - Open questions for 56–59 are in V2 §C (Q34–Q36); answer each in that decision's plan. (Q29 / Q30 answered in 53, Q31–Q33 in 54.)
+7. **Next:** commit 54 Stage B (owner); apply migrations 4–14 in filename order after the v1 project move (item 5); then 55's templates tab / email log (`audit_log` exists: area `email_template`); then Day 8 (56, 57, 58, 59, 61 remainder). Plan first, one decision per task (V2 §B).
 8. **Laptop setup needs.** These are git-ignored, so copy them by hand:
    - `apps/api/.env`, `apps/web/.env`, `apps/svc/.env`
    - `private-notes/`. It is excluded only through the PC's `.git/info/exclude`, so add `private-notes/` to the laptop's `.git/info/exclude` as well.

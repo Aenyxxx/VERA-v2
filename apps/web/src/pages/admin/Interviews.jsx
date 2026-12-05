@@ -1,5 +1,5 @@
 import { APPLICANT_TYPE_LABELS, INTERVIEW_STATUS } from "@vera/shared";
-import { CalendarCheck, CalendarClock, CalendarDays, CalendarX, ClipboardCheck, ExternalLink, UserX } from "lucide-react";
+import { CalendarCheck, CalendarClock, CalendarDays, CalendarX, ClipboardCheck, ClipboardList, ExternalLink, UserX } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -242,7 +242,16 @@ export default function Interviews() {
 
   return (
     <>
-      <PageHeader title="Interview Assessment" />
+      <PageHeader
+        title="Interview Assessment"
+        actions={
+          // decision 54 (p10): the Competency profile is reached from here (A13)
+          <Link to="/admin/interviews/competency-profile" className={buttonVariants({ variant: "secondary" })}>
+            <ClipboardList aria-hidden="true" />
+            Competency profile
+          </Link>
+        }
+      />
 
       <div className="mb-4 flex flex-col gap-1.5 rounded-xl bg-card p-4 shadow-card ring-1 ring-border/80 sm:flex-row sm:items-center sm:gap-3">
         <Label htmlFor="interview-vacancy-filter" className="text-heading">

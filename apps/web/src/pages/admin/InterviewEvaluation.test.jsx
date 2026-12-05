@@ -12,7 +12,7 @@ vi.mock("@/lib/apiClient", async (importOriginal) => ({
   ...(await importOriginal()),
   api: { get: vi.fn(), post: vi.fn() },
 }));
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 
 // Each test clicks up to 15 rating radios with userEvent (each click re-renders the live preview). In the full parallel
 // run (pnpm test: api, web and svc at once) that took over the default 5 s per test and the 1 s findBy wait, so a test
@@ -324,5 +324,118 @@ describe("Interview Assessment evaluation page", () => {
     renderPage();
     expect(await screen.findByText("Application not found")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Interview Assessment" })).toHaveAttribute("href", "/admin/interviews/v1");
+  });
+});
+
+// Decision 54: the Competency Profile is editable, so a section may have any number of items (each section keeps at
+// least one); the form rates every item shown, and a 409 "profile changed" offers Reload the form.
+describe("decision 54: an edited Competency Profile", () => {
+  const VERSION_2 = "cd".repeat(32);
+  // A with 4 items, B as before (9), C with 5 items: 18 in all.
+  const EDITED = [
+    { ...SECTIONS[0], items: [...SECTIONS[0].items, { competencyId: "A4", competencyName: "Active listening" }] },
+    SECTIONS[1],
+    {
+      ...SECTIONS[2],
+      items: [...SECTIONS[2].items, { competencyId: "C4", competencyName: "Safety awareness" }, { competencyId: "C5", competencyName: "Use of tools" }],
+    },
+  ];
+  const EDITED_ITEMS = EDITED.flatMap((s) => s.items);
+  // A = 5, 4, 4, 3 → (16 − 4) × 2500 / 4 = 7500 → 75.00 · B as the worked example → 75.00 · C = 5 × 5 → 100.00
+  const EDITED_RATINGS = [5, 4, 4, 3, 4, 4, 4, 4, 5, 4, 3, 4, 4, 5, 5, 5, 5, 5];
+  async function rateEdited(user, ratings) {
+    for (const [i, item] of EDITED_ITEMS.entries()) {
+      if (ratings[i] != null) await user.click(choice(item.competencyName, ratings[i]));
+    }
+  }
+
+  it("4 items in A and 5 in C: every item is shown, Save waits for all 18, and the POST sends the 18 ratings with the version", async () => {
+    const user = userEvent.setup();
+    data = page({ sections: EDITED, profileVersion: VERSION_2 });
+    api.post.mockResolvedValue({ applicationId: "a1", status: "passed", finalScore: 82.16, passed: true });
+    renderPage();
+    await screen.findByRole("heading", { name: "Interview Assessment" });
+    expect(within(section("A")).getAllByRole("radiogroup")).toHaveLength(4);
+    expect(within(section("B")).getAllByRole("radiogroup")).toHaveLength(9);
+    expect(within(section("C")).getAllByRole("radiogroup")).toHaveLength(5);
+    expect(within(section("A")).getByText("Section score – rate all 4 items")).toBeInTheDocument();
+    expect(within(section("C")).getByText("Section score – rate all 5 items")).toBeInTheDocument();
+
+    await rateEdited(user, EDITED_RATINGS.slice(0, 17));
+    expect(saveButton()).toBeDisabled();
+    expect(within(section("A")).getByText("Section score 75.00%")).toBeInTheDocument();
+    await user.click(choice("Use of tools", 5));
+    expect(saveButton()).toBeEnabled();
+    expect(within(section("C")).getByText("Section score 100.00%")).toBeInTheDocument();
+    // (3000 × 7500 + 3000 × 7500 + 4000 × 10000) / 10000 = 8500 → 85.00; final (7931 + 8500) / 2 = 8215.5 → 82.16
+    expect(within(summary()).getByText("85.00%")).toBeInTheDocument();
+    expect(within(summary()).getByText("82.16%")).toBeInTheDocument();
+
+    await user.click(saveButton());
+    const dialog = await screen.findByRole("dialog", { name: "Save the evaluation for Ana Cruz?" });
+    await user.click(within(dialog).getByRole("button", { name: "Save evaluation" }));
+    await vi.waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith("/admin/applications/a1/evaluation", {
+        ratings: EDITED_ITEMS.map((item, i) => ({ competencyId: item.competencyId, rating: EDITED_RATINGS[i] })),
+        profileVersion: VERSION_2,
+      }),
+    );
+  });
+
+  it("409 'profile changed' → Reload the form reads the page again (new items, new version) and clears every rating", async () => {
+    const user = userEvent.setup();
+    api.post.mockRejectedValue(new ApiError(409, "CONFLICT", "The competency profile changed. Reload the form."));
+    renderPage();
+    await screen.findByRole("heading", { name: "Interview Assessment" });
+    await rate(user, WORKED);
+    await user.click(saveButton());
+    const dialog = await screen.findByRole("dialog", { name: "Save the evaluation for Ana Cruz?" });
+    await user.click(within(dialog).getByRole("button", { name: "Save evaluation" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("The competency profile changed. Reload the form.");
+
+    data = page({ sections: EDITED, profileVersion: VERSION_2 }); // what the API now answers
+    const reads = api.get.mock.calls.filter(([path]) => path === "/admin/applications/a1/evaluation").length;
+    await user.click(within(dialog).getByRole("button", { name: "Reload the form" }));
+
+    expect(await screen.findByRole("radiogroup", { name: "Safety awareness" })).toBeInTheDocument();
+    expect(api.get.mock.calls.filter(([path]) => path === "/admin/applications/a1/evaluation").length).toBeGreaterThan(reads);
+    expect(screen.queryByRole("dialog", { name: "Save the evaluation for Ana Cruz?" })).not.toBeInTheDocument();
+    expect(within(itemGroup("Oral Communication/Listening")).getAllByRole("radio").map((r) => r.getAttribute("aria-checked"))).toEqual([
+      "false", "false", "false", "false", "false",
+    ]);
+    expect(saveButton()).toBeDisabled();
+    expect(toast.info).toHaveBeenCalledWith("The form was reloaded with the current competency profile. Rate the items again.");
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("any other 409 shows its message without Reload the form", async () => {
+    const user = userEvent.setup();
+    api.post.mockRejectedValue(new ApiError(409, "CONFLICT", "This application was already evaluated. Refresh the page."));
+    renderPage();
+    await screen.findByRole("heading", { name: "Interview Assessment" });
+    await rate(user, WORKED);
+    await user.click(saveButton());
+    const dialog = await screen.findByRole("dialog", { name: "Save the evaluation for Ana Cruz?" });
+    await user.click(within(dialog).getByRole("button", { name: "Save evaluation" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("already evaluated");
+    expect(within(dialog).queryByRole("button", { name: "Reload the form" })).not.toBeInTheDocument();
+  });
+
+  it("a saved evaluation shows the items it was rated on (the API sends them), read-only", async () => {
+    data = page({
+      sections: EDITED,
+      canEvaluate: false,
+      blockedReason: "This application already has an evaluation.",
+      evaluation: {
+        ratings: EDITED_ITEMS.map((item, i) => ({ competencyId: item.competencyId, rating: EDITED_RATINGS[i] })),
+        sectionScores: { A: 75, B: 75, C: 100 }, interviewScore: 85, overallRating: 5, matchingScore: 79.31, finalScore: 82.16,
+        passingScore: 75, passed: true, computedAt: "2026-12-05T02:00:00.000Z", reused: false, source: null,
+      },
+    });
+    renderPage();
+    await screen.findByRole("heading", { name: "Interview Assessment" });
+    expect(within(section("A")).getAllByRole("radiogroup")).toHaveLength(4);
+    expect(choice("Active listening", 3)).toBeChecked();
+    expect(screen.queryByRole("button", { name: "Save evaluation" })).not.toBeInTheDocument();
   });
 });

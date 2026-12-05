@@ -16,6 +16,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`f119a32` in this repository's history, Oct 27, 2026). Everything from **[Unreleased]** below downward is v1; v2 changes go in this section.
 
 ### Database
+- Decision 54 (v2, Dec 5, 2026; owner yes 2026-12-05): migration `20261206014000_v2_competency_profile.sql` (#20e rest).
+  - `competency_section.default_weight` numeric(5,2), check 0..100, backfill A 30 / B 30 / C 40 (A32) with a guard (3 sections, total 100).
+  - `competency_rating.competency_label` (backfilled from `competency.competency_name`, then not null; comment).
+  - `audit_log` (area / entity / action / before / after / actor / created_at; 4 checks; index `(area, created_at desc)`; RLS on, no policies); area `competency_profile` written now, `email_template` with 55.
+  - ERD: 2 attributes, entity `audit_log`. DFD: 1.4 Manage Competency Profile (HR and Administrator), D12 "Edit Log".
+  - **Not yet applied:** file 14 in filename order, before the API code of 54; verification in DATABASE_SCHEMA §7.
 - Decision 53 (v2, Dec 5, 2026; owner yes): migration `20261206013000_v2_interviews.sql` (#21, 53's part).
   - `google_calendar_connection` (one row: the agency Google account, the refresh token AES-256-GCM encrypted, `connected_by`, `last_ok_at`, `last_error`; 6 checks; RLS on, no policies).
   - `interview_schedule.calendar_event_id`, `meeting_link_source` (manual / google_meet), `calendar_synced_at`, `reminders_minutes` (≤ 5, 0..10080); 4 checks. Existing rows: manual, no event, no reminders.
@@ -94,6 +100,12 @@ v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`
   - ERD: entity `email_template`, attribute `notification.email_attempts`.
 
 ### Added
+- Decision 54 (v2, Dec 5, 2026): **editable Competency profile** (p10; A14 HR and admin; A23; A32).
+  - **Page** `/admin/interviews/competency-profile` (the **Competency profile** button on Interview Assessment): sections A / B / C with their items (rename, Add item, Remove = deactivate, Move up / Move down; 1–20 per section), Section weights (defaults, total 100), Edit log; Discard changes / Save competency profile with a confirm listing every change; 409 Reload; one column on phones.
+  - **API** `GET` / `PUT /api/admin/competency-profile`, `GET …/log`: one save per page under only the exclusive profile lock; stale page → 409; a removed item's name → 409; two-step renames (`~tmp:` + id, never left after the commit); one `audit_log` row per change.
+  - **Evaluate:** `profileVersion` in the POST; a changed profile → 409 "The competency profile changed. Reload the form." (also under the shared profile lock, taken after the application lock); with the current version a missing item → 400, an item outside the profile → 422; `competency_label` written with each rating; the form rates any number of items and offers **Reload the form**.
+  - **New vacancy weights** (Q32): `/vacancies/defaults` returns `sectionWeights`; the form starts from them unless a template or past posting brings its own.
+  - Shared: `audit.js`, `DEFAULT_SECTION_WEIGHTS`, `ITEM_NAME_MAX`, `MAX_ITEMS_PER_SECTION`.
 - Decision 53 (v2, Dec 5, 2026): **Google Calendar and Meet** (p8, schedule-interview.png; A5, A6, A14). No new dependency (plain `fetch`, `node:crypto`).
   - **System Settings → Google Calendar:** Connect / Change account / Reconnect / Disconnect (admin only; OAuth with `calendar.events` + `openid email`, one-time state + PKCE, `offline` + `consent`, a rate-limited callback, the token encrypted), status with the Testing-mode end (7 days), options, **Send test invite**, the invite preview. **Interview defaults:** default duration and reminders.
   - **Schedule interview page** (`/admin/screening/:vacancyId/:applicationId/schedule`, `/admin/interviews/:vacancyId/:interviewId/edit|approve`): reminders, the Meet link created automatically or "Use my own meeting link instead", what one click sends, the email shown read-only (`POST /api/admin/interviews/email-preview`), one column on phones. `GET /api/admin/interviews/:id`.
@@ -221,6 +233,7 @@ v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`
   - Nothing new is sent or stored; Part B (API + `consent_record`) comes with decision 42.
 
 ### Changed
+- Decision 54 (Q31): **rating reuse scores the original interview's own items** (`buildReusedEvaluation`, a second WSM-03 block; `listSourceRatings`), also in the rematch scan and accept and the endorsement packet; never the active profile. Every existing number is byte-identical (golden pins and a 2,000-result digest written before the change). The 422 "the source lacks a rating" became "no rating in section X". PRD FR-ADM-04 (admin only → HR and admin), FR-INT-06 / 08, BR-21, §5.1; TRD §6.3 / §14; APP_FLOW §1.3 / §4.3; ALGORITHM §2 / §4 / §5 / §8 (index and handout regenerated); CLAUDE.md rule 2 ("the active items, 15 by default").
 - Decision 53: the interview notices (and so their emails) name the interviewer ("your interviewer" when there is no name; never an email address) and carry the meeting link (owner-approved wording; was "The meeting link is on your dashboard."). The 560px Schedule interview dialog is replaced by the page (Edit time and Approve too; `ScheduleInterviewDialog.jsx` removed). `closeOutVacancy` also returns the cancelled attempts' event ids.
 - Audit M2(a) (owner, Dec 5, 2026; `1d61cd8`): while a job offer or job invitation is pending, a save that would change the matching input (Review extracted details skills, Employment history job content) is refused with 409 "You have a pending job offer or invitation. Answer it first, then update your skills or work history." (`domain/dataVersions.js`: checked before any svc call and again under the applicant lock). Profile edits, reasons for leaving and gap notes are still saved. CLAUDE.md rule 5 notes it.
 - Audit M1 (`1d61cd8`): an accepted job invitation stores the applicant's current `data_version_id` on the new application (it was null).

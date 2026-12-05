@@ -1,6 +1,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
+import { useQueryClient } from "@tanstack/react-query";
 import { APPLICANT_TYPE_LABELS, APPLICATION_STATUS, RATING_INTERPRETATIONS, successProbabilityFor } from "@vera/shared";
-import { CheckCircle2, Eye, History, Save } from "lucide-react";
+import { CheckCircle2, Eye, History, RefreshCw, Save } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
@@ -20,11 +21,13 @@ import { openSignedUrl } from "@/features/documents/api";
 import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-import { useSaveEvaluation } from "./api";
+import { evaluationsKey, useSaveEvaluation } from "./api";
 import { previewScores } from "./preview";
 import { ratingsSchema, toRatingsBody } from "./schemas";
 
 const RATINGS = [1, 2, 3, 4, 5];
+/** Decision 54: the API's 409 when the Competency Profile changed after the form loaded. */
+const PROFILE_CHANGED = "The competency profile changed. Reload the form.";
 const percent = (value) => `${Number(value).toFixed(2)}%`;
 
 /**
@@ -228,20 +231,21 @@ function Summary({ data, scores, saved }) {
 }
 
 /**
- * Interview Assessment evaluation (FR-INT-06, UI_GUIDELINES §6 HR pp.19–20): the Competency Profile, all 15 items
+ * Interview Assessment evaluation (FR-INT-06, UI_GUIDELINES §6 HR pp.19–20): the Competency Profile, every active item
  * rated 1–5, grouped by section with the section weight, live section %, interview score, overall rating, and final
  * score from @vera/shared (preview only: the POST sends the ratings and the API recomputes). Once evaluated, or for
  * reused ratings (BR-21), the ratings are shown read-only with the stored scores.
  */
 export function EvaluationForm({ data }) {
   const save = useSaveEvaluation();
+  const queryClient = useQueryClient();
   const [confirming, setConfirming] = useState(false);
   const { application, vacancy, sections, evaluation } = data;
   const readOnly = Boolean(evaluation);
   const itemIds = useMemo(() => sections.flatMap((s) => s.items.map((item) => item.competencyId)), [sections]);
   const schema = useMemo(() => ratingsSchema(itemIds), [itemIds]);
 
-  const { control, handleSubmit } = useForm({
+  const { control, handleSubmit, reset } = useForm({
     resolver: zodResolver(schema),
     defaultValues: readOnly ? Object.fromEntries(evaluation.ratings.map((r) => [r.competencyId, r.rating])) : {},
   });
@@ -260,8 +264,21 @@ export function EvaluationForm({ data }) {
     : preview;
   const complete = preview.rated === preview.total;
   const canSave = !readOnly && data.canEvaluate && complete;
-  // Decision 35: no "Rate all 15 items" caption; Save simply stays disabled until all items are rated.
+  // Decision 35: no "Rate all items" caption; Save simply stays disabled until every shown item is rated (decision 54:
+  // the count follows the active Competency Profile).
   const caption = !data.canEvaluate ? data.blockedReason : complete ? "The ratings cannot be changed after saving." : null;
+
+  /**
+   * Decision 54: after a 409 the page is read again (the current items and version) and every rating is cleared, so HR
+   * rates the profile as it is now; nothing was saved.
+   */
+  function reloadForm() {
+    setConfirming(false);
+    save.reset();
+    reset({});
+    queryClient.invalidateQueries({ queryKey: [...evaluationsKey, application.applicationId] });
+    toast.info("The form was reloaded with the current competency profile. Rate the items again.");
+  }
 
   function submit(formValues) {
     save.mutate(
@@ -353,7 +370,14 @@ export function EvaluationForm({ data }) {
           pending={save.isPending}
           error={save.error?.message}
           onConfirm={handleSubmit(submit)}
-        />
+        >
+          {save.error?.status === 409 && save.error.message === PROFILE_CHANGED && (
+            <Button variant="secondary" className="self-start" onClick={reloadForm}>
+              <RefreshCw aria-hidden="true" />
+              Reload the form
+            </Button>
+          )}
+        </ConfirmDialog>
       )}
     </div>
   );

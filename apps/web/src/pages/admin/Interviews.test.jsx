@@ -122,6 +122,12 @@ describe("Interview Assessment list", () => {
     expect(screen.queryByText(/Online interviews scheduled from Resume Screening/)).not.toBeInTheDocument();
   });
 
+  it("decision 54: the header links to the Competency profile (reached from Interview Assessment, A13)", async () => {
+    renderPage();
+    await rowOf("Ana Cruz");
+    expect(screen.getByRole("link", { name: "Competency profile" })).toHaveAttribute("href", "/admin/interviews/competency-profile");
+  });
+
   it("filters by vacancy (options come from the list) and keeps the choice in the URL", async () => {
     const user = userEvent.setup();
     const router = renderPage();

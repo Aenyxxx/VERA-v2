@@ -16,6 +16,7 @@ import ReviewExtracted from "@/pages/applicant/ReviewExtracted";
 import Setup from "@/pages/applicant/Setup";
 import Applicants from "@/pages/admin/Applicants";
 import Companies from "@/pages/admin/Companies";
+import CompetencyProfile from "@/pages/admin/CompetencyProfile";
 import AdminDashboard from "@/pages/admin/Dashboard";
 import EndorsementPrint from "@/pages/admin/EndorsementPrint";
 import Endorsements from "@/pages/admin/Endorsements";
@@ -107,6 +108,9 @@ export const routes = [
               // decision 53: the Schedule interview page (schedule / edit time / approve a reschedule)
               { path: "/admin/screening/:vacancyId/:applicationId/schedule", element: <ScheduleInterview mode="schedule" /> },
               { path: "/admin/interviews", element: <Interviews /> },
+              // decision 54 (p10): the Competency profile, reached from Interview Assessment (HR and admin, A14); a static
+              // segment, so it wins over /admin/interviews/:vacancyId
+              { path: "/admin/interviews/competency-profile", element: <CompetencyProfile /> },
               { path: "/admin/interviews/:vacancyId", element: <Interviews /> },
               { path: "/admin/interviews/:vacancyId/:applicationId", element: <InterviewEvaluation /> },
               { path: "/admin/interviews/:vacancyId/:interviewId/edit", element: <ScheduleInterview mode="edit" /> },

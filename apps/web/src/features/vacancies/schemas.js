@@ -131,8 +131,12 @@ export function toPayload({ weights, cities, reapply, ...values }) {
 
 const str = (value) => (value === null || value === undefined ? "" : String(value));
 
-/** Defaults for a new vacancy; the cap follows slots × capMultiplier until HR edits it. */
-export function newVacancyValues({ matchingThreshold, capMultiplier }) {
+/**
+ * Defaults for a new vacancy; the cap follows slots × capMultiplier until HR edits it. Decision 54 (Q32): the weights
+ * start at the Competency Profile's default section weights (GET /admin/vacancies/defaults → sectionWeights); a
+ * template's or past posting's weights replace them (startValues). The vacancy then keeps its own weights.
+ */
+export function newVacancyValues({ matchingThreshold, capMultiplier, sectionWeights }) {
   return {
     companyId: "",
     jobRoleId: "",
@@ -155,7 +159,7 @@ export function newVacancyValues({ matchingThreshold, capMultiplier }) {
     endorsementCount: "1",
     matchingThreshold: str(matchingThreshold),
     passingScore: "",
-    weights: { A: "", B: "", C: "" },
+    weights: sectionWeights?.length ? weightValues(sectionWeights) : { A: "", B: "", C: "" },
   };
 }
 
@@ -181,6 +185,7 @@ const weightValues = (sectionWeights) =>
  * Decision 51 (p14): a new vacancy's form values from what New vacancy chose: a template or a past posting
  * ({ jobRoleId, jobTitle, jobDescription, keyResponsibilities, experienceRequirement, minEducationLevel,
  * sectionWeights, skills }), or nothing (Start blank). The company and slots are never filled: HR sets them.
+ * Decision 54 (Q32): the weights come from the template / past posting when it has them, else the profile's defaults.
  */
 export function startValues(defaults, start) {
   const values = newVacancyValues(defaults);

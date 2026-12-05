@@ -209,7 +209,7 @@ When HR publishes a vacancy (or clicks **Run pool matching again** while it is o
 
 ### Step 6 — Evaluation (HR)
 1. **Evaluate** opens once the interview's **start time has passed** (every interview is set when scheduled, decision 37).
-2. Rate all **15 items** from 1 to 5 (**Save evaluation** stays disabled until all 15 are rated; there is no count line). The five rating labels are shown once per section as column headers; each row shows only 1–5. The page shows the section scores, the interview score, the overall rating, and the final score live.
+2. Rate all **15 items** from 1 to 5 (**Save evaluation** stays disabled until all 15 are rated; there is no count line). *(v2, decision 54: all the items the Competency profile has at that moment, 15 by default. If someone changed the profile after you opened the page, saving says "The competency profile changed. Reload the form.": click **Reload the form**, the page shows the current items and you rate them again.)* The five rating labels are shown once per section as column headers; each row shows only 1–5. The page shows the section scores, the interview score, the overall rating, and the final score live.
 3. **Save evaluation** (final; cannot be edited):
    - final ≥ passing score → **Passed** / *Under final review* (no notice yet);
    - final < passing score → **Did not pass** / *Not selected (kept in applicant pool)*; Applicant Pool (Waiting); company blocked under the client's **reapply rule** (§4.5; by default 1 year).
@@ -398,6 +398,7 @@ The applicant never sees the rule, the date or the reason: the jobs simply reapp
 2. **Schedule interview** / **Compute final score (reused ratings)** open only when everything is verified and no request is pending.
 
 ### 4.13 Rating reuse
+*(v2, decision 54: the original interview's own ratings are used, item by item as they were given; an item added to or removed from the Competency profile later never changes or blocks a reuse.)*
 1. An applicant who already has an evaluation from an earlier application is **not interviewed again**.
 2. After verification, HR clicks **Compute final score (reused ratings)**: the original 15 ratings × this vacancy's section weights → interview score; the matching score is always new.
 3. The evaluation page opens read-only: "Ratings from {job} ({company}), {date}".
@@ -440,6 +441,19 @@ Response deadline 3 days · max 2 reschedule requests · default matching thresh
 
 ---
 
+### 4.20 Competency profile (HR and Admin; v2, decision 54)
+1. **Interview Assessment → Competency profile** opens the page. Note at the top: "Changes apply to new evaluations; saved ratings keep their wording."
+2. The three sections **A**, **B** and **C** stay. In each one you can:
+   - **rename** an item (type in its box);
+   - **Add item** (a new empty row at the end of the section);
+   - **Move up / Move down** to change the order;
+   - **Remove** an item (saved ratings keep it; the last item of a section cannot be removed: each section keeps at least one, at most 20).
+3. **Section weights:** the default weights of A, B and C (A 30 / B 30 / C 40 at first; they must total 100%). A **new vacancy** starts with them, unless you start it from a template or a past posting that has its own weights. Each vacancy keeps its own weights: changing the defaults changes no vacancy.
+4. **Save competency profile** asks first and lists every change (renamed, added, removed, reordered, weights). **Discard changes** puts back what is saved.
+5. Messages: "Each item needs its own name."; "A removed item already uses this name. Choose another name." (pick another name); "The competency profile changed. Reload the page." (someone saved meanwhile: click **Reload** and make your change again).
+6. **Edit log:** who changed what and when (newest first; **Show more** for older entries).
+7. Scores: evaluations already saved keep their items and wording; reused ratings use the original interview's items; only new interviews use the new list.
+
 ## 5. Scoring in plain words
 
 ### 5.1 Matching score (0–100)
@@ -459,7 +473,7 @@ Response deadline 3 days · max 2 reschedule requests · default matching thresh
 9. Years worked are shown to HR but never scored. Age, gender, education, and height are prescreen only.
 
 ### 5.2 Interview score (0–100): two-level Weighted Sum Model
-1. HR rates **15 items** from 1 to 5 in three sections:
+1. HR rates **15 items** from 1 to 5 in three sections *(v2, decision 54: the default list; HR and the admin may edit it, see §4.20; a section's score is still the average of its items, so the top score stays 100)*:
    - **A. Communication and Interpersonal Skills** (3 items),
    - **B. Personal Effectiveness Skills and Traits** (9 items),
    - **C. Job Specific Skills and Experience** (3 items).
@@ -631,7 +645,7 @@ Possible reasons: nobody in the pool is free (all have an ongoing or hired appli
 ## 9. Where the older documents differ from the app
 The app (code) is what this guide follows. These older statements no longer match it:
 
-1. **Routes not built** (APP_FLOW §1): `/signup/verify` (6-digit code), `/forgot-password`, `/reset-password`, `/admin/competencies` do not exist (*v2, decision 51:* `/admin/settings` now exists as **System Settings**). `/admin/reports` exists only as a **preview with sample data** (decision 34): no real figures; Export PDF / Export Excel are clickable but do nothing; there is no on-page notice that the numbers are samples. *(v2, decision 41: sign-up now uses the 6-digit code as PRD FR-AUTH-06 describes, inside the sign-up page instead of a separate `/signup/verify` route.)* **Google sign-in** and **Forgot password** are not shown (FR-AUTH-04/05); there is no Competencies page (v2: System Settings exists, decision 51).
+1. **Routes not built** (APP_FLOW §1): `/signup/verify` (6-digit code), `/forgot-password`, `/reset-password`, `/admin/competencies` do not exist *(v2, decision 54: the competency list is edited on **Interview Assessment → Competency profile**, `/admin/interviews/competency-profile`, by HR and the admin)* (*v2, decision 51:* `/admin/settings` now exists as **System Settings**). `/admin/reports` exists only as a **preview with sample data** (decision 34): no real figures; Export PDF / Export Excel are clickable but do nothing; there is no on-page notice that the numbers are samples. *(v2, decision 41: sign-up now uses the 6-digit code as PRD FR-AUTH-06 describes, inside the sign-up page instead of a separate `/signup/verify` route.)* **Google sign-in** and **Forgot password** are not shown (FR-AUTH-04/05); there is no Competencies page (v2: System Settings exists, decision 51; the Competency profile page exists, decision 54).
 2. **Scheduled jobs** (APP_FLOW §7) do not exist: no automatic expiry of document requests, interview confirmations, or endorsement confirmations, no interview reminders (FR-INT-07), no draft purge. *(v2, decision 55 core: applicant emails are sent by a background worker every 15 s when it is switched on.)* Deadlines are shown only (§4.4).
 3. **Menu names:** **Company List** opens a page titled **Company Management**. (Fixed Oct 19: the sidebar now says **Interview Assessment** like the page titles, and **Log out** in both places; the staff notice for a reschedule request says "Interview Assessment" too. DESIGN.md still keeps the mockup's "Interviews Assessment".)
 4. **Vacancy setup** (APP_FLOW §4.1): there is no **Find matches in talent pool** step; pool matching runs automatically on publish. The form sections are **Company & position · Job description · Requirements · Qualifications (prescreen) · Selection Settings · Competency weights** (docs: "Details · Requirements · Prescreen · Pipeline · Competencies & weights"; named "Pipeline settings" before decision 35).

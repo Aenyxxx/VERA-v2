@@ -77,6 +77,7 @@ erDiagram
   user_account ||--o{ consent_record : "gives (v2, decision 42)"
   user_account |o--o{ email_template : "last edited"
   user_account |o--o{ google_calendar_connection : "connected (v2, decision 53)"
+  user_account |o--o{ audit_log : "acted (v2, decision 54)"
 
   applicant ||--o{ applicant_data_version : "versions (v2, decision 44)"
   resume ||--o{ applicant_data_version : "file of"
@@ -92,7 +93,8 @@ erDiagram
 *`applicant` gains two attributes in v2 (decision 48, `20261205005000`): `photo_path`, `photo_updated_at`; no new entity or relationship (the file is in the `photos` bucket).*
 *`applicant` gains five more (decision 46, `20261205006000`): `province_code`, `city_code`, `barangay_code`, `barangay`, `zip_code`. The PSGC lists are reference JSON in the API (`apps/api/data/psgc/`), not tables, so no new entity.*
 *`google_calendar_connection` (v2, decision 53, `20261206013000`) is one row (`connection_id = 1`): the agency's Google account; `connected_by` → `user_account` (set null).*
-*v2 attributes on existing entities: `interview_schedule.calendar_event_id`, `meeting_link_source`, `calendar_synced_at`, `reminders_minutes` (53); `resume_extraction.extraction_source`, `ocr_confidence` (43); `applicant.current_data_version_id`, `application.data_version_id` (44); `user_account.talent_pool_opt_in` (42); `job_vacancy.job_role_id`, `created_from_template_id` (51) and the six `reapply_*` columns (52); `notification.email_attempts` (55).*
+*`audit_log` (v2, decision 54, `20261206014000`) records who changed a shared setting (`actor_id` → `user_account`, set null); `entity_id` is text (an item id or a section code), with no foreign key.*
+*v2 attributes on existing entities: `competency_section.default_weight`, `competency_rating.competency_label` (54); `interview_schedule.calendar_event_id`, `meeting_link_source`, `calendar_synced_at`, `reminders_minutes` (53); `resume_extraction.extraction_source`, `ocr_confidence` (43); `applicant.current_data_version_id`, `application.data_version_id` (44); `user_account.talent_pool_opt_in` (42); `job_vacancy.job_role_id`, `created_from_template_id` (51) and the six `reapply_*` columns (52); `notification.email_attempts` (55).*
 
 ---
 
@@ -198,7 +200,10 @@ erDiagram
 
 **`competency_section`** — the 3 Competency Profile sections: `section_code` A (Communication and Interpersonal Skills), B (Personal Effectiveness Skills and Traits), C (Job Specific Skills and Experience). *(migration 20261007000000, S9b)*
 
+*v2, decision 54 (migration `20261206014000_v2_competency_profile.sql`):* **`default_weight numeric(5,2) not null default 0`** (check 0–100, `competency_section_default_weight_check`): the section's default weight, copied by the vacancy form into a new vacancy unless a template or past posting brings its own (V2 Q32); backfilled **A 30 / B 30 / C 40** (A32, with a guard that refuses anything but 3 sections totalling 100). The total of 100 is checked by the API. The 3 sections themselves stay fixed (code and name).
+
 **`competency`** — the 15 Competency Profile **items** (`section_id`, `sort_order`): A = Oral Communication/Listening, Co-Worker Relations/Teamwork, Customer Relations; B = Problem Solving, Time Management, Quality, Initiative and Perseverance, Personal Integrity, Adaptability, Stress Tolerance, Self-Development, Commitment; C = Experience, Education / Training, Technical Skills. Seeded by the migration and `supabase/seed.sql`.
+- *v2, decision 54:* those 15 are the **seed default**. HR and the admin edit the profile (`PUT /api/admin/competency-profile`): rename (`competency_name`), add (a new row), remove (`is_active = false`, never a delete: ratings keep it) and reorder (`sort_order`); each section keeps 1–20 active items; `section_id` never changes (an item cannot move to another section, so reused ratings keep their section). `competency_name_key` (unique on `lower(competency_name)` over every row, removed ones included) means a removed item's name is never reused (API 409); renames run in two steps (`'~tmp:' || competency_id`, then the names) so a swap never trips it.
 
 **Skills bank** *(v2, decision 50 Part A, migration `20261206000000_v2_skills_bank.sql`; HR and admin, A14)*:
 - **`skill_category`**: `name` (1–60, unique ignoring case, `skill_category_name_key`), `sort_order`. A category in use cannot be deleted (`skill` → `on delete restrict`); there is no category delete in the app.
@@ -285,6 +290,7 @@ erDiagram
 - The initial migration's comments on `interview_confirmed` ("other applications terminated") and `terminated` are out of date: confirming an interview does not touch any other application, because an applicant has at most one ongoing application (BR-17). Applied migrations are not edited.
 
 **`competency_rating`** — rating 1–5 for **every one of the 15 items**, per application. Reuse source for talent-pool applicants (`v_latest_competency_rating`).
+- *v2, decision 54:* one row per **active item at the time of the interview** (15 by default). **`competency_label text not null`**: the item's wording when it was rated (backfilled from `competency.competency_name`, then not null), written by the only writer, `insertRatings`, from `competency.competency_name` in the same insert under the evaluation's shared profile lock. The evaluation page, the packet and the score sheet (56) read the label, never the current name. Reuse (WSM-03) groups the source's own rows by their item's section.
 
 **`final_evaluation`** — 1:1 with application.
 - `interview_score` = two-level WSM (ALGORITHM.md §4 WSM-01): section % = (mean item rating − 1) / 4 × 100, then Σ section weight × section % / 100 → 0–100; computed by the API.
@@ -343,6 +349,10 @@ erDiagram
 - RLS on, no policies.
 
 **`system_setting`** — key/value (jsonb): `response_deadline_days` (3), `max_reschedules` (2), `interview_reminder_hours` (24), `default_matching_threshold` (40), `default_cap_multiplier` (8); *v2, decision 52:* `default_reapply_rule` (System Settings → Reapply rules); *v2, decision 53:* `calendar_settings` (`{"autoMeet":true,"inviteWithNotice":true,"addInterviewerGuest":false,"defaultDurationMinutes":30}`; no time-zone key: always Asia/Manila) and `interview_default_reminders` (`[1440,30,10]`), both edited by HR and the admin (A14).
+
+**`audit_log`** (v2, decision 54, migration `20261206014000_v2_competency_profile.sql`) — who changed a shared setting, when, and what; shared with decision 55's email templates later.
+- **Columns:** `audit_log_id` pk; `area` (check `audit_log_area_check`: `competency_profile`, `system_setting`, `reapply_rule`, `email_template`, `skills_bank`); `entity_id text` (1–100 or null, `audit_log_entity_id_check`); `action` (`^[a-z][a-z_]{2,39}$`, `audit_log_action_check`); `before_value` / `after_value jsonb` (at least one, `audit_log_has_value`); `actor_id` → `user_account` (set null); `created_at`. Index `audit_log_area_created_idx (area, created_at desc)`. RLS on, no policies.
+- **Written now (decision 54):** area `competency_profile` only, one row per change of a save (same `created_at`): `item_added` / `item_renamed` / `item_removed` (entity = competency_id; `{section, position, name}`), `items_reordered` (entity = section code; `{order: [names]}`), `default_weights_changed` (no entity; `{A, B, C}`). Read by `GET /api/admin/competency-profile/log` (the p10 Edit log).
 
 **`google_calendar_connection`** (v2, decision 53, migration `20261206013000_v2_interviews.sql`) — the ONE agency Google account (A5).
 - **Columns:** `connection_id smallint` pk (always 1, check `google_calendar_connection_single`), `account_email` (3–320), `refresh_token_encrypted` (`v1:<iv>:<tag>:<ciphertext>` base64, AES-256-GCM with `TOKEN_ENCRYPTION_KEY`, check `google_calendar_connection_token_format`), `calendar_id` (default `primary`), `scopes`, `connected_by` → `user_account` (set null), `connected_at`, `last_ok_at`, `last_error` (a short code ≤ 200, e.g. `invalid_grant` = Reconnect needed, `unreachable 503`; never a token or a message).
@@ -468,7 +478,7 @@ join section_pct sp on sp.section_id = w.competency_section_id
 where a.application_id = $1;
 ```
 
-Every interview rates all 15 items (the evaluation endpoint refuses fewer), so the source application always has them; the API computes the same numbers in JS (`packages/shared/src/scoring.js`) and refuses a source without all 15 ratings (422).
+Every interview rates all 15 items (the evaluation endpoint refuses fewer), so the source application always has them; the API computes the same numbers in JS (`packages/shared/src/scoring.js`) and refuses a source without all 15 ratings (422). *(v2, decision 54 (V2 Q31): the query above already groups the **source's own** ratings by `c.section_id`; the JS now does the same (`buildReusedEvaluation`, WSM-03), so a reuse no longer looks at the active profile. Items can be added or removed later, so the count per section may differ between interviews; each section always has at least one rating. The only 422 left: a source with no rating in a section.)*
 
 Worked example without tables (should return **77.50**):
 ```sql
@@ -612,7 +622,7 @@ The exact text lives in the repository; the fragments are `freePoolEntry` (`doma
 
 ## 7. Applying this schema to your existing Supabase project
 
-**v2 migrations: apply in filename order** (audit H1, Dec 5, 2026). Each one is written and approved by the owner. **Applied status (owner verified Dec 5, 2026): files 1–3 are applied; files 4–12 (`20261205006000` … `20261206012000`, 9 files) are NOT applied.** The API code needs all 12 (13 with decision 53). Run the remaining ones in this order in the SQL Editor, each followed by its verification block below (the blocks are in the same order):
+**v2 migrations: apply in filename order** (audit H1, Dec 5, 2026). Each one is written and approved by the owner. **Applied status (owner verified Dec 5, 2026): files 1–3 are applied; files 4–12 (`20261205006000` … `20261206012000`, 9 files) are NOT applied.** The API code needs all 12 (13 with decision 53, 14 with decision 54; 13 and 14 are not applied either). Run the remaining ones in this order in the SQL Editor, each followed by its verification block below (the blocks are in the same order):
 
 | # | File | Decision | Needs first | Applied |
 |---|---|---|---|---|
@@ -629,6 +639,7 @@ The exact text lives in the repository; the fragments are `freePoolEntry` (`doma
 | 11 | `20261206011000_v2_applicant_data_versions.sql` (#19d, 44) | 44 | — | **no** |
 | 12 | `20261206012000_v2_applicant_skills.sql` (#20e, 50 Part B) | 50 Part B | 5 and 11 (`applicant_data_version`) | **no** |
 | 13 | `20261206013000_v2_interviews.sql` (#21, 53's part) | 53 | — | **no** (written Dec 5, 2026; owner yes) |
+| 14 | `20261206014000_v2_competency_profile.sql` (#20e rest, 54) | 54 | — | **no** (written Dec 5, 2026; owner yes 2026-12-05) |
 
 **Before file 4:** v2 still shares v1's Supabase project (HANDOFF), and files 1–3 are already applied there. **Move v1 to its own Supabase project before the 9 remaining files are applied.**
 
@@ -1099,6 +1110,28 @@ select (select count(*) from information_schema.tables
 - **Expected:** `1, true, 0, 4, 4, 0, 2, 0`.
 - **After the admin connects:** one row, `calendar_id = primary`, `refresh_token_encrypted` starts `v1:`, `last_error` null.
 - **After HR schedules with the Meet link:** the attempt has `meeting_link_source = google_meet`, an event id and `meeting_link` = `https://meet.google.com/…`.
+
+**Verifying `20261206014000_v2_competency_profile.sql`** (v2, decision 54; approved by the owner on 2026-12-05).
+- Run it in the SQL Editor **before** starting the API code of decision 54: rating inserts write `competency_label`, and the Competency profile page and `/vacancies/defaults` read `default_weight` and `audit_log`.
+- Then run:
+```sql
+select (select string_agg(section_code || ' ' || default_weight, ', ' order by sort_order) from public.competency_section) as defaults,
+       (select sum(default_weight) from public.competency_section)                                                 as weight_total,
+       (select is_nullable from information_schema.columns where table_schema = 'public'
+          and table_name = 'competency_rating' and column_name = 'competency_label')                             as label_nullable,
+       (select count(*) from public.competency_rating r join public.competency c using (competency_id)
+          where r.competency_label <> c.competency_name)                                                         as label_mismatch,
+       (select count(*) from information_schema.tables where table_schema = 'public' and table_name = 'audit_log') as audit_tbl,
+       (select relrowsecurity from pg_class where oid = 'public.audit_log'::regclass)                              as rls_on,
+       (select count(*) from pg_policies where schemaname = 'public' and tablename = 'audit_log')                 as policies,
+       (select count(*) from pg_constraint where conname in ('competency_section_default_weight_check', 'audit_log_area_check',
+          'audit_log_action_check', 'audit_log_entity_id_check', 'audit_log_has_value'))                          as checks,
+       (select count(*) from pg_indexes where schemaname = 'public' and indexname = 'audit_log_area_created_idx')  as idx,
+       (select count(*) from public.audit_log)                                                                   as log_rows;
+```
+- **Expected:** `A 30.00, B 30.00, C 40.00 · 100.00 · NO · 0 · 1 · true · 0 · 5 · 1 · 0`.
+- **After HR saves the profile** (e.g. renames an item): one `audit_log` row (`competency_profile`, `item_renamed`, before / after names), the item's `competency_name` changed, no name starting with `~tmp:`.
+- **After an evaluation:** each new `competency_rating` row has `competency_label` = the item's name at that moment.
 
 **Checking the document types (decision 29; no migration, read-only)** — run once before the final test:
 ```sql
