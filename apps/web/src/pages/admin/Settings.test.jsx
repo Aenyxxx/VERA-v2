@@ -1,6 +1,6 @@
-// Decision 51 (p8): System Settings with ONLY the "Job roles and skills" tab: job roles (add, rename, deactivate), vacancy
-// templates (list, add / edit dialog with weights = 100 and bank skills, deactivate), and the Skills Bank link. Every
-// change asks first (decision 49). No placeholder tabs (52 / 53 / 55 add theirs later).
+// Decision 51 (p8): System Settings: job roles (add, rename, deactivate), vacancy templates (list, add / edit dialog
+// with weights = 100 and bank skills, deactivate), and the Skills Bank link. Every change asks first (decision 49).
+// Decision 52 adds Reapply rules; decision 53 adds Google Calendar and Interview defaults. No placeholder tabs.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -12,8 +12,13 @@ vi.mock("@/lib/apiClient", async (importOriginal) => ({
   api: { list: vi.fn(), get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), delete: vi.fn() },
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+let meRole = "admin";
+vi.mock("@/hooks/useMe", () => ({ useMe: () => ({ data: { userId: "u1", role: meRole }, isLoading: false }) }));
+vi.mock("@/features/calendar/messages", async (importOriginal) => ({ ...(await importOriginal()), goToGoogle: vi.fn() }));
 
 const { api, ApiError } = await import("@/lib/apiClient");
+const { toast } = await import("sonner");
+const { goToGoogle } = await import("@/features/calendar/messages");
 const { default: Settings } = await import("./Settings");
 
 const ROLES = [
@@ -74,11 +79,16 @@ const rolesCard = () => screen.getByRole("region", { name: "Job roles" });
 const templatesCard = () => screen.getByRole("region", { name: "Vacancy templates" });
 
 describe("System Settings (decision 51, p8)", () => {
-  it("has only the tabs that work (Job roles and skills; Reapply rules, decision 52) and links to the Skills Bank", async () => {
+  it("has only the tabs that work (51, 52, 53) and links to the Skills Bank", async () => {
     renderSettings();
     expect(screen.getByRole("heading", { name: "System Settings", level: 1 })).toBeInTheDocument();
-    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Job roles and skills", "Reapply rules"]);
-    for (const later of [/Google Calendar/, /Interview defaults/, /Email templates/, /coming soon/i]) {
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual([
+      "Job roles and skills",
+      "Reapply rules",
+      "Google Calendar",
+      "Interview defaults",
+    ]);
+    for (const later of [/Email templates/, /coming soon/i]) {
       expect(screen.queryByText(later)).not.toBeInTheDocument();
     }
     expect(screen.getByRole("link", { name: "Manage skills in the Skills Bank" })).toHaveAttribute("href", "/admin/skills");
@@ -292,5 +302,201 @@ describe("System Settings → Reapply rules (decision 52, p9)", () => {
     await user.click(within(dialog).getByRole("button", { name: "Save rule" }));
     await user.click(within(await screen.findByRole("dialog", { name: "Save the reapply rule for ClayGo?" })).getByRole("button", { name: "Save rule" }));
     await waitFor(() => expect(api.put).toHaveBeenCalledWith(`/admin/reapply-rules/companies/${CLAYGO}`, DEFAULT));
+  });
+});
+
+describe("System Settings → Google Calendar (decision 53, p8)", () => {
+  const BASE = {
+    configured: true,
+    missingKeys: [],
+    state: "not_connected",
+    accountEmail: null,
+    calendarId: null,
+    connectedAt: null,
+    connectedByName: null,
+    expiresAround: null,
+    lastOkAt: null,
+    lastError: null,
+    settings: { autoMeet: true, inviteWithNotice: true, addInterviewerGuest: false },
+    defaultDurationMinutes: 30,
+    defaultReminders: [1440, 30, 10],
+    emailEnabled: true,
+  };
+  const CONNECTED = {
+    ...BASE,
+    state: "connected",
+    accountEmail: "agency@gmail.com",
+    calendarId: "primary",
+    connectedAt: "2026-12-10T02:00:00.000Z",
+    connectedByName: "VERA Admin",
+    expiresAround: "2026-12-17T02:00:00.000Z",
+  };
+  let status;
+
+  beforeEach(() => {
+    meRole = "admin";
+    status = BASE;
+    api.get.mockImplementation(async (path) => {
+      if (path === "/admin/integrations/google") return status;
+      throw new Error(`unexpected GET ${path}`);
+    });
+    api.post.mockImplementation(async (path) => {
+      if (path === "/admin/integrations/google/connect") return { url: "https://accounts.google.com/o/oauth2/v2/auth?state=s" };
+      if (path === "/admin/integrations/google/test-invite") return { eventLink: "https://cal/ev", meetLink: null, sentTo: "maria@agency.test" };
+      return {};
+    });
+    api.put.mockImplementation(async (_path, body) => body);
+    api.delete.mockResolvedValue({ disconnected: true });
+  });
+
+  it("not connected, admin: Connect goes to Google's page (no token in the browser); no Disconnect or test invite", async () => {
+    const { user } = renderSettings("/admin/settings?tab=calendar");
+    const card = await screen.findByRole("region", { name: "Google Calendar" });
+    expect(within(card).getByText("Not connected")).toBeInTheDocument();
+    expect(within(card).getByText("Philippine Time (Asia/Manila)")).toBeInTheDocument();
+    expect(within(card).queryByRole("button", { name: "Disconnect" })).not.toBeInTheDocument();
+    expect(within(card).queryByRole("button", { name: "Send test invite" })).not.toBeInTheDocument();
+    await user.click(within(card).getByRole("button", { name: "Connect Google Calendar" }));
+    await waitFor(() => expect(goToGoogle).toHaveBeenCalledWith("https://accounts.google.com/o/oauth2/v2/auth?state=s"));
+    expect(api.post).toHaveBeenCalledWith("/admin/integrations/google/connect");
+  });
+
+  it("not set up on the server: names the missing env keys and Connect is disabled", async () => {
+    status = { ...BASE, configured: false, missingKeys: ["GOOGLE_CLIENT_ID", "TOKEN_ENCRYPTION_KEY"] };
+    renderSettings("/admin/settings?tab=calendar");
+    const card = await screen.findByRole("region", { name: "Google Calendar" });
+    expect(within(card).getByRole("alert")).toHaveTextContent("Missing in apps/api/.env: GOOGLE_CLIENT_ID, TOKEN_ENCRYPTION_KEY.");
+    expect(within(card).getByRole("button", { name: "Connect Google Calendar" })).toBeDisabled();
+  });
+
+  it("connected, admin: account, who and when, the 7-day Testing-mode end; Change account, test invite, Disconnect asks first", async () => {
+    status = CONNECTED;
+    const { user } = renderSettings("/admin/settings?tab=calendar");
+    const card = await screen.findByRole("region", { name: "Google Calendar" });
+    expect(within(card).getByText("Connected")).toBeInTheDocument();
+    expect(card).toHaveTextContent("agency@gmail.com · connected Dec 10, 2026 by VERA Admin");
+    expect(card).toHaveTextContent("Testing mode: Google ends the connection 7 days after connecting");
+    expect(within(card).getByText("Primary calendar (agency@gmail.com)")).toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: "Change account" })).toBeEnabled();
+
+    await user.click(within(card).getByRole("button", { name: "Send test invite" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Test invite sent to maria@agency.test. Check that inbox and the calendar."));
+
+    await user.click(within(card).getByRole("button", { name: "Disconnect" }));
+    const dialog = await screen.findByRole("dialog", { name: "Disconnect Google Calendar?" });
+    expect(api.delete).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "Disconnect" }));
+    await waitFor(() => expect(api.delete).toHaveBeenCalledWith("/admin/integrations/google"));
+  });
+
+  it("HR: no Connect / Change account / Disconnect, the admin-only line; HR can still send a test invite", async () => {
+    meRole = "hr";
+    status = CONNECTED;
+    renderSettings("/admin/settings?tab=calendar");
+    const card = await screen.findByRole("region", { name: "Google Calendar" });
+    for (const name of ["Connect Google Calendar", "Change account", "Reconnect", "Disconnect"]) {
+      expect(within(card).queryByRole("button", { name })).not.toBeInTheDocument();
+    }
+    expect(card).toHaveTextContent("Only the admin can connect, change or disconnect Google Calendar.");
+    expect(within(card).getByRole("button", { name: "Send test invite" })).toBeEnabled();
+  });
+
+  it("reconnect needed: the warning, Reconnect for the admin, and the test invite is disabled", async () => {
+    status = { ...CONNECTED, state: "reconnect_needed", lastError: "invalid_grant" };
+    renderSettings("/admin/settings?tab=calendar");
+    const card = await screen.findByRole("region", { name: "Google Calendar" });
+    expect(within(card).getByText("Reconnect needed")).toBeInTheDocument();
+    expect(card).toHaveTextContent("Google ended the connection. Reconnect to create Meet links again");
+    expect(within(card).getByRole("button", { name: "Reconnect" })).toBeEnabled();
+    expect(within(card).getByRole("button", { name: "Send test invite" })).toBeDisabled();
+  });
+
+  it("Google's redirect: connected → one toast", async () => {
+    status = CONNECTED;
+    renderSettings("/admin/settings?tab=calendar&calendar=connected");
+    await screen.findByRole("region", { name: "Google Calendar" });
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Google Calendar connected."));
+    expect(toast.success).toHaveBeenCalledTimes(1);
+  });
+
+  it("Google's redirect: state lost or expired → 'The connection timed out. Start the connection again.'", async () => {
+    renderSettings("/admin/settings?tab=calendar&calendar=error&reason=state_expired");
+    expect(await screen.findByText("The connection timed out. Start the connection again.")).toHaveAttribute("role", "alert");
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("an unknown error reason gets the general message", async () => {
+    renderSettings("/admin/settings?tab=calendar&calendar=error&reason=something_else");
+    expect(await screen.findByText("Google did not finish the connection. Start the connection again.")).toHaveAttribute("role", "alert");
+  });
+
+  it("options: Save stays disabled until something changes, then asks first and PUTs all three", async () => {
+    const { user } = renderSettings("/admin/settings?tab=calendar");
+    const card = await screen.findByRole("region", { name: "Calendar options" });
+    const save = within(card).getByRole("button", { name: "Save settings" });
+    expect(save).toBeDisabled();
+    await user.click(within(card).getByRole("checkbox", { name: /Add the interviewer as a guest/ }));
+    await user.click(save);
+    const dialog = await screen.findByRole("dialog", { name: "Save the calendar options?" });
+    expect(api.put).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "Save settings" }));
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith("/admin/integrations/google/settings", { autoMeet: true, inviteWithNotice: true, addInterviewerGuest: true }),
+    );
+  });
+
+  it("invite preview: the shared event and invite text, the reminders, and no client company", async () => {
+    renderSettings("/admin/settings?tab=calendar");
+    const card = await screen.findByRole("region", { name: "Invite preview" });
+    expect(card).toHaveTextContent("Interview: Ana Cruz · Cashier");
+    expect(card).toHaveTextContent("Online interview: Cashier");
+    expect(card).toHaveTextContent("Your online interview with Confiable Manpower Solutions Inc. for Cashier.");
+    expect(card).toHaveTextContent("1 day before, 30 minutes before, 10 minutes before");
+    expect(card).toHaveTextContent("No client company is shown in the event or the invite.");
+  });
+});
+
+describe("System Settings → Interview defaults (decision 53, p8)", () => {
+  beforeEach(() => {
+    api.get.mockImplementation(async (path) => {
+      if (path === "/admin/integrations/google") {
+        return {
+          configured: true,
+          missingKeys: [],
+          state: "not_connected",
+          settings: { autoMeet: true, inviteWithNotice: true, addInterviewerGuest: false },
+          defaultDurationMinutes: 30,
+          defaultReminders: [1440, 30, 10],
+          emailEnabled: false,
+        };
+      }
+      throw new Error(`unexpected GET ${path}`);
+    });
+    api.put.mockImplementation(async (_path, body) => body);
+  });
+
+  it("shows the stored duration and reminders; at most 5 reminders; Save asks first and PUTs them largest first", async () => {
+    const { user } = renderSettings("/admin/settings?tab=interview-defaults");
+    const card = await screen.findByRole("region", { name: "Interview defaults" });
+    expect(within(card).getByLabelText("Default duration")).toHaveValue("30");
+    const chip = (name) => within(card).getByRole("button", { name });
+    expect(chip("1 day before")).toHaveAttribute("aria-pressed", "true");
+    expect(chip("1 hour before")).toHaveAttribute("aria-pressed", "false");
+    expect(within(card).getByRole("button", { name: "Save defaults" })).toBeDisabled();
+
+    await user.selectOptions(within(card).getByLabelText("Default duration"), "45");
+    await user.click(chip("1 hour before"));
+    await user.click(chip("2 days before"));
+    expect(card).toHaveTextContent("5 of at most 5 reminders.");
+    expect(chip("2 hours before")).toBeDisabled();
+    await user.click(chip("10 minutes before"));
+
+    await user.click(within(card).getByRole("button", { name: "Save defaults" }));
+    const dialog = await screen.findByRole("dialog", { name: "Save the interview defaults?" });
+    expect(dialog).toHaveTextContent("45 minutes; reminders: 2 days before, 1 day before, 1 hour before, 30 minutes before.");
+    await user.click(within(dialog).getByRole("button", { name: "Save defaults" }));
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith("/admin/interview-defaults", { defaultDurationMinutes: 45, reminders: [2880, 1440, 60, 30] }),
+    );
   });
 });

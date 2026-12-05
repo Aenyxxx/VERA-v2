@@ -7,6 +7,7 @@ import { requireRole } from "./middleware/requireRole.js";
 import { applicantProfileRouter } from "./modules/applicant-profile/applicant-profile.routes.js";
 import { applicantsRouter } from "./modules/applicants/applicants.routes.js";
 import { applicationsRouter } from "./modules/applications/applications.routes.js";
+import { calendarCallbackRouter, calendarRouter, interviewDefaultsRouter } from "./modules/calendar/calendar.routes.js";
 import { companiesRouter } from "./modules/companies/companies.routes.js";
 import { competenciesRouter } from "./modules/competencies/competencies.routes.js";
 import { consentsRouter } from "./modules/consents/consents.routes.js";
@@ -63,6 +64,11 @@ applicant.use("/offers", applicantOffersRouter); // S17 rematch offer accept/dec
 applicant.use("/consents", consentsRouter); // decision 42 / A8: talent-pool opt-in (evidence in consent_record)
 routes.use("/applicant", applicant);
 
+// Decision 53: Google OAuth redirect. It carries no bearer token, so ONLY this GET is mounted before the admin area;
+// the one-time state minted for an authenticated admin protects it (modules/calendar). Every other calendar route is
+// inside the admin area below.
+routes.use("/admin/integrations/google/callback", calendarCallbackRouter);
+
 // Admin / HR area (TRD §6.3)
 const admin = Router();
 admin.use(authenticate, requireRole(...STAFF_ROLES));
@@ -77,6 +83,8 @@ admin.use("/skill-categories", skillCategoriesRouter);
 admin.use("/job-roles", jobRolesRouter); // decision 51: Settings → Job roles and skills (HR and admin)
 admin.use("/vacancy-templates", templatesRouter); // decision 51: templates for New vacancy (p14)
 admin.use("/reapply-rules", reapplyRulesRouter); // decision 52: Settings → Reapply rules (HR and admin)
+admin.use("/integrations/google", calendarRouter); // decision 53: Google Calendar tab (connect / disconnect: admin only)
+admin.use("/interview-defaults", interviewDefaultsRouter); // decision 53: Interview defaults tab (HR and admin)
 admin.use("/competencies", competenciesRouter);
 admin.use("/vacancies", vacanciesRouter);
 admin.use("/vacancies", adminRankingRouter); // /:id/ranking, /:id/notify (S15)

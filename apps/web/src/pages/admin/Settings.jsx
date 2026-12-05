@@ -1,17 +1,23 @@
 import { ArrowRight, Library } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { toast } from "sonner";
 
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { GoogleCalendarTab } from "@/features/calendar/GoogleCalendarTab";
+import { InterviewDefaultsTab } from "@/features/calendar/InterviewDefaultsTab";
 import { ReapplyRulesTab } from "@/features/reapply/ReapplyRulesTab";
 import { JobRolesCard } from "@/features/templates/JobRolesCard";
 import { TemplatesCard } from "@/features/templates/TemplatesCard";
 
-// Only the tabs that work now (decision 51): Job roles and skills (51) and Reapply rules (52). Decisions 53 (Google
-// Calendar, Interview defaults) and 55 (Email templates) add their own tabs here; there are no placeholder tabs.
+// Only the tabs that work now: Job roles and skills (51), Reapply rules (52), Google Calendar and Interview defaults
+// (53). Decision 55's Email templates tab comes with its remainder; there are no placeholder tabs.
 const TABS = [
   { value: "job-roles", label: "Job roles and skills" },
   { value: "reapply", label: "Reapply rules" },
+  { value: "calendar", label: "Google Calendar" },
+  { value: "interview-defaults", label: "Interview defaults" },
 ];
 
 function JobRolesTab() {
@@ -40,13 +46,26 @@ function JobRolesTab() {
 }
 
 /**
- * System Settings (p8 layout; HR and admin, A14), /admin/settings?tab=job-roles | reapply. "Job roles and skills": the
- * job roles, the vacancy templates New vacancy starts from (p14 "Manage templates" links here) and a link to the Skills
- * Bank. "Reapply rules" (decision 52, p9): the default rule and each client's rule.
+ * System Settings (p8 layout; HR and admin, A14), /admin/settings?tab=job-roles | reapply | calendar | interview-defaults.
+ * "Job roles and skills": job roles, vacancy templates, the Skills Bank link. "Reapply rules" (decision 52, p9).
+ * "Google Calendar" and "Interview defaults" (decision 53, p8). Google's OAuth redirect lands here with
+ * ?tab=calendar&calendar=connected | error&reason=…: read once, then removed from the address.
  */
 export default function Settings() {
   const [params, setParams] = useSearchParams();
   const tab = TABS.some((t) => t.value === params.get("tab")) ? params.get("tab") : TABS[0].value;
+  const [callback] = useState(() =>
+    params.get("calendar") ? { result: params.get("calendar"), reason: params.get("reason") } : null,
+  );
+
+  const announced = useRef(false); // one toast, also under StrictMode
+  useEffect(() => {
+    if (!callback || announced.current) return;
+    announced.current = true;
+    if (callback.result === "connected") toast.success("Google Calendar connected.");
+    setParams({ tab: "calendar" }, { replace: true });
+  }, [callback, setParams]);
+
   return (
     <>
       <PageHeader title="System Settings" />
@@ -59,7 +78,15 @@ export default function Settings() {
           ))}
         </TabsList>
       </Tabs>
-      {tab === "reapply" ? <ReapplyRulesTab /> : <JobRolesTab />}
+      {tab === "reapply" ? (
+        <ReapplyRulesTab />
+      ) : tab === "calendar" ? (
+        <GoogleCalendarTab callback={callback} />
+      ) : tab === "interview-defaults" ? (
+        <InterviewDefaultsTab />
+      ) : (
+        <JobRolesTab />
+      )}
     </>
   );
 }

@@ -51,7 +51,18 @@ export function createMailer(env, transport = null) {
     });
 
   return {
-    /** @param {{ to: string, subject: string, text: string }} email */
-    send: ({ to, subject, text }) => smtp.sendMail({ from: env.MAIL_FROM, to, subject, text }),
+    /**
+     * Decision 53: `icalEvent` ({ method, content }) adds the calendar invite as the text/calendar part that Gmail
+     * shows as an invite (file interview.ics). Without it the message is exactly as before.
+     * @param {{ to: string, subject: string, text: string, icalEvent?: { method: string, content: string } }} email
+     */
+    send: ({ to, subject, text, icalEvent }) =>
+      smtp.sendMail({
+        from: env.MAIL_FROM,
+        to,
+        subject,
+        text,
+        ...(icalEvent ? { icalEvent: { method: icalEvent.method, filename: "interview.ics", content: icalEvent.content } } : {}),
+      }),
   };
 }

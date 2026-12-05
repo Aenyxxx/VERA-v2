@@ -18,3 +18,5 @@ export const conflict = (message, details) => new AppError(409, "CONFLICT", mess
 export const businessRule = (message, details) => new AppError(422, "BUSINESS_RULE", message, details);
 export const svcUnavailable = (message = "The resume service is unavailable. Try again later.") =>
   new AppError(503, "SVC_UNAVAILABLE", message);
+// Decision 53: Google Calendar could not do what was asked (not connected, reconnect needed, unreachable).
+export const calendarUnavailable = (message) => new AppError(502, "CALENDAR_UNAVAILABLE", message);

@@ -36,6 +36,20 @@ describe("parseEnv", () => {
     expect(() => parseEnv({ ...valid, JOBS_ENABLED: "yes" })).toThrow(/JOBS_ENABLED/);
   });
 
+  it("decision 53: the Google keys are optional, a blank value counts as not set, the key must be 32 bytes", async () => {
+    const { missingCalendarKeys } = await import("../src/config/env.js");
+    const env = parseEnv({ ...valid, GOOGLE_CLIENT_ID: "", TOKEN_ENCRYPTION_KEY: "", GOOGLE_REDIRECT_URI: "" });
+    expect(env.GOOGLE_CLIENT_ID).toBeUndefined();
+    expect(env.TOKEN_ENCRYPTION_KEY).toBeUndefined();
+    expect(missingCalendarKeys(env)).toEqual(["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REDIRECT_URI", "TOKEN_ENCRYPTION_KEY"]);
+    const key = Buffer.alloc(32, 7).toString("base64");
+    expect(parseEnv({ ...valid, TOKEN_ENCRYPTION_KEY: key }).TOKEN_ENCRYPTION_KEY).toBe(key);
+    const short = () => parseEnv({ ...valid, TOKEN_ENCRYPTION_KEY: "c2hvcnQta2V5" });
+    expect(short).toThrow(/TOKEN_ENCRYPTION_KEY: must be 32 random bytes in base64/);
+    expect(short).not.toThrow(/c2hvcnQta2V5/);
+    expect(() => parseEnv({ ...valid, GOOGLE_REDIRECT_URI: "not a url" })).toThrow(/GOOGLE_REDIRECT_URI/);
+  });
+
   it("rejects a short svc key without echoing it", () => {
     const run = () => parseEnv({ ...valid, SVC_INTERNAL_KEY: "short-secret-value" });
     expect(run).toThrow(/SVC_INTERNAL_KEY: must be at least 32 characters/);

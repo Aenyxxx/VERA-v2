@@ -69,6 +69,21 @@ describe("createMailer", () => {
     expect(JSON.stringify(payload)).not.toMatch(/client_name|kabayan|claygo/i);
   });
 
+  it("decision 53: an icalEvent becomes the interview.ics invite part; the text and footer stay", async () => {
+    const transport = { sendMail: vi.fn().mockResolvedValue({ messageId: "m2" }) };
+    const email = renderEmail(TEMPLATE, FIELDS);
+    const content = "BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nEND:VCALENDAR\r\n";
+    await createMailer(ENV, transport).send({ to: "ana@example.com", ...email, icalEvent: { method: "REQUEST", content } });
+    expect(transport.sendMail.mock.calls[0][0]).toEqual({
+      from: "VERA <agency@gmail.com>",
+      to: "ana@example.com",
+      subject: "Application received",
+      text: email.text,
+      icalEvent: { method: "REQUEST", filename: "interview.ics", content },
+    });
+    expect(transport.sendMail.mock.calls[0][0].text).toContain(EMAIL_FOOTER);
+  });
+
   it("builds the Gmail SMTP transport from env: 465 = implicit TLS, other ports STARTTLS", () => {
     createMailer(ENV);
     expect(createTransport).toHaveBeenLastCalledWith({
