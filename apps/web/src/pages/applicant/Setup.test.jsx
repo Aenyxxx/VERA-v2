@@ -101,6 +101,15 @@ describe("Setup page", () => {
     );
   });
 
+  it("decision 60 (audit L1): the page wrapper has no max-width cap (was max-w-4xl)", async () => {
+    renderSetup();
+    const heading = await screen.findByRole("heading", { name: "Set up your profile", level: 1 });
+    const wrapper = screen.getByRole("list", { name: "Setup steps" }).parentElement; // the page's own wrapper
+    expect(wrapper).toContainElement(heading);
+    expect(wrapper.className).not.toMatch(/max-w-/);
+    expect(wrapper).not.toHaveClass("mx-auto");
+  });
+
   it("uploads the resume and shows the pre-filled profile with the computed age (TC-12)", async () => {
     api.post.mockResolvedValueOnce(PARSED);
     const user = userEvent.setup();

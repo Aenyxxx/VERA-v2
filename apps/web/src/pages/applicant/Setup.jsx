@@ -85,7 +85,7 @@ export default function Setup() {
   }
 
   return (
-    <div className="mx-auto max-w-4xl">
+    <div>
       <PageHeader
         title="Set up your profile"
         description="Upload your resume to get started."

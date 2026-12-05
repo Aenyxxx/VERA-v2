@@ -220,7 +220,8 @@ describe("startEmailWorker", () => {
   it("runs every 15 s when on; runs never overlap; only counts are logged", async () => {
     const setIntervalFn = vi.fn(() => ({ unref: vi.fn() }));
     const log = logger();
-    const { pool } = fakePool([pendingRow()]);
+    // the worker runs on the real clock, so the row is created now (a fixed date expires after 24 h: owner rule)
+    const { pool } = fakePool([pendingRow({ created_at: new Date().toISOString() })]);
     const mailer = { send: vi.fn().mockResolvedValue({}) };
     const worker = startEmailWorker({ env, pool, logger: log, mailer, setIntervalFn });
     expect(setIntervalFn).toHaveBeenCalledWith(expect.any(Function), 15_000);

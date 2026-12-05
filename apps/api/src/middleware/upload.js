@@ -9,7 +9,8 @@ export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB (FR-PROF-01, FR-DOC-*
 const PDF_MAGIC = Buffer.from("%PDF");
 
 /**
- * One PDF in field `field`, kept in memory, ≤ 10 MB, with a real PDF signature (TRD §10).
+ * One PDF in field `field`, kept in memory, ≤ 10 MB, with a real PDF signature (TRD §10). Used for supporting
+ * documents only; a resume goes through uploadResume (decision 43).
  * Multer size errors are turned into 400 by errorHandler.
  */
 export function uploadPdf(field) {
@@ -24,7 +25,7 @@ export function uploadPdf(field) {
       if (!req.file) throw validationError("Choose a PDF file to upload.");
       const looksLikePdf = req.file.buffer.subarray(0, 4).equals(PDF_MAGIC);
       if (req.file.mimetype !== "application/pdf" || !looksLikePdf) {
-        throw validationError("Only PDF files are accepted. Save your resume as a PDF and try again.");
+        throw validationError("Only PDF files are accepted. Save your document as a PDF and try again.");
       }
       next();
     },

@@ -196,7 +196,10 @@ export async function runPoolMatching(actorId, vacancyId) {
 
 // ---------------------------------------------------------------- applicant answer
 
-/** Re-checks everything the run assumed, under the vacancy and applicant locks. → the resume id, or null to expire. */
+/**
+ * Re-checks everything the run assumed, under the vacancy and applicant locks. → `{ resumeId, dataVersionId }` (the
+ * applicant's current resume and data version), or null to expire.
+ */
 async function recheckInvitation(client, { offer, vacancy, locked, userId }) {
   if (!offer.poolActive) return null; // the pool entry was replaced (a later application ended)
   if (locked.status !== VACANCY_STATUS.OPEN) return null;
@@ -207,7 +210,7 @@ async function recheckInvitation(client, { offer, vacancy, locked, userId }) {
   const applicant = await findApplicantForApply(userId, client);
   if (!applicant?.resumeId || !prescreen(applicant, vacancy).passed) return null; // RANK-01 (the profile may have changed)
   if (!meetsThreshold(offer.matchingScore, vacancy.matchingThreshold)) return null; // RANK-02, current threshold
-  return applicant.resumeId;
+  return { resumeId: applicant.resumeId, dataVersionId: applicant.dataVersionId ?? null };
 }
 
 const DUPLICATES = {
@@ -240,8 +243,8 @@ export async function answerInvitation(userId, found, answer) {
       }
 
       const vacancy = await findVacancyForApply(offer.vacancyId, client);
-      const resumeId = await recheckInvitation(client, { offer, vacancy, locked, userId });
-      if (!resumeId) {
+      const current = await recheckInvitation(client, { offer, vacancy, locked, userId });
+      if (!current) {
         // Committed on purpose (no throw inside the transaction): the invitation ends, the applicant is told neutrally.
         if (!(await setOfferStatus(client, offer.offerId, IS.PENDING, IS.EXPIRED))) throw conflict("You already answered this invitation.");
         await setPoolAvailability(client, offer.talentPoolId, POOL_AVAILABILITY.AVAILABLE);
@@ -254,11 +257,14 @@ export async function answerInvitation(userId, found, answer) {
       const applicationId = await insertApplication(client, {
         applicantId: offer.applicantId,
         vacancyId: offer.vacancyId,
-        resumeId,
+        resumeId: current.resumeId,
         applicantType: offer.applicantType,
         status: A.WAITING_POOL,
         reason: "Accepted job invitation",
         source: APPLICATION_SOURCE.TALENT_POOL,
+        // Decision 44: the version its matching used. The invitation was matched on the current version, because no
+        // save that changes the matching input is allowed while it is pending (dataVersions.js, M2(a)).
+        dataVersionId: current.dataVersionId,
       });
       await consumeReapplyException(client, { applicantId: offer.applicantId, vacancyId: offer.vacancyId, applicationId }); // decision 52
       await insertMatchingResult(client, applicationId, { ...offer.matching, matchingScore: offer.matchingScore });

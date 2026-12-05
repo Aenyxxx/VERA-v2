@@ -44,6 +44,7 @@ import {
   replaceApplicantSkills,
   replaceMatchingResult,
 } from "../modules/data-versions/data-versions.repository.js";
+import { hasPendingOffer } from "../modules/resumes/resumes.repository.js";
 import { lockVacancy } from "../modules/vacancies/vacancies.repository.js";
 
 import { notify } from "./notify.js";
@@ -55,6 +56,13 @@ import { transition } from "./statusMachine.js";
 /** A1: only these statuses are recomputed; from the interview on the score is frozen. */
 export const RECOMPUTE_STATUSES = Object.freeze([A.WAITING_POOL, A.SHORTLISTED]);
 export const STALE_VERSION = "Your details were just changed. Reload and try again.";
+/**
+ * Audit M2(a), owner Dec 5, 2026: a pending rematch offer or job invitation stores matching computed from the current
+ * version, so an edit that would change the matching input waits until it is answered (decision 16 does the same for a
+ * resume replace). Edits that keep the input (profile, reasons for leaving, gap notes) stay allowed.
+ */
+export const PENDING_OFFER_EDIT =
+  "You have a pending job offer or invitation. Answer it first, then update your skills or work history.";
 
 /** JSON with sorted keys, so sections read from jsonb (Postgres orders keys) compare with sections built in JS. */
 function stable(value) {
@@ -81,11 +89,12 @@ export const workHistoryEditedIn = (version) => version?.snapshot?.matchBasis?.e
  * the matching input, a NAME hit keeps the chip's own text (owner). Other saves keep the previous version's skills and
  * mapping, so they never change the matching input through the bank (A26).
  * @param {{ kind: "upload" | "edit", resumeSections: object, skills?: string[] | null, workHistoryEdited?: boolean,
- *           jobs?: object[], mapSkills?: boolean }} change  skills null = the resume's own phrases (an unedited upload)
+ *           jobs?: object[], mapSkills?: boolean, guardPendingOffer?: boolean }} change  skills null = the resume's own
+ *           phrases (an unedited upload); guardPendingOffer = refuse a changed input while an offer is pending (edits)
  */
 export async function prepareVersion(
   applicantId,
-  { kind, resumeSections, skills = null, workHistoryEdited = false, jobs = [], mapSkills = false },
+  { kind, resumeSections, skills = null, workHistoryEdited = false, jobs = [], mapSkills = false, guardPendingOffer = false },
 ) {
   const previous = applicantId ? await findCurrentVersion(pool, applicantId) : null;
   let chips = skills ?? skillPhrases(resumeSections?.skills);
@@ -96,9 +105,12 @@ export async function prepareVersion(
     skillMapping = { mapped: result.mapped, unmapped: result.unmapped };
   }
   const { sections, matchBasis } = matchSectionsFor({ resumeSections, skills: chips, workHistoryEdited, jobs });
+  const inputChanged = Boolean(previous) && !sameSections(sections, previous.matchSections);
+  // M2(a): checked before any svc call, and again under the applicant lock in lockForVersion
+  if (guardPendingOffer && inputChanged && (await hasPendingOffer(applicantId))) throw conflict(PENDING_OFFER_EDIT);
 
   let recompute = null;
-  if (previous && !sameSections(sections, previous.matchSections)) {
+  if (inputChanged) {
     const application = await findRecomputableApplication(applicantId);
     if (application) {
       // the weights the application was matched with (MAT-04); an older row without them resolves them again
@@ -116,6 +128,8 @@ export async function prepareVersion(
     applicantId,
     kind,
     previousVersionId: previous?.dataVersionId ?? null,
+    inputChanged,
+    guardPendingOffer,
     skills: chips,
     skillMapping,
     mapSkills,
@@ -143,6 +157,7 @@ export async function prepareEdit(applicantId, { skills, jobs } = {}) {
     workHistoryEdited,
     jobs: jobs ?? previousJobs,
     mapSkills: skills !== undefined, // MAT-06 only when this save builds the skills (owner); profile / employment keep them
+    guardPendingOffer: true, // M2(a); a resume replace keeps its own check (decision 16)
   });
 }
 
@@ -156,6 +171,10 @@ export async function lockForVersion(client, plan) {
   if (!plan.applicantId) return;
   await lockApplicant(client, plan.applicantId);
   if ((await findCurrentVersionId(client, plan.applicantId)) !== plan.previousVersionId) throw conflict(STALE_VERSION);
+  // M2(a): an offer or invitation made since prepareVersion (every pool_invitation writer takes this applicant lock)
+  if (plan.guardPendingOffer && plan.inputChanged && (await hasPendingOffer(plan.applicantId, client))) {
+    throw conflict(PENDING_OFFER_EDIT);
+  }
 }
 
 /**

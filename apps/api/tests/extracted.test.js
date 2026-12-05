@@ -24,6 +24,7 @@ const BODY = { skills: ["Cash handling", "Inventory"], educationLevel: "college_
 
 let state;
 function route(sql) {
+  if (sql.includes("from public.pool_invitation pi")) return { rows: state.pendingOffer ? [{ "?column?": 1 }] : [] };
   if (sql.includes("join public.user_account u on u.user_account_id = a.user_account_id")) return { rows: state.profile ? [state.profile] : [] };
   if (sql.includes("from public.user_account")) return { rows: [state.account] };
   if (sql.includes('x.ocr_confidence as "ocr"')) {
@@ -41,7 +42,7 @@ const txSql = () => txClient.query.mock.calls.map(([sql, params]) => [sql.replac
 
 beforeEach(() => {
   vi.clearAllMocks();
-  state = { account: account(), profile: PROFILE, ocr: null, application: null };
+  state = { account: account(), profile: PROFILE, ocr: null, application: null, pendingOffer: false };
   supabaseAdmin.auth.getUser.mockResolvedValue({ data: { user: { id: USER_ID } }, error: null });
   pool.query.mockImplementation(async (sql) => route(sql));
   txClient.query.mockImplementation(async (sql) => route(sql));
@@ -117,6 +118,18 @@ describe("PUT /api/applicant/extracted", () => {
     const res = await put({ ...BODY, ...change });
     expect(res.status).toBe(400);
     expect(res.body.error.details).toContainEqual({ path, message });
+    expect(withTransaction).not.toHaveBeenCalled();
+  });
+
+  it("409 while a job offer or invitation is pending (audit M2(a)); no svc call, nothing written", async () => {
+    state.pendingOffer = true;
+    state.application = { applicationId: "app1", vacancyId: "v1", status: "waiting_pool", weights: { skills: 1, experience: 0 } };
+    const res = await put(BODY);
+    expect(res.status).toBe(409);
+    expect(res.body.error.message).toBe(
+      "You have a pending job offer or invitation. Answer it first, then update your skills or work history.",
+    );
+    expect(matchResume).not.toHaveBeenCalled();
     expect(withTransaction).not.toHaveBeenCalled();
   });
 

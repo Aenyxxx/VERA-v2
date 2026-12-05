@@ -251,6 +251,8 @@ describe("decision 43: resume types and the Capture check", () => {
   it("supporting documents stay PDF only (uploadPdf)", async () => {
     const { uploadPdf } = await import("../src/middleware/upload.js");
     const check = uploadPdf("file")[1];
-    expect(() => check({ file: { buffer: PNG, mimetype: "image/png" } }, {}, () => {})).toThrow(/Only PDF files are accepted/);
+    expect(() => check({ file: { buffer: PNG, mimetype: "image/png" } }, {}, () => {})).toThrow(
+      "Only PDF files are accepted. Save your document as a PDF and try again.", // audit L2: not "your resume"
+    );
   });
 });

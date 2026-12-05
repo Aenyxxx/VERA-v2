@@ -41,8 +41,9 @@ const SAVED = [
 
 let state;
 function routeQueries(sql) {
+  if (sql.includes("from public.pool_invitation pi")) return { rows: state.pendingOffer ? [{ "?column?": 1 }] : [] };
   if (sql.includes("from public.user_account")) return { rows: state.account ? [state.account] : [] };
-  const version = versionQueries({ applicantId: state.applicantId })(sql); // decision 44: every save is a data version
+  const version = versionQueries({ applicantId: state.applicantId, snapshot: state.snapshot })(sql); // decision 44: every save is a data version
   if (version) return version;
   if (sql.includes("from public.employment_history")) return { rows: state.jobs };
   if (sql.includes("from public.employment_gap_note")) return { rows: state.notes };
@@ -71,7 +72,8 @@ beforeEach(() => {
   supabaseAdmin.auth.getUser.mockResolvedValue({ data: { user: { id: USER_ID } }, error: null });
   pool.query.mockImplementation(async (sql) => routeQueries(sql));
   txClient.query.mockImplementation(async (sql) => {
-    const version = versionQueries({ applicantId: state.applicantId })(sql);
+    if (sql.includes("from public.pool_invitation pi")) return { rows: state.pendingOffer ? [{ "?column?": 1 }] : [] };
+    const version = versionQueries({ applicantId: state.applicantId, snapshot: state.snapshot })(sql);
     if (version) return version;
     return sql.includes("for update") ? { rows: state.jobs.map(({ employmentId }) => ({ employmentId })) } : { rows: [] };
   });
@@ -295,6 +297,37 @@ describe("decision 44: an employment save is a data version", () => {
     const version = all.findIndex(([s]) => s.startsWith("insert into public.applicant_data_version"));
     expect(version).toBeGreaterThan(consent);
     expect(all[version][1][2]).toBe("edit");
+  });
+});
+
+describe("audit M2(a): a pending job offer or invitation", () => {
+  const PENDING = "You have a pending job offer or invitation. Answer it first, then update your skills or work history.";
+  const send = (jobs) => put({ jobs, gapNotes: [], declarationAccepted: true });
+  const saved = SAVED.map(({ jobTitle, employer, startMonth, endMonth, duties }) => ({ jobTitle, employer, startMonth, endMonth, duties }));
+
+  beforeEach(() => {
+    state.pendingOffer = true;
+    // the current version already holds the saved jobs, so only a content change moves the matching input
+    state.snapshot = {
+      profile: {}, skills: null, employment: saved, gapNotes: [], resume: { resumeId: "r1", fileName: "resume.pdf" },
+      matchBasis: { skills: "resume", experience: "resume" },
+    };
+  });
+
+  it("job content changed (a new job) → 409, nothing written", async () => {
+    const res = await send([job({ jobTitle: "Barista", employer: "Kape Co.", startMonth: "2026-06" })]);
+    expect(res.status).toBe(409);
+    expect(res.body.error.message).toBe(PENDING);
+    expect(withTransaction).not.toHaveBeenCalled();
+  });
+
+  it("only reasons for leaving and their detail changed → saved (200)", async () => {
+    const res = await send([
+      { ...job({ employmentId: JOB_1, duties: "Processed payments" }) },
+      { ...job({ employmentId: JOB_2, jobTitle: "Sales Clerk", employer: "Puregold", startMonth: "2020-01", endMonth: "2021-12" }), reasonForLeaving: "end_of_contract", reasonDetail: "Seasonal" },
+    ]);
+    expect(res.status).toBe(200);
+    expect(withTransaction).toHaveBeenCalledOnce();
   });
 });
 

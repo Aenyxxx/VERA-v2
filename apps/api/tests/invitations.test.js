@@ -66,7 +66,7 @@ beforeEach(() => {
   underLock = {};
   duplicate = null;
   failedCompany = false;
-  applicantRow = { applicantId: "p1", age: 25, gender: "female", educationLevel: "college_graduate", heightCm: 250, resumeId: "r1-new", sections: SECTIONS };
+  applicantRow = { applicantId: "p1", age: 25, gender: "female", educationLevel: "college_graduate", heightCm: 250, resumeId: "r1-new", sections: SECTIONS, dataVersionId: "dv-3" };
   offerRow = {
     offerId: OFFER, status: "pending", kind: "job_invitation", talentPoolId: "tp1", vacancyId: VACANCY, dueAt: "2030-10-20T00:00:00.000Z",
     applicantType: "experienced", matching: { match: { matchScore: 71.149, modelName: "all-MiniLM-L6-v2", scores: { skills: 80, experience: 62 } }, weights: { skills: 0.5, experience: 0.5 }, matchingScore: 71.15 },
@@ -339,7 +339,8 @@ describe("POST /api/applicant/offers/:id/accept | /decline for a job invitation 
     expect(withTransaction.mock.calls[0][0]).toBe(USER_ID);
 
     const [insert] = txSql("insert into public.application ");
-    expect(insert.params).toEqual(["p1", VACANCY, "r1-new", "experienced", "waiting_pool", "Accepted job invitation", "talent_pool", null]);
+    // audit M1: the applicant's current data version (= the version the invitation was matched on, M2(a))
+    expect(insert.params).toEqual(["p1", VACANCY, "r1-new", "experienced", "waiting_pool", "Accepted job invitation", "talent_pool", "dv-3"]);
     expect(txSql("insert into public.matching_result")[0].params.slice(0, 2)).toEqual([NEW_APP, 71.15]);
     expect(txSql("update public.pool_invitation set status")[0].params).toEqual([OFFER, "pending", "accepted", NEW_APP]);
     expect(txSql("update public.talent_pool set removed_at = now(), availability")[0].params).toEqual(["tp1", "reapplied"]);
@@ -349,6 +350,12 @@ describe("POST /api/applicant/offers/:id/accept | /decline for a job invitation 
     expect(notices().map(typeOf)).toEqual(["application_submitted", "hr_invitation_accepted"]);
     expect(matchResume).not.toHaveBeenCalled(); // answer 7: no svc on accept
     expect(txSql("update public.job_vacancy set status")).toEqual([]); // cap not reached
+  });
+
+  it("accept for an applicant with no data version yet (before decision 44's backfill) → data_version_id null", async () => {
+    applicantRow = { ...applicantRow, dataVersionId: null };
+    expect((await answer("accept")).status).toBe(200);
+    expect(txSql("insert into public.application ")[0].params[7]).toBeNull();
   });
 
   it("accept that is promoted → shortlisted; the place that reaches the cap closes the job and ends its other invitations", async () => {

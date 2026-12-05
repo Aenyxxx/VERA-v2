@@ -8,7 +8,9 @@ vi.mock("../src/lib/svcClient.js", () => ({ matchResume: vi.fn(), extractResume:
 
 const { pool } = await import("../src/db/pool.js");
 const { matchResume } = await import("../src/lib/svcClient.js");
-const { commitVersion, lockForVersion, prepareEdit, prepareVersion, STALE_VERSION } = await import("../src/domain/dataVersions.js");
+const { commitVersion, lockForVersion, prepareEdit, prepareVersion, PENDING_OFFER_EDIT, STALE_VERSION } = await import(
+  "../src/domain/dataVersions.js"
+);
 const { changedAfterInterviewSql, newResumeToVerifySql } = await import("../src/modules/data-versions/data-versions.repository.js");
 
 const USER = "11111111-1111-4111-8111-111111111111";
@@ -34,6 +36,7 @@ function fresh() {
       applicationId: "app1", vacancyId: "vac1", status: "waiting_pool", applicantType: "experienced", jobTitle: "Cashier",
       requiredSkills: "Cash handling", experienceRequirement: "Cashier experience", matchingThreshold: 40, weights: { skills: 0.5, experience: 0.5 },
     },
+    pendingOffer: false, // a pending rematch offer or job invitation (resumes.repository → hasPendingOffer)
     lockedApp: { applicationId: "app1", status: "waiting_pool", applicantType: "experienced", vacancyId: "vac1", applicantId: APPLICANT, verificationStartedAt: null, userId: USER },
   };
 }
@@ -44,6 +47,7 @@ function route(sql) {
   if (s.includes('x.ocr_confidence as "ocr"')) return { rows: [state.resume] };
   if (s.includes("a.status = any($2::public.application_status[])") && s.includes("m.weights")) return { rows: state.application ? [state.application] : [] };
   if (s.startsWith("select current_data_version_id")) return { rows: [{ dataVersionId: state.currentId }] };
+  if (s.includes("from public.pool_invitation pi") && s.endsWith("limit 1")) return { rows: state.pendingOffer ? [{ "?column?": 1 }] : [] };
   if (s.startsWith('select first_name as "firstName"')) return { rows: [state.profile] };
   if (s.startsWith("insert into public.applicant_data_version")) return { rows: [{ dataVersionId: "v2", createdAt: "2026-12-03T04:00:00Z" }] };
   if (s.includes("application_cap") && s.endsWith("for update")) return { rows: [{ status: "open", applicationCount: 3, applicationCap: 10 }] };
@@ -221,6 +225,71 @@ describe("recompute before the interview (A1)", () => {
     const result = await save(plan);
     expect(result.changedFields).toEqual(expect.arrayContaining(["skills", "resume"]));
     expect(find("update public.application set data_version_id").params).toEqual(["app1", "v2", "r2"]);
+  });
+});
+
+describe("pending offer or invitation (audit M2(a), owner Dec 5, 2026)", () => {
+  const job = { jobTitle: "Cashier", employer: "Kabayan Mart", startMonth: "2022-03", endMonth: "2025-06", duties: null };
+  const pendingChecks = () => statements().filter((s) => s.includes("from public.pool_invitation pi"));
+
+  beforeEach(() => {
+    state.pendingOffer = true;
+  });
+
+  it("changed skills → 409 before any svc call; nothing locked or written", async () => {
+    await expect(prepareEdit(APPLICANT, { skills: ["Cash handling", "Inventory"] })).rejects.toMatchObject({
+      status: 409,
+      message: PENDING_OFFER_EDIT,
+    });
+    expect(matchResume).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(0);
+  });
+
+  it("changed job content → 409", async () => {
+    const jobs = [{ jobTitle: "Barista", employer: "Kape Co.", startMonth: "2024-03", endMonth: null, duties: "Made drinks" }];
+    await expect(prepareEdit(APPLICANT, { jobs })).rejects.toMatchObject({ status: 409, message: PENDING_OFFER_EDIT });
+    expect(matchResume).not.toHaveBeenCalled();
+  });
+
+  it("only reasons for leaving changed → allowed (the matching input is the same)", async () => {
+    state.version.snapshot.employment = [{ ...job, reasonForLeaving: null }];
+    const plan = await prepareEdit(APPLICANT, { jobs: [{ ...job, reasonForLeaving: "end_of_contract" }] });
+    expect(plan.inputChanged).toBe(false);
+    expect((await save(plan)).versionNumber).toBe(2);
+    expect(pendingChecks()).toHaveLength(0);
+  });
+
+  it("a profile-only edit and a skills save with the same chips → allowed", async () => {
+    state.profile = { ...PROFILE, contactNumber: "0918-000-0000" };
+    expect((await save(await prepareEdit(APPLICANT))).changedFields).toEqual(["contactNumber"]);
+    state.currentId = "v2";
+    state.version = { ...state.version, dataVersionId: "v2" };
+    const same = await prepareEdit(APPLICANT, { skills: ["Cash handling", "POS system"] });
+    expect(same.inputChanged).toBe(false);
+  });
+
+  it("no pending offer → the changed skills save goes through, and the lock re-checks under the applicant lock", async () => {
+    state.pendingOffer = false;
+    const plan = await prepareEdit(APPLICANT, { skills: ["Cash handling", "Inventory"] });
+    const result = await save(plan);
+    expect(result).toMatchObject({ changedFields: ["skills"], recomputed: true });
+    const applicantLock = index((s) => s === "select 1 from public.applicant where applicant_id = $1 for update");
+    const recheck = index((s) => s.includes("from public.pool_invitation pi"));
+    expect(recheck).toBeGreaterThan(applicantLock);
+  });
+
+  it("an offer made after the plan → 409 under the applicant lock, no version written", async () => {
+    state.pendingOffer = false;
+    const plan = await prepareEdit(APPLICANT, { skills: ["Cash handling", "Inventory"] });
+    state.pendingOffer = true;
+    await expect(save(plan)).rejects.toMatchObject({ status: 409, message: PENDING_OFFER_EDIT });
+    expect(statements().some((s) => s.startsWith("insert into public.applicant_data_version"))).toBe(false);
+  });
+
+  it("a resume upload is not checked here (resumes.service keeps the decision 16 check)", async () => {
+    const plan = await prepareVersion(APPLICANT, { kind: "upload", resumeSections: { ...SECTIONS, skills: "Forklift operation" } });
+    expect(plan.inputChanged).toBe(true);
+    expect(plan.guardPendingOffer).toBe(false);
   });
 });
 
