@@ -1,14 +1,20 @@
-# VERA — Handoff (updated Dec 5, 2026; v2 build in progress; see the top section)
+# VERA — Handoff (updated Dec 6, 2026; v2 build in progress; see the top section)
 
 Short, factual status for the next session. Rules and conventions: `CLAUDE.md`. v2 scope and answers: `docs/V2_PANEL_CHANGES.md`. Decisions: `docs/FINAL_DESIGN_DECISIONS.md`. How the app works now: `docs/USER_GUIDE.md`.
 
-## v2 session, Dec 5, 2026 (current state)
+## v2 session, Dec 6, 2026 (current state)
 
 **Read this section first.** Everything below it (§1 onward) is the v1 state of Oct 25 and stays as the record.
 
 1. **Repo state.** Repo **VERA-v2**, branch `master`. **v1** = tag **`v1-defense`** in github.com/Aenyxxx/VERA (points at `f119a32`; never changed). Working tree clean after each commit; the owner commits and pushes.
 2. **Built and committed** (newest first; details: each decision's **Status** in `docs/V2_PANEL_CHANGES.md` and FINAL_DESIGN_DECISIONS rows 41–61):
-   - **54 Stage B, built, NOT committed yet (Dec 5, 2026):** the Competency profile page (`/admin/interviews/competency-profile`, the button on Interview Assessment; rename, Add item, Remove, Move up / Move down, Section weights, Edit log, a confirm listing every change, 409 Reload, phone layout), EvaluationForm (any item count, `profileVersion`, **Reload the form** on the 409), VacancyForm default weights (template / past posting first), web tests, every doc (PRD, TRD, APP_FLOW, DATABASE_SCHEMA §2 / §3 / §6.3 / §7, ALGORITHM + regenerated index / handout, UI_REDESIGN, CLAUDE.md rule 2, V2_PANEL_CHANGES, FINAL_DESIGN_DECISIONS row 54, USER_GUIDE §4.20, CHANGELOG).
+   - **55 remainder, built, NOT committed yet (Dec 6, 2026; no migration; core diff reviewed in `private-notes/55r-batch1.diff`):**
+     - System Settings → **Email templates** (edit / preview / Reset to default / Turn off with the pending count; `audit_log` area `email_template`);
+     - **Email log** (filters in the URL, Philippine dates, paging, Export CSV without the Email column);
+     - Email log links from the review sheet and the Schedule interview page;
+     - web + api tests and every doc (V2 §55, FINAL_DESIGN_DECISIONS row 55, PRD FR-NOTIF-02, TRD §6.3 / §9, APP_FLOW §1.3, USER_GUIDE §2.2 / §4.21 / §6, UI_REDESIGN §4 / §5, test-cases TC-155 to TC-164, CHANGELOG).
+     - Not built (owner): HTML email, Retry, an index.
+   - `98cfe6c` **54 Stage B**: the Competency profile page (`/admin/interviews/competency-profile`, the button on Interview Assessment; rename, Add item, Remove, Move up / Move down, Section weights, Edit log, a confirm listing every change, 409 Reload, phone layout), EvaluationForm (any item count, `profileVersion`, **Reload the form** on the 409), VacancyForm default weights (template / past posting first), web tests, every doc (PRD, TRD, APP_FLOW, DATABASE_SCHEMA §2 / §3 / §6.3 / §7, ALGORITHM + regenerated index / handout, UI_REDESIGN, CLAUDE.md rule 2, V2_PANEL_CHANGES, FINAL_DESIGN_DECISIONS row 54, USER_GUIDE §4.20, CHANGELOG).
    - `398f4d9` **54 Stage A** (WSM-03 reuse on the source's own items with the goldens unchanged, the competency profile API + `audit_log`, evaluate `profileVersion` 409 / 400 / 422 + the shared profile lock, `competency_label`, default section weights; migration `20261206014000` written, not applied; core diffs reviewed in `private-notes/54-batch1..3.diff`).
    - `909d06d` **53 Stage B** (Meet / own-link calendar sync, cancel cleanup after commit, interview notices + .ics, Join link, Schedule interview page).
    - `8e96ae4` **53 Stage A** (Google Calendar connection, OAuth, settings tabs, `.ics` builder; migration `20261206013000` written, not applied).
@@ -28,8 +34,8 @@ Short, factual status for the next session. Rules and conventions: `CLAUDE.md`. 
    - `eb596f0` **55 core** (applicant email outbox over Gmail SMTP; migration `20261204010000`).
    - `0fc8e25` **61 shell part**; `f6250e7` **49 Part A**; `d378596` **60**.
    - `015323a`, `3d027b5`, `559a153` docs: the v2 plan, mockups, owner answers A5–A35.
-   - **Not built yet:** 55 remainder (templates tab, email log, HTML email), 56, 57, 58, 59, 61 remainder.
-3. **Suites (Dec 5, after 54 Stage B):** svc **245**, web **651** (60 files), api **1,581** (86 files); `pnpm lint` clean; `pnpm algo:check` passed (**37 blocks**, 27 registered steps: 54 adds a second WSM-03 block). *(After 54 Stage A: api 1,581 / 86, web 627 / 59. After 53 Stage B: svc 245, web 627 / 59, api 1,500 / 84, algo 36 / 27.)* *(After `1d61cd8`: svc 245, web 604 / 58, api 1,396 / 78; after Stage A: api 1,461 / 83, web 615 / 58.)*
+   - **Not built yet:** 56, 57, 58, 59, 61 remainder. (HTML email and Retry for 55: not built, owner.)
+3. **Suites (Dec 6, after the 55 remainder):** svc **245**, web **670** (62 files), api **1,689** (90 files); `pnpm lint` clean; `pnpm algo:check` passed (**37 blocks**, 27 registered steps; 55 changes no algorithm). *(After 54 Stage B: web 651 / 60, api 1,581 / 86.)* *(After 54 Stage A: api 1,581 / 86, web 627 / 59. After 53 Stage B: svc 245, web 627 / 59, api 1,500 / 84, algo 36 / 27.)* *(After `1d61cd8`: svc 245, web 604 / 58, api 1,396 / 78; after Stage A: api 1,461 / 83, web 615 / 58.)*
 4. **Database.** VERA-v2 still uses **the same Supabase project as v1** (v1 backup: `private-notes/backup/v1-db-2026-12-02.dump`; the fresh-start reset was run, keeping **admin@vera.test** and **hr.vera@email.test**). Applied there: v1 migrations #1–#16 (§2). **The 12 v2 migrations are written and approved. Applied status (owner verified Dec 5, 2026): 1–3 APPLIED; 4–12 (9 files) NOT applied.** The current API code needs all 12. Apply the rest **in filename order**, each followed by its verification block in `docs/DATABASE_SCHEMA.md` §7 (same order), **only after the v1 project move** (item 5):
    1. `20261204010000_v2_foundation.sql` (#18, 55 core) — **APPLIED** (verified Dec 5, 2026)
    2. `20261205000000_v2_applicant_consent.sql` (#19a, 42 / 49 Part B) — **APPLIED** (verified Dec 5, 2026)
@@ -62,7 +68,7 @@ Short, factual status for the next session. Rules and conventions: `CLAUDE.md`. 
    - The PSGC source CSV (`scripts/psgc-source/`) is git-ignored: only needed to rebuild `apps/api/data/psgc/` from a new PSA quarter (TRD §10).
    - **Check scripts for Day 9 (decision 54; listed, not edited, not run):** the evaluate POST now needs `profileVersion` (from `GET /api/admin/applications/:id/evaluation`), else 400: `check-s14.ps1` (rubric at lines 257–267; also its "15 ratings" checks at 444 / 496 and the SQL comments at 530–570), `check-s15.ps1` (275–283), `check-s16.ps1` (282–286), `check-s17.ps1` (317–325), `check-p2.ps1` (222–230). `check-s14-score.mjs` needs no change.
    - Open questions for 56–59 are in V2 §C (Q34–Q36); answer each in that decision's plan. (Q29 / Q30 answered in 53, Q31–Q33 in 54.)
-7. **Next:** commit 54 Stage B (owner); apply migrations 4–14 in filename order after the v1 project move (item 5); then 55's templates tab / email log (`audit_log` exists: area `email_template`); then Day 8 (56, 57, 58, 59, 61 remainder). Plan first, one decision per task (V2 §B).
+7. **Next:** commit the 55 remainder (owner); apply migrations 4–14 in filename order after the v1 project move (item 5; the Email templates writes need file 14's `audit_log`); run TC-155 to TC-164; then Day 8 (56, 57, 58, 59, 61 remainder). Plan first, one decision per task (V2 §B).
 8. **Laptop setup needs.** These are git-ignored, so copy them by hand:
    - `apps/api/.env`, `apps/web/.env`, `apps/svc/.env`
    - `private-notes/`. It is excluded only through the PC's `.git/info/exclude`, so add `private-notes/` to the laptop's `.git/info/exclude` as well.

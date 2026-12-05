@@ -7,17 +7,21 @@ import { PageHeader } from "@/components/shared/PageHeader";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { GoogleCalendarTab } from "@/features/calendar/GoogleCalendarTab";
 import { InterviewDefaultsTab } from "@/features/calendar/InterviewDefaultsTab";
+import { EmailLogTab } from "@/features/email/EmailLogTab";
+import { EmailTemplatesTab } from "@/features/email/EmailTemplatesTab";
 import { ReapplyRulesTab } from "@/features/reapply/ReapplyRulesTab";
 import { JobRolesCard } from "@/features/templates/JobRolesCard";
 import { TemplatesCard } from "@/features/templates/TemplatesCard";
 
 // Only the tabs that work now: Job roles and skills (51), Reapply rules (52), Google Calendar and Interview defaults
-// (53). Decision 55's Email templates tab comes with its remainder; there are no placeholder tabs.
+// (53), Email templates and Email log (55 remainder). There are no placeholder tabs.
 const TABS = [
   { value: "job-roles", label: "Job roles and skills" },
   { value: "reapply", label: "Reapply rules" },
   { value: "calendar", label: "Google Calendar" },
   { value: "interview-defaults", label: "Interview defaults" },
+  { value: "email-templates", label: "Email templates" },
+  { value: "email-log", label: "Email log" },
 ];
 
 function JobRolesTab() {
@@ -46,7 +50,8 @@ function JobRolesTab() {
 }
 
 /**
- * System Settings (p8 layout; HR and admin, A14), /admin/settings?tab=job-roles | reapply | calendar | interview-defaults.
+ * System Settings (p8 layout; HR and admin, A14), /admin/settings?tab=job-roles | reapply | calendar | interview-defaults |
+ * email-templates | email-log (decision 55 remainder; the log keeps its filters, e.g. applicationId, in the address).
  * "Job roles and skills": job roles, vacancy templates, the Skills Bank link. "Reapply rules" (decision 52, p9).
  * "Google Calendar" and "Interview defaults" (decision 53, p8). Google's OAuth redirect lands here with
  * ?tab=calendar&calendar=connected | error&reason=…: read once, then removed from the address.
@@ -84,6 +89,10 @@ export default function Settings() {
         <GoogleCalendarTab callback={callback} />
       ) : tab === "interview-defaults" ? (
         <InterviewDefaultsTab />
+      ) : tab === "email-templates" ? (
+        <EmailTemplatesTab />
+      ) : tab === "email-log" ? (
+        <EmailLogTab />
       ) : (
         <JobRolesTab />
       )}

@@ -100,6 +100,29 @@ v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`
   - ERD: entity `email_template`, attribute `notification.email_attempts`.
 
 ### Added
+- Decision 55 remainder (v2, Dec 6, 2026): **Email templates** and **Email log** in System Settings (A14 HR and admin; A20; Q29). No migration; the templates API writes `audit_log` (file 14).
+  - **Email templates** (`?tab=email-templates`):
+    - one row per applicant email type (27), with **Edit** and **Turn off** / **Turn on** (asks first; Off = the pending emails of that type are not sent, and the toast gives the count);
+    - the editor (a bottom sheet on phones): subject and body, the placeholder buttons {title} {message} {first_name} {link}, inline errors, the fixed footer read-only, a server preview with sample values;
+    - **Save** and **Reset to default** ask first.
+  - **API `modules/email-templates`:**
+    - GET `/api/admin/email-templates`, PUT `/:key`, POST `/:key/reset`, PATCH `/:key/status` (`pendingNotSent`), POST `/:key/preview`;
+    - each write is one transaction with one `audit_log` row (area `email_template`: `template_updated` / `template_reset` / `template_turned_on` / `template_turned_off`, before / after); no change = nothing written.
+  - **Shared `emailTemplates.js`:**
+    - `DEFAULT_EMAIL_TEMPLATE` (a test proves it equals the migration seed), `EMAIL_PLACEHOLDERS`, `EMAIL_FOOTER`, `EMAIL_TYPE_LABELS`, `EMAIL_DELIVERY`, `EMAIL_EXPIRED_ERROR`;
+    - `emailTemplateErrors` (lengths 200 / 5000, known placeholders only, {message} required, never {client_name}), used by the API and the form.
+  - **Email log** (`?tab=email-log`):
+    - Created, Sent, Applicant + email, Job, Update, Delivery (Pending / Sent / Failed / Expired, with the error code), Attempts;
+    - filters in the URL (delivery, Philippine From / To, vacancy, applicant, one application), server paging (20);
+    - **Export CSV** with the same filters.
+  - **API `modules/email-log`:**
+    - GET `/api/admin/email-log` (`z.iso.date`, from ≤ to, pageSize ≤ 50) and `/export.csv` (≤ 5,000 rows, no-store);
+    - the CSV has no Email column (owner), a UTF-8 BOM, quoted cells and the formula-injection guard (`lib/csv.js`).
+  - **Links:** **Email log** on the screening review sheet and **Email log for this application** on the Schedule interview page.
+  - **Tests:**
+    - api: `emailTemplates.test.js`, `emailLog.test.js`, `email-template-defaults.test.js`, `email-log-columns.test.js` (every column the log SQL names exists in the migrations);
+    - web: `EmailTemplatesTab.test.jsx`, `EmailLogTab.test.jsx`, Settings tabs, the two links.
+  - **Not built (owner):** HTML email, Retry, an index.
 - Decision 54 (v2, Dec 5, 2026): **editable Competency profile** (p10; A14 HR and admin; A23; A32).
   - **Page** `/admin/interviews/competency-profile` (the **Competency profile** button on Interview Assessment): sections A / B / C with their items (rename, Add item, Remove = deactivate, Move up / Move down; 1–20 per section), Section weights (defaults, total 100), Edit log; Discard changes / Save competency profile with a confirm listing every change; 409 Reload; one column on phones.
   - **API** `GET` / `PUT /api/admin/competency-profile`, `GET …/log`: one save per page under only the exclusive profile lock; stale page → 409; a removed item's name → 409; two-step renames (`~tmp:` + id, never left after the commit); one `audit_log` row per change.
@@ -233,6 +256,7 @@ v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`
   - Nothing new is sent or stored; Part B (API + `consent_record`) comes with decision 42.
 
 ### Changed
+- Decision 55 remainder: `EMAIL_FOOTER` moved to `@vera/shared` (`lib/mailer.js` re-exports it); the email worker writes `EMAIL_EXPIRED_ERROR` from shared (same text). System Settings has 6 tabs.
 - Decision 54 (Q31): **rating reuse scores the original interview's own items** (`buildReusedEvaluation`, a second WSM-03 block; `listSourceRatings`), also in the rematch scan and accept and the endorsement packet; never the active profile. Every existing number is byte-identical (golden pins and a 2,000-result digest written before the change). The 422 "the source lacks a rating" became "no rating in section X". PRD FR-ADM-04 (admin only → HR and admin), FR-INT-06 / 08, BR-21, §5.1; TRD §6.3 / §14; APP_FLOW §1.3 / §4.3; ALGORITHM §2 / §4 / §5 / §8 (index and handout regenerated); CLAUDE.md rule 2 ("the active items, 15 by default").
 - Decision 53: the interview notices (and so their emails) name the interviewer ("your interviewer" when there is no name; never an email address) and carry the meeting link (owner-approved wording; was "The meeting link is on your dashboard."). The 560px Schedule interview dialog is replaced by the page (Edit time and Approve too; `ScheduleInterviewDialog.jsx` removed). `closeOutVacancy` also returns the cancelled attempts' event ids.
 - Audit M2(a) (owner, Dec 5, 2026; `1d61cd8`): while a job offer or job invitation is pending, a save that would change the matching input (Review extracted details skills, Employment history job content) is refused with 409 "You have a pending job offer or invitation. Answer it first, then update your skills or work history." (`domain/dataVersions.js`: checked before any svc call and again under the applicant lock). Profile edits, reasons for leaving and gap notes are still saved. CLAUDE.md rule 5 notes it.

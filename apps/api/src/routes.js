@@ -10,6 +10,8 @@ import { applicationsRouter } from "./modules/applications/applications.routes.j
 import { calendarCallbackRouter, calendarRouter, interviewDefaultsRouter } from "./modules/calendar/calendar.routes.js";
 import { companiesRouter } from "./modules/companies/companies.routes.js";
 import { competenciesRouter, competencyProfileRouter } from "./modules/competencies/competencies.routes.js";
+import { emailLogRouter } from "./modules/email-log/email-log.routes.js";
+import { emailTemplatesRouter } from "./modules/email-templates/email-templates.routes.js";
 import { consentsRouter } from "./modules/consents/consents.routes.js";
 import { dashboardRouter } from "./modules/dashboard/dashboard.routes.js";
 import { dataVersionsRouter } from "./modules/data-versions/data-versions.routes.js";
@@ -85,6 +87,8 @@ admin.use("/vacancy-templates", templatesRouter); // decision 51: templates for 
 admin.use("/reapply-rules", reapplyRulesRouter); // decision 52: Settings → Reapply rules (HR and admin)
 admin.use("/integrations/google", calendarRouter); // decision 53: Google Calendar tab (connect / disconnect: admin only)
 admin.use("/interview-defaults", interviewDefaultsRouter); // decision 53: Interview defaults tab (HR and admin)
+admin.use("/email-templates", emailTemplatesRouter); // decision 55 remainder: Email templates tab (HR and admin, A14)
+admin.use("/email-log", emailLogRouter); // decision 55 remainder: Email log tab + CSV export (HR and admin)
 admin.use("/competencies", competenciesRouter);
 admin.use("/competency-profile", competencyProfileRouter); // decision 54 (p10): HR and admin edit the profile (A14)
 admin.use("/vacancies", vacanciesRouter);

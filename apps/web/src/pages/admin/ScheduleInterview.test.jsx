@@ -261,6 +261,16 @@ describe("the email preview (read-only) and what one click sends", () => {
     expect(JSON.stringify(body)).not.toMatch(/company|Kabayan/i);
   });
 
+  it("decision 55 remainder: the email card links to this application's email log", async () => {
+    calendar = CONNECTED;
+    schedulePage();
+    const card = await screen.findByRole("region", { name: "Email to the applicant" });
+    expect(await within(card).findByRole("link", { name: "Email log for this application" })).toHaveAttribute(
+      "href",
+      "/admin/settings?tab=email-log&applicationId=a1",
+    );
+  });
+
   it("emails off on the server: says so", async () => {
     api.post.mockImplementation(async (path) => (path === "/admin/interviews/email-preview" ? { ...PREVIEW, emailEnabled: false } : {}));
     schedulePage();

@@ -18,3 +18,4 @@ export * from "./standardize.js";
 export * from "./skillMapping.js";
 export * from "./calendar.js";
 export * from "./audit.js";
+export * from "./emailTemplates.js";

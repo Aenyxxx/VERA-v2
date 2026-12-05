@@ -155,6 +155,13 @@ function EmailPreview({ body }) {
             <p className="text-body-sm text-muted-foreground">No email for this notice: its template is off.</p>
           )}
           <p className="text-caption text-muted-foreground">The wording comes from VERA&apos;s notice; it is not edited here.</p>
+          {/* decision 55 remainder: what was already sent about this application, with its delivery */}
+          <Link
+            to={`/admin/settings?tab=email-log&applicationId=${body.applicationId}`}
+            className="self-start text-body-sm font-semibold text-primary hover:underline"
+          >
+            Email log for this application
+          </Link>
         </>
       )}
     </Card>

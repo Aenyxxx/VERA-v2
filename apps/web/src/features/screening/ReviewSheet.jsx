@@ -549,12 +549,21 @@ export function ReviewSheet({ applicationId, onClose }) {
               title="Resume"
               action={
                 // decision 44 (p6): every version of the applicant's data, with the diff and the files
-                <Link
-                  to={`/admin/screening/${data.vacancy.vacancyId}/${data.application.applicationId}/history`}
-                  className="text-body-sm font-semibold text-primary hover:underline"
-                >
-                  Resume history
-                </Link>
+                <span className="flex flex-wrap gap-3">
+                  <Link
+                    to={`/admin/screening/${data.vacancy.vacancyId}/${data.application.applicationId}/history`}
+                    className="text-body-sm font-semibold text-primary hover:underline"
+                  >
+                    Resume history
+                  </Link>
+                  {/* decision 55 remainder: the emails VERA sent this applicant about this application */}
+                  <Link
+                    to={`/admin/settings?tab=email-log&applicationId=${data.application.applicationId}`}
+                    className="text-body-sm font-semibold text-primary hover:underline"
+                  >
+                    Email log
+                  </Link>
+                </span>
               }
             >
               {data.resume ? (

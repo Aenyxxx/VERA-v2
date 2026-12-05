@@ -1,10 +1,11 @@
 // Applicant emails (decision 55 core): Gmail SMTP with an App Password, sent through nodemailer (answer A7).
 // Plain text only. The footer is always added by this code (never editable). Applicants never see the client
 // company (CLAUDE.md rule 4, answer A2): a template with {client_name} is refused. Never log addresses or text.
+import { EMAIL_FOOTER } from "@vera/shared";
 import { createTransport } from "nodemailer";
 
-export const EMAIL_FOOTER =
-  "This is an automated message. Please do not reply to this email.\nConfiable Manpower Solutions Inc.";
+// The fixed footer lives in @vera/shared (decision 55 remainder: the template editor shows it); same text as before.
+export { EMAIL_FOOTER };
 
 const SMTP_KEYS = ["SMTP_HOST", "SMTP_USER", "SMTP_PASS", "MAIL_FROM"];
 

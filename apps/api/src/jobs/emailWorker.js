@@ -6,7 +6,7 @@
 // Logs never hold addresses, names or text: only counts, notification ids and short error codes (rule 9).
 // Decision 53: an interview email carries the calendar invite (.ics, METHOD:REQUEST) and a close-out email the CANCEL,
 // looked up at send time by the row's application_id + notification_type (Q30; no column on notification).
-import { applicantInviteText, INTERVIEW_STATUS as I, NOTIFICATION_TYPE as N } from "@vera/shared";
+import { applicantInviteText, EMAIL_EXPIRED_ERROR, INTERVIEW_STATUS as I, NOTIFICATION_TYPE as N } from "@vera/shared";
 
 import { LIVE_INTERVIEW_STATUSES } from "../domain/interview.js";
 import { addressOf, buildInvite, ICS_METHOD } from "../lib/ics.js";
@@ -157,7 +157,7 @@ export async function processOne({ pool, mailer, origin, now, tried, logger, org
       await mark(client, row.notification_id, { email_status: "not_required" }); // template removed or inactive
       outcome = "skipped";
     } else if (now.getTime() - new Date(row.created_at).getTime() > MAX_AGE_MS) {
-      await mark(client, row.notification_id, { email_status: "failed", email_error: "expired before sending" });
+      await mark(client, row.notification_id, { email_status: "failed", email_error: EMAIL_EXPIRED_ERROR }); // the log shows "Expired"
       outcome = "expired";
     } else {
       const attempts = row.email_attempts + 1;

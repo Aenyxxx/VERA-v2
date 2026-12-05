@@ -122,7 +122,7 @@ Pop-ups on **My Profile**:
 | **Applicant Pool** | Tabs **Waiting** and **Returned by Client**: applicant (name and email), reason, added date, from (job + company), latest offer or invitation, **Account** (**Active** / **Inactive**, with the reason while inactive; read only) | **Search name or email** (both tabs). No account buttons here: Deactivate / Activate is on Applicant Management (decision 39-4). No rematch button: the rematch after Not hired is automatic only (decision 39-2) |
 | **Skills Bank** (v2, decision 50 Part A; HR and Admin) | Tiles **Skills in the bank**, **Categories**, **Vacancies using them**, **Vacancies not linked to the bank**, and (Part B) **Applicants with skills** and **Unmapped resume terms · Need review**; the list: skill (with its **Also read as** wording), category, vacancies using it (count and job titles), **Applicants**, **Talent pool**, status; 20 per page; the skill panel shows **Applicants with this skill** (top 5, **View all**) | **Search skill or wording**; **Category**, **Job role** and **Status** filters; **Review terms** (resume wording the bank does not know: **Map to a skill** — it becomes "Also read as" — **Add as new skill**, or **Ignore**; each asks first; it changes the bank, not any saved applicant data); **Add skill** / **Edit** → side panel: skill name, category (or **New category…**), **Also read as** wording (type → **Add** or Enter; × removes), the vacancies using it → **Save** (asks first). A skill no vacancy uses can be **Deleted**; a used one can only be **Deactivated** (it stays on those vacancies but is not offered for new ones) or **Activated** again. **Import list**: choose or paste a CSV with the columns `skill,category,aliases` (several wordings separated by `;`) → **Preview** shows every line (New skill / New wording / Already in the bank / Skipped with the reason) → **Import** (asks first; skipped lines are not saved). Names and wording are unique ignoring case, and wording can never be a skill name. |
 | **Recruitment Reports** (HR and Admin; just before System Settings) | A preview with **sample data**: example tiles, an **Applicant progress** chart, a **Hiring outcomes** chart, and a vacancy performance table ("Sample …" companies). The numbers are samples, **not VERA's records**; the page itself does not say so | **Week** / **Month** / **Year** (decision 40-4; Month first) switches the whole page to that period's sample numbers; view only; **Export PDF** / **Export Excel** can be clicked but do nothing yet |
-| **System Settings** (v2, decision 51; HR and Admin; the last menu item) | Tabs **Job roles and skills** and *(v2, decision 52)* **Reapply rules** (the default rule, then each client: Reapply after, Applies to, Early reapply; **Edit rule**, see §4.5). **Job roles and skills**: the **Job roles** card (job role, templates and vacancies using it, status), the **Vacancy templates** card (template, job role, skills, **Used**, status; search) and **Manage skills in the Skills Bank**. *(v2, decision 53)* **Google Calendar** (the agency account, options, **Send test invite**, the invite preview) and **Interview defaults** (default duration and reminders), see §4.9a. The email templates tab comes with decision 55's remainder | **Job roles:** type a name → **Add job role** (asks first; names are unique ignoring case); **Rename**; **Deactivate** / **Activate** (a deactivated role is not offered for new vacancies or templates; the ones that use it keep it; there is no delete). **Templates:** **Add template** / **Edit** → job role, template name, description, key responsibilities, experience requirement, minimum education, competency weights A / B / C (must total 100%), skills from the bank → **Add template** / **Save template** (asks first); **Deactivate** / **Activate**. A template never holds a company, slots or a status |
+| **System Settings** (v2, decision 51; HR and Admin; the last menu item) | Tabs **Job roles and skills** and *(v2, decision 52)* **Reapply rules** (the default rule, then each client: Reapply after, Applies to, Early reapply; **Edit rule**, see §4.5). **Job roles and skills**: the **Job roles** card (job role, templates and vacancies using it, status), the **Vacancy templates** card (template, job role, skills, **Used**, status; search) and **Manage skills in the Skills Bank**. *(v2, decision 53)* **Google Calendar** (the agency account, options, **Send test invite**, the invite preview) and **Interview defaults** (default duration and reminders), see §4.9a. *(v2, decision 55)* **Email templates** and **Email log**, see §4.21 | **Job roles:** type a name → **Add job role** (asks first; names are unique ignoring case); **Rename**; **Deactivate** / **Activate** (a deactivated role is not offered for new vacancies or templates; the ones that use it keep it; there is no delete). **Templates:** **Add template** / **Edit** → job role, template name, description, key responsibilities, experience requirement, minimum education, competency weights A / B / C (must total 100%), skills from the bank → **Add template** / **Save template** (asks first); **Deactivate** / **Activate**. A template never holds a company, slots or a status |
 | **Notifications** (bell) | Staff notices (see §6) | **Mark all as read** |
 
 ### 2.3 Admin only
@@ -454,6 +454,39 @@ Response deadline 3 days · max 2 reschedule requests · default matching thresh
 6. **Edit log:** who changed what and when (newest first; **Show more** for older entries).
 7. Scores: evaluations already saved keep their items and wording; reused ratings use the original interview's items; only new interviews use the new list.
 
+### 4.21 Email templates and email log (HR and Admin; v2, decision 55)
+**Email templates** (System Settings → **Email templates**)
+1. The table has one row for each applicant notice that is emailed: **Notice**, **Subject**, **Status** (**Active** / **Off**) and **Last edited** ("Default text" until someone edits it).
+2. **Edit** opens the email. The email wraps the notice VERA already shows the applicant, so you edit only the text around it:
+   - **Subject** and **Body** may use four placeholders: {title} (the notice title), {message} (the notice), {first_name} (the applicant's first name) and {link} (the link to VERA). Click a placeholder button to insert it at the cursor.
+   - The body must contain {message}.
+   - {client_name} is never allowed, because applicants never see the client company. Any other {word} is refused too.
+   - The footer ("This is an automated message. Please do not reply to this email." / "Confiable Manpower Solutions Inc.") is added to every email and cannot be edited.
+   - **Preview** shows the email with sample values (first name "Juan").
+   - **Save** asks first: "New emails of this type use this text. Emails already sent do not change."
+   - **Reset to default** asks first, then puts back the default text.
+3. **Turn off** asks first.
+   - Applicants stop getting this email; the notice in VERA stays.
+   - Emails of this type still waiting to be sent are not sent. The message says how many.
+   - **Turn on** sends this email again, for new notices only.
+4. VERA records every edit, reset, turn off and turn on with your name and the time.
+
+**Email log** (System Settings → **Email log**)
+1. Every queued applicant email, newest first: **Created**, **Sent**, **Applicant** (name and email address), **Job**, **Update** (the notice title), **Delivery** and **Attempts**.
+2. **Delivery** is one of four:
+   - **Pending:** waiting to be sent; VERA tries up to 3 times.
+   - **Sent.**
+   - **Failed:** 3 tries failed. The short error code shows under the badge.
+   - **Expired:** not sent within 24 hours, so it is never sent.
+3. **Filters:** **Delivery**, **From** / **To** (Philippine dates), **Vacancy** and **Applicant** (name or email).
+   - The filters stay in the page address, so a copied link keeps them.
+   - The log shows 20 emails per page, with **Previous** / **Next**.
+4. Two links open the log for one application, with the **One application** chip (remove the chip to see every email):
+   - **Email log** on the screening review sheet;
+   - **Email log for this application** on the Schedule interview page.
+5. **Export CSV** downloads the emails that match the filters, up to 5,000. The file has no email addresses.
+6. A failed or expired email is not sent again, but the applicant still has the notice in VERA. If many emails fail, ask the administrator to check the email settings.
+
 ## 5. Scoring in plain words
 
 ### 5.1 Matching score (0–100)
@@ -500,7 +533,9 @@ Response deadline 3 days · max 2 reschedule requests · default matching thresh
 ---
 
 ## 6. Notifications
-All notices are in-app (bell and **Recent notifications**). *(v2, decision 55 core:)* every **applicant** notice below is also **emailed** from the agency Gmail (plain text, "Hello {first name},", the notice, a link to VERA, and a fixed no-reply footer; never the company) when the email sender is switched on; staff notices stay in-app. Applicant notices show the **job title only**: never the company, a score, or an internal reason. Staff notices go to **every active HR and Admin account**.
+All notices are in-app (bell and **Recent notifications**). *(v2, decision 55 core:)* every **applicant** notice below is also **emailed** from the agency Gmail (plain text, "Hello {first name},", the notice, a link to VERA, and a fixed no-reply footer; never the company) when the email sender is switched on; staff notices stay in-app. *(v2, decision 55 remainder:)* In **System Settings**, HR and the Admin can:
+- edit the text around each notice, or turn an email off, in **Email templates**;
+- see each email's delivery in **Email log** (§4.21). Applicant notices show the **job title only**: never the company, a score, or an internal reason. Staff notices go to **every active HR and Admin account**.
 
 ### 6.1 To the applicant
 | Event | Title |

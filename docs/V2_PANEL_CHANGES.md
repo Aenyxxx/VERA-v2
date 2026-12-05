@@ -1,6 +1,6 @@
 # VERA v2 — Panel feedback changes (decisions 41–61)
 
-> Plan for the post-defense build. Status (Dec 5, 2026): **41–54, 55 core, 60 and the 61 shell are built** (each decision's **Status** line; HANDOFF top section); 55 remainder, 56–59 and 61 remainder are open. The owner's answers A1–A35 are in §0 (Dec 2, 2026); new open questions Q29–Q36 are in §C. Repo `VERA-v2`, branch `master`; v1 = tag `v1-defense` in github.com/Aenyxxx/VERA (never changed).
+> Plan for the post-defense build. Status (Dec 6, 2026): **41–55, 60 and the 61 shell are built** (each decision's **Status** line; HANDOFF top section); 56–59 and 61 remainder are open. The owner's answers A1–A35 are in §0 (Dec 2, 2026); new open questions Q29–Q36 are in §C. Repo `VERA-v2`, branch `master`; v1 = tag `v1-defense` in github.com/Aenyxxx/VERA (never changed).
 > Sources: `docs/design/v2/panel-feedback-mockups.pdf` (pages p1–p15) and `docs/design/v2/schedule-interview.png`; current code read on Dec 2, 2026 (`master` = `5070e52`).
 > Rules: CLAUDE.md wins over older docs; ROADMAP §5 is superseded. Every DB change below is a **proposal**: nothing is written to `supabase/migrations/` until the owner answers yes to its exact table.column / bucket / setting list (session rule 4). FINAL_DESIGN_DECISIONS rows 41–61 are added **one by one, in the same task that builds each decision**, not ahead of the build (A35).
 > Baseline suites at the start (v1): svc **151**, web **377** (39 files), api **821** (49 files). Now (Dec 5, after `1d61cd8`): svc **245**, web **604** (58 files), api **1,396** (78 files).
@@ -700,7 +700,18 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 
 ### 55 — Applicant email on every application update; editable templates; fixed footer; email log (Sent / Failed)
 
-**Status: Core built (Dec 2, 2026); templates tab, email log and .ics open.**
+**Status: Built. Core Dec 2, 2026; remainder Dec 6, 2026 (not committed yet; no migration; the templates API writes `audit_log`, so it needs file 14 `20261206014000` applied).**
+- **Email templates** (System Settings, `?tab=email-templates`; HR and admin, A14):
+  - edit the subject and body of each of the 27 applicant email types: only {title} {message} {first_name} {link}, the body keeps {message}, never {client_name};
+  - server preview with sample values, **Reset to default**, **Turn off** / **Turn on** (Off: the pending emails of that type are not sent; the toast gives the count);
+  - every change writes one `audit_log` row (area `email_template`).
+- **Email log** (`?tab=email-log`): Pending / Sent / Failed / Expired with the error code; filters by delivery, Philippine dates, vacancy, application and applicant; server paging; **Export CSV** (the same filters, no Email column: data minimization, owner).
+- **Links:** **Email log** on the screening review sheet and on the Schedule interview page (one application).
+- Q29 stands: a template only wraps the in-app notice; the wording stays in `domain/notify.js`. The `.ics` invite was built in 53.
+- **Owner answers (Dec 6, 2026):**
+  - **HTML email: not built.** Plain text stays. The smallest later path is a CID-embedded logo + escaped text, with no bucket.
+  - **Retry: not built.** Failures are almost always configuration, and the 24-hour rule would expire a retried row.
+  - **No index:** the log scans a thesis-sized `notification` table.
 - **Built (core):**
   - The outbox in `notify()`: `pending` in the same insert, only for applicants and only for types with an active template.
   - `lib/mailer.js` (nodemailer 10.6.2 over Gmail SMTP, plain text, fixed footer, `{client_name}` refused).
@@ -900,7 +911,7 @@ New dependencies to approve: `pytesseract`, `Pillow`, `python-docx` (svc) · `@d
 | 52 Reapply rules (RANK-06) — **built (Dec 2, 2026)**; supersedes decision 5 | M | yes (`20261206009000_v2_reapply_rules.sql`) | 51 |
 | 53 Google Calendar + Meet + settings — **built (Dec 5, 2026)** | L | yes (`20261206013000_v2_interviews.sql`) | 55, 49 |
 | 54 Editable competency profile — **built (Dec 5, 2026)** | M | yes (`20261206014000_v2_competency_profile.sql`) | 49 |
-| 55 Applicant emails, templates, log — **core built (Dec 2, 2026)**; templates tab / log open | L | yes (#18 written) | — |
+| 55 Applicant emails, templates, log — **built** (core Dec 2, remainder Dec 6, 2026; HTML email and Retry not built, owner) | L | yes (#18 written) | — |
 | 56 Score sheet PDF/print | M | no | 44, 45, 48, 54 |
 | 57 Reports builder + CSV export (A24) | L | no (`saved_report` cut, A24) | 47, 51 |
 | 58 Application board | L | no | 49, 53, 55 |

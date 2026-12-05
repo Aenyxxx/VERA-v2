@@ -176,7 +176,7 @@ IDs are referenced by the roadmap, tests, and commit messages (e.g. `feat(apply)
 
 ### 4.12 Notifications (NOTIF)
 - **FR-NOTIF-01** In-app notification feed with unread count; mark read / mark all read.
-- **FR-NOTIF-02** Email for action-required and major status events (catalog in TRD §9). *(v2, decision 55 core, Dec 2, 2026: every applicant notice with an active `email_template` is also emailed (Gmail SMTP, plain text, fixed footer, never the company); staff notices stay in-app; sent only when `JOBS_ENABLED=true` and the SMTP keys are set. Template editor, email log and `.ics` invite: not built yet.)* *(v2, decision 53: interview emails carry the calendar invite (.ics; REQUEST, and a CANCEL with the close-out email); an invite that cannot be looked up never stops the email.)*
+- **FR-NOTIF-02** Email for action-required and major status events (catalog in TRD §9). *(v2, decision 55 core, Dec 2, 2026: every applicant notice with an active `email_template` is also emailed (Gmail SMTP, plain text, fixed footer, never the company); staff notices stay in-app; sent only when `JOBS_ENABLED=true` and the SMTP keys are set. Template editor, email log and `.ics` invite: not built yet.)* *(v2, decision 55 remainder, Dec 6, 2026: System Settings → **Email templates** and **Email log** are built (HR and admin): the editor wraps the notice, the log has a CSV export without email addresses. HTML email and Retry are not built (owner).)* *(v2, decision 53: interview emails carry the calendar invite (.ics; REQUEST, and a CANCEL with the close-out email); an invite that cannot be looked up never stops the email.)*
 - **FR-NOTIF-03** HR in-app alerts: interview confirmed/reschedule requested, requested document uploaded, endorsement confirmed/declined.
 
 ---

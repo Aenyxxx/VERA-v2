@@ -79,7 +79,7 @@ const rolesCard = () => screen.getByRole("region", { name: "Job roles" });
 const templatesCard = () => screen.getByRole("region", { name: "Vacancy templates" });
 
 describe("System Settings (decision 51, p8)", () => {
-  it("has only the tabs that work (51, 52, 53) and links to the Skills Bank", async () => {
+  it("has only the tabs that work (51, 52, 53, 55 remainder) and links to the Skills Bank", async () => {
     renderSettings();
     expect(screen.getByRole("heading", { name: "System Settings", level: 1 })).toBeInTheDocument();
     expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual([
@@ -87,10 +87,10 @@ describe("System Settings (decision 51, p8)", () => {
       "Reapply rules",
       "Google Calendar",
       "Interview defaults",
+      "Email templates",
+      "Email log",
     ]);
-    for (const later of [/Email templates/, /coming soon/i]) {
-      expect(screen.queryByText(later)).not.toBeInTheDocument();
-    }
+    expect(screen.queryByText(/coming soon/i)).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Manage skills in the Skills Bank" })).toHaveAttribute("href", "/admin/skills");
   });
 

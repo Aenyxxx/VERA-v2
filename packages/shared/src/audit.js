@@ -17,4 +17,9 @@ export const AUDIT_ACTION = Object.freeze({
   ITEM_REMOVED: "item_removed", // entity = competency_id; before { section, position, name }
   ITEMS_REORDERED: "items_reordered", // entity = section code; before / after { order: [names] }
   DEFAULT_WEIGHTS_CHANGED: "default_weights_changed", // no entity; before / after { A, B, C }
+  // Decision 55 remainder (area email_template; entity = the template key = the notification type):
+  TEMPLATE_UPDATED: "template_updated", // before / after { subject, body }
+  TEMPLATE_RESET: "template_reset", // before / after { subject, body } (after = DEFAULT_EMAIL_TEMPLATE)
+  TEMPLATE_TURNED_ON: "template_turned_on", // before / after { isActive }
+  TEMPLATE_TURNED_OFF: "template_turned_off", // before / after { isActive }
 });

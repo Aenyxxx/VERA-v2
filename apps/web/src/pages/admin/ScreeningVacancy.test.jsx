@@ -534,6 +534,12 @@ describe("decision 44: Resume uploaded, Last changed and the HR flags", () => {
     expect(within(dialog).getByRole("link", { name: "Resume history" })).toHaveAttribute("href", `/admin/screening/${V}/a1/history`);
   });
 
+  it("decision 55 remainder: the review sheet links to this application's email log", async () => {
+    renderAt(`/admin/screening/${V}/a1`);
+    const dialog = await openSheet();
+    expect(within(dialog).getByRole("link", { name: "Email log" })).toHaveAttribute("href", "/admin/settings?tab=email-log&applicationId=a1");
+  });
+
   it("the review sheet without flags shows neither line", async () => {
     renderAt(`/admin/screening/${V}/a1`);
     const dialog = await openSheet();
