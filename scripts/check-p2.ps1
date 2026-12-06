@@ -12,12 +12,17 @@
 #   - Apply 20261019000000_final_interview_values.sql and 20261019010000_final_interview.sql, then
 #     20261024000000_outcome_stage_values.sql and 20261024010000_outcome_stages.sql (decision 37C), and run their
 #     verification queries (docs/DATABASE_SCHEMA.md section 7).
+#   - v2 (Day 9): the v2 migrations 1-16 are applied (docs/DATABASE_SCHEMA.md section 7), then
+#     pnpm --filter api seed:admin and pnpm --filter api seed:demo. The ZZ vacancies take their job role and skills
+#     from the skills bank by name (decisions 50 / 51); the script STOPS before creating anything if one is missing.
+#     No check script creates a skill or a job role.
+#     seed:demo opens Cashier and Store Crew: close both in Job Vacancies before running (see SAFETY).
 #   - Create TWO fresh throwaway applicants (no profile yet): pnpm --filter api seed:applicant -- --email <email>
 #   - ResumePath = Juan's demo resume (text PDF; passes the Cashier prescreen).
 #
-# SAFETY: Store Crew (64428f4d-...) must stay CLOSED while this check runs: Q's not-hired starts the automatic rematch,
-# which scans every open vacancy. The script STOPS before changing anything, and before the rematch, if Store Crew is
-# open or any vacancy other than this run's ZZ ones is open; it STOPS without answering if the offer is not this run's
+# SAFETY: Store Crew and Cashier (seed:demo opens both) must stay CLOSED while this check runs: Q's not-hired starts the
+# automatic rematch, which scans every open vacancy. The script STOPS before changing anything, and before the rematch,
+# if any vacancy other than this run's ZZ ones is open; it STOPS without answering if the offer is not this run's
 # VR. Never touches Cashier, Store Crew, or juan@vera.test. No SQL is run by this script.
 #
 # What it creates (clean up with supabase/scripts/delete-check-vacancies.sql):
@@ -44,8 +49,6 @@ $ErrorActionPreference = "Stop"
 $script:Pass = 0
 $script:Fail = 0
 Add-Type -AssemblyName System.Net.Http
-
-$StoreCrewId = "64428f4d-fcf7-4c10-93fd-adc8a3ba1dd4"
 
 function Check([string]$Name, [bool]$Ok, [string]$Detail = "") {
   if ($Ok) { $script:Pass++; Write-Host "PASS  $Name" -ForegroundColor Green }
@@ -155,20 +158,78 @@ function Whole-Seconds([datetime]$Utc) {
   return [datetime]::new($Utc.Ticks - ($Utc.Ticks % [TimeSpan]::TicksPerSecond), [DateTimeKind]::Utc)
 }
 
-# Store Crew must be CLOSED; only this run's ZZ vacancies may be open (see SAFETY).
+# ---------------------------------------------------------------- v2 request helpers (Day 9; identical in every check script)
+# Decision 46: a fixed test address (PSGC data in apps/api/data/psgc: Metro Manila > Quezon City > Alicia; 4-digit ZIP).
+# The address is not a prescreen field; the ZZ vacancies are open to any location (cityCodes empty, decision 47).
+$TestAddress = [ordered]@{
+  addressLine = "ZZ Check Test Street"; provinceCode = "1300000000"; cityCode = "1381300000"; barangayCode = "1381300001"; zipCode = "1100"
+}
+# Decision 52: every ZZ vacancy carries the v1 reapply rule (1 year from the result, any failed result, no early
+# reapply), so a changed default in System Settings never changes these checks.
+$V1Reapply = @{ overridden = $true; waitValue = 1; waitUnit = "year"; appliesTo = "any_failed"; countsFrom = "result_date"; allowEarly = $false }
+# Decisions 50 / 51: a vacancy's job role and skills come from the skills bank. pnpm --filter api seed:demo adds these;
+# no check script creates a skill or a job role.
+$DemoJobRoles = @("Cashier", "Store Crew")
+$DemoSkills = @{
+  "Cashier"    = @("Handling cash and giving correct change", "Operating a cash register or POS", "Serving and assisting customers", "Counting and balancing the cash drawer")
+  "Store Crew" = @("Stocking and arranging items on shelves", "Keeping the store clean and organized", "Assisting customers in finding items", "Working under pressure during busy hours")
+}
+
+# The active job role with exactly this name (ignoring case), or $null.
+function Find-JobRoleId([string]$Name) {
+  $r = Req Get "/api/admin/job-roles?status=active" $hrTok
+  if ($r.Status -ne 200) { Stop-Check "List job roles -> $($r.Status): $($r.Raw)" }
+  $row = @($r.Json.data) | Where-Object { $_ -and "$($_.name)".ToLowerInvariant() -eq $Name.ToLowerInvariant() } | Select-Object -First 1
+  if ($row) { return $row.jobRoleId }
+  return $null
+}
+
+# The active skills with exactly these names (ignoring case), in the given order, and the names not found.
+function Find-SkillIds([string[]]$Names) {
+  $ids = @()
+  $missing = @()
+  foreach ($name in $Names) {
+    $r = Req Get "/api/admin/skills/options?search=$([uri]::EscapeDataString($name))" $hrTok
+    if ($r.Status -ne 200) { Stop-Check "Search the skills bank -> $($r.Status): $($r.Raw)" }
+    $row = @($r.Json.data) | Where-Object { $_ -and "$($_.name)".ToLowerInvariant() -eq $name.ToLowerInvariant() } | Select-Object -First 1
+    if ($row) { $ids += $row.skillId } else { $missing += $name }
+  }
+  return [pscustomobject]@{ Ids = $ids; Missing = $missing }
+}
+
+# Resolves the demo job roles and their skills before anything is created; STOPS when one is missing.
+function Assert-DemoBank {
+  $script:JobRoleIdOf = @{}
+  $script:SkillIdsOf = @{}
+  $missing = @()
+  foreach ($role in $DemoJobRoles) {
+    $id = Find-JobRoleId $role
+    if ($id) { $script:JobRoleIdOf[$role] = $id } else { $missing += "job role $role" }
+    $found = Find-SkillIds $DemoSkills[$role]
+    $script:SkillIdsOf[$role] = $found.Ids
+    $missing += $found.Missing
+  }
+  if ($missing.Count -gt 0) { Stop-Check "Run pnpm --filter api seed:demo first. Missing: $($missing -join '; ')" }
+  Check "Skills bank: job roles Cashier and Store Crew and their 8 skills found (seed:demo)" $true
+}
+
+# Decision 54: the evaluate body = the ratings + the version of the profile the evaluation page was loaded with.
+function Eval-Body([string]$AppId, $Ratings) {
+  $page = (Req Get "/api/admin/applications/$AppId/evaluation" $hrTok).Json.data
+  return @{ ratings = @($Ratings); profileVersion = "$($page.profileVersion)" }
+}
+
+# Only this run's ZZ vacancies may be open (see SAFETY).
 function Assert-OpenVacancies([string[]]$AllowedIds, [string]$When) {
   $r = Req Get "/api/admin/vacancies?status=open&pageSize=100" $hrTok
   if ($r.Status -ne 200) { Stop-Check "List open vacancies -> $($r.Status): $($r.Raw)" }
   $open = @($r.Json.data | Where-Object { $_ })
-  if (@($open | Where-Object { $_.vacancyId -eq $StoreCrewId }).Count -gt 0) {
-    Stop-Check "$($When): Store Crew must stay CLOSED while this check runs (a not-hired throwaway could be offered it). Close it in Job Vacancies and rerun."
-  }
   $others = @($open | Where-Object { $AllowedIds -notcontains $_.vacancyId })
   if ($others.Count -gt 0) {
     $list = ($others | ForEach-Object { "'$($_.jobTitle)' ($($_.vacancyId), $($_.companyName))" }) -join "; "
     Stop-Check "$($When): other open vacancies could be offered to a throwaway: $list. Close them (or run delete-check-vacancies.sql for leftover ZZ Check ones) and rerun with new accounts."
   }
-  Check "$($When): Store Crew is closed; open vacancies are only this run's ZZ vacancies ($($open.Count) open)" $true
+  Check "$($When): open vacancies are only this run's ZZ vacancies ($($open.Count) open)" $true
 }
 
 # ---------------------------------------------------------------- setup
@@ -194,8 +255,8 @@ Pre-check: run the Phase 2 and decision 37C migration verification queries (docs
 the Supabase SQL Editor (read-only). Expect: the enum has final_interview_scheduled, for_hiring, then for_training,
 for_requirements, for_orientation last; is_active_application_status() gives t for final_interview_scheduled,
 for_hiring and the three stages and f for hired; both index definitions list them; endorsement_item has
-client_interview_at and final_interview_details; Juan is endorsed / pending at Cashier.
-Store Crew must be CLOSED (Job Vacancies) before you continue.
+client_interview_at and final_interview_details.
+Cashier and Store Crew (opened by seed:demo) must be CLOSED (Job Vacancies) before you continue.
 "@ -ForegroundColor Yellow
 $answer = Read-Host "Type MIGRATED if every verification query matches"
 if ($answer -ne "MIGRATED") { Write-Host "Stopped: apply and verify the Phase 2 migrations first." -ForegroundColor Yellow; exit 1 }
@@ -222,6 +283,7 @@ Assert-OpenVacancies @() "Before the check"
 $rubric = @((Req Get "/api/admin/competencies" $hrTok).Json.data)
 $counts = ($rubric | ForEach-Object { "$($_.sectionCode) $(@($_.items).Count)" }) -join " / "
 if ($counts -ne "A 3 / B 9 / C 3") { Stop-Check "Unexpected Competency Profile rubric: $counts" }
+Assert-DemoBank
 # Juan's demo ratings (ALGORITHM.md section 6): 80.00 with 30/30/40, 83.33 with 20/80/0.
 $pattern = @{ A = @(5, 4, 4); B = @(5, 5, 5, 4, 4, 4, 4, 4, 4); C = @(4, 4, 4) }
 $ratings = @()
@@ -240,7 +302,7 @@ if ($answer -ne "P2") { Write-Host "Stopped before changing anything." -Foregrou
 $Text = @{
   jobDescription = "CHECK ONLY. Handles payments at the counter and serves customers in a busy supermarket."
   keyResponsibilities = "Process cash and cashless payments`nIssue receipts and give correct change`nCount and balance the cash drawer at the end of each shift"
-  requiredSkills = "Handling cash and giving correct change`nOperating a cash register or POS`nServing and assisting customers`nCounting and balancing the cash drawer"
+  jobRole = "Cashier"   # decisions 50 / 51: job role and skills from the bank ($DemoSkills)
   experienceRequirement = "Experience as a cashier or sales staff in a retail store, grocery or supermarket, handling payments and serving customers"
 }
 
@@ -258,7 +320,8 @@ function New-Vacancy([string]$Name, $Company, [int]$Slots, [int]$Endorsement, [i
   $body = @{
     companyId = $Company.companyId; jobTitle = "ZZ Check P2 $ts $Name"
     jobDescription = $Text.jobDescription; keyResponsibilities = $Text.keyResponsibilities
-    requiredSkills = $Text.requiredSkills; experienceRequirement = $Text.experienceRequirement
+    jobRoleId = $script:JobRoleIdOf[$Text.jobRole]; skillIds = $script:SkillIdsOf[$Text.jobRole]
+    experienceRequirement = $Text.experienceRequirement; cityCodes = @(); reapply = $V1Reapply
     minAge = 18; maxAge = 35; genderRequirement = "any"
     minEducationLevel = "senior_high"; minHeightCm = 249; deploymentLocation = "Check only"; employmentType = "Full-time"  # check-only height: publishing starts pool matching; no real applicant is 249 cm or taller
     slotsNeeded = $Slots; applicationCap = 16; endorsementCount = $Endorsement; matchingThreshold = 40; passingScore = 50
@@ -290,7 +353,9 @@ foreach ($k in $keys) {
   $body = @{
     firstName = "P2 Test"; middleName = $null; lastName = "Applicant $k"; suffix = $null
     contactNumber = "09170000000"; birthdate = $p.birthdate; gender = $p.gender; heightCm = $p.heightCm
-    addressLine = "P2 Test Street"; city = "Quezon City"; province = "Metro Manila"; educationLevel = $p.educationLevel
+    addressLine = $TestAddress.addressLine; provinceCode = $TestAddress.provinceCode; cityCode = $TestAddress.cityCode
+    barangayCode = $TestAddress.barangayCode; zipCode = $TestAddress.zipCode
+    educationLevel = $p.educationLevel; declarationAccepted = $true
   }
   $r = Req Post "/api/applicant/profile/confirm" $tok[$k] $body
   Step "Profile confirmed for $k -> 201" ($r.Status -eq 201) "got $($r.Status): $($r.Raw)"
@@ -299,7 +364,7 @@ foreach ($k in $keys) {
 # ---------------------------------------------------------------- 2. P and Q: apply, verify, interview, evaluate, endorse
 $app = @{}
 foreach ($k in $keys) {
-  $r = Req Post "/api/applicant/applications" $tok[$k] @{ vacancyId = $vp.vacancyId; applicantType = "experienced" }
+  $r = Req Post "/api/applicant/applications" $tok[$k] @{ vacancyId = $vp.vacancyId; applicantType = "experienced"; declarationAccepted = $true }
   Step "$k applies to VP -> 201" ($r.Status -eq 201) "got $($r.Status): $($r.Raw)"
   $app[$k] = $r.Json.data.applicationId
   Step "$k is shortlisted at VP" ((My-Application $tok[$k] $vp.vacancyId).status -eq "shortlisted")
@@ -323,7 +388,7 @@ while ([datetime]::UtcNow -lt $target) {
 }
 Write-Host ""
 foreach ($k in $keys) {
-  $r = Req Post "/api/admin/applications/$($app[$k])/evaluation" $hrTok @{ ratings = $ratings }
+  $r = Req Post "/api/admin/applications/$($app[$k])/evaluation" $hrTok (Eval-Body $($app[$k]) $ratings)
   Step "Evaluate $k -> passed (interview 80.00 with 30/30/40)" ($r.Status -eq 201 -and $r.Json.data.status -eq "passed" -and [double]$r.Json.data.interviewScore -eq 80) "got $($r.Status): $($r.Raw)"
 }
 # Decision 39-3: Notify = the endorsement, with the client's final interview (now: no clock check anywhere).

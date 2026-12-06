@@ -9,6 +9,10 @@
 #   - Apply supabase/migrations/20261010000000_application_source_rematch.sql and
 #     supabase/migrations/20261010010000_close_out_values.sql in the Supabase SQL Editor, then restart `pnpm dev`
 #     (the script asks you to confirm the pg_enum query below; it never reads the database).
+#   - v2 (Day 9): the v2 migrations 1-16 are applied (docs/DATABASE_SCHEMA.md section 7), then
+#     pnpm --filter api seed:admin and pnpm --filter api seed:demo. The ZZ vacancies take their job role and skills
+#     from the skills bank by name (decisions 50 / 51); the script STOPS before creating anything if one is missing.
+#     No check script creates a skill or a job role.
 #   - Create SEVEN fresh throwaway applicants (no profile yet): pnpm --filter api seed:applicant -- --email <email>
 #   - ResumePath is a text-based English PDF whose parsed profile passes the Cashier prescreen (ages 18-35,
 #     senior high, 150 cm) and clears a matching threshold of 40 (the demo resume does).
@@ -177,9 +181,8 @@ function Profile-Problem($p, $v) {
   return $null
 }
 
-$TestValues = [ordered]@{
-  addressLine = "S15 Test Street"; city = "Quezon City"; province = "Metro Manila"; contactNumber = "09170000000"
-}
+# Decision 46: the address is always $TestAddress (below); only the contact number may come from the resume.
+$TestValues = [ordered]@{ contactNumber = "09170000000" }
 function Fill-Profile($p) {
   $values = @{}
   $filled = @()
@@ -188,6 +191,67 @@ function Fill-Profile($p) {
     else { $values[$field] = $TestValues[$field]; $filled += $field }
   }
   return [pscustomobject]@{ Values = $values; Filled = $filled }
+}
+
+# ---------------------------------------------------------------- v2 request helpers (Day 9; identical in every check script)
+# Decision 46: a fixed test address (PSGC data in apps/api/data/psgc: Metro Manila > Quezon City > Alicia; 4-digit ZIP).
+# The address is not a prescreen field; the ZZ vacancies are open to any location (cityCodes empty, decision 47).
+$TestAddress = [ordered]@{
+  addressLine = "ZZ Check Test Street"; provinceCode = "1300000000"; cityCode = "1381300000"; barangayCode = "1381300001"; zipCode = "1100"
+}
+# Decision 52: every ZZ vacancy carries the v1 reapply rule (1 year from the result, any failed result, no early
+# reapply), so a changed default in System Settings never changes these checks.
+$V1Reapply = @{ overridden = $true; waitValue = 1; waitUnit = "year"; appliesTo = "any_failed"; countsFrom = "result_date"; allowEarly = $false }
+# Decisions 50 / 51: a vacancy's job role and skills come from the skills bank. pnpm --filter api seed:demo adds these;
+# no check script creates a skill or a job role.
+$DemoJobRoles = @("Cashier", "Store Crew")
+$DemoSkills = @{
+  "Cashier"    = @("Handling cash and giving correct change", "Operating a cash register or POS", "Serving and assisting customers", "Counting and balancing the cash drawer")
+  "Store Crew" = @("Stocking and arranging items on shelves", "Keeping the store clean and organized", "Assisting customers in finding items", "Working under pressure during busy hours")
+}
+
+# The active job role with exactly this name (ignoring case), or $null.
+function Find-JobRoleId([string]$Name) {
+  $r = Req Get "/api/admin/job-roles?status=active" $hrTok
+  if ($r.Status -ne 200) { Stop-Check "List job roles -> $($r.Status): $($r.Raw)" }
+  $row = @($r.Json.data) | Where-Object { $_ -and "$($_.name)".ToLowerInvariant() -eq $Name.ToLowerInvariant() } | Select-Object -First 1
+  if ($row) { return $row.jobRoleId }
+  return $null
+}
+
+# The active skills with exactly these names (ignoring case), in the given order, and the names not found.
+function Find-SkillIds([string[]]$Names) {
+  $ids = @()
+  $missing = @()
+  foreach ($name in $Names) {
+    $r = Req Get "/api/admin/skills/options?search=$([uri]::EscapeDataString($name))" $hrTok
+    if ($r.Status -ne 200) { Stop-Check "Search the skills bank -> $($r.Status): $($r.Raw)" }
+    $row = @($r.Json.data) | Where-Object { $_ -and "$($_.name)".ToLowerInvariant() -eq $name.ToLowerInvariant() } | Select-Object -First 1
+    if ($row) { $ids += $row.skillId } else { $missing += $name }
+  }
+  return [pscustomobject]@{ Ids = $ids; Missing = $missing }
+}
+
+# Resolves the demo job roles and their skills before anything is created; STOPS when one is missing.
+function Assert-DemoBank {
+  $script:JobRoleIdOf = @{}
+  $script:SkillIdsOf = @{}
+  $missing = @()
+  foreach ($role in $DemoJobRoles) {
+    $id = Find-JobRoleId $role
+    if ($id) { $script:JobRoleIdOf[$role] = $id } else { $missing += "job role $role" }
+    $found = Find-SkillIds $DemoSkills[$role]
+    $script:SkillIdsOf[$role] = $found.Ids
+    $missing += $found.Missing
+  }
+  if ($missing.Count -gt 0) { Stop-Check "Run pnpm --filter api seed:demo first. Missing: $($missing -join '; ')" }
+  Check "Skills bank: job roles Cashier and Store Crew and their 8 skills found (seed:demo)" $true
+}
+
+# Decision 54: the evaluate body = the ratings + the version of the profile the evaluation page was loaded with.
+function Eval-Body([string]$AppId, $Ratings) {
+  $page = (Req Get "/api/admin/applications/$AppId/evaluation" $hrTok).Json.data
+  return @{ ratings = @($Ratings); profileVersion = "$($page.profileVersion)" }
 }
 
 function Same($a, $b) { return ($null -ne $a -and $null -ne $b -and [math]::Abs([double]$a - [double]$b) -lt 0.001) }
@@ -275,6 +339,7 @@ foreach ($k in $keys) {
 $rubric = @((Req Get "/api/admin/competencies" $hrTok).Json.data)
 $counts = ($rubric | ForEach-Object { "$($_.sectionCode) $(@($_.items).Count)" }) -join " / "
 if ($counts -ne "A 3 / B 9 / C 3") { Stop-Check "Unexpected Competency Profile rubric: $counts" }
+Assert-DemoBank
 function Ratings-Body($BySection) {
   $list = @()
   foreach ($section in $rubric) {
@@ -301,13 +366,13 @@ if ($answer -ne "S15") { Write-Host "Stopped before changing anything." -Foregro
 $CashierText = @{
   jobDescription = "CHECK ONLY. Handles payments at the counter and serves customers in a busy supermarket."
   keyResponsibilities = "Process cash and cashless payments`nIssue receipts and give correct change`nCount and balance the cash drawer at the end of each shift`nAssist customers at the counter"
-  requiredSkills = "Handling cash and giving correct change`nOperating a cash register or POS`nServing and assisting customers`nCounting and balancing the cash drawer"
+  jobRole = "Cashier"   # decisions 50 / 51: job role and skills from the bank ($DemoSkills)
   experienceRequirement = "Experience as a cashier or sales staff in a retail store, grocery or supermarket, handling payments and serving customers"
 }
 $StoreCrewText = @{
   jobDescription = "CHECK ONLY. Keeps the store stocked, clean and organized, and helps customers during busy hours."
   keyResponsibilities = "Stock and arrange items on shelves`nKeep the store and dining area clean`nAssist customers in finding items`nHelp with food preparation when needed"
-  requiredSkills = "Stocking and arranging items on shelves`nKeeping the store clean and organized`nAssisting customers in finding items`nWorking under pressure during busy hours"
+  jobRole = "Store Crew"   # decisions 50 / 51: job role and skills from the bank ($DemoSkills)
   experienceRequirement = "Experience as store crew, stock clerk or helper in a retail store, grocery or fast-food restaurant"
 }
 
@@ -325,7 +390,8 @@ function New-Vacancy([string]$Name, $Company, $Text, [int]$Endorsement, [double]
   $body = @{
     companyId = $Company.companyId; jobTitle = "ZZ Check S15 $ts $Name"
     jobDescription = $Text.jobDescription; keyResponsibilities = $Text.keyResponsibilities
-    requiredSkills = $Text.requiredSkills; experienceRequirement = $Text.experienceRequirement
+    jobRoleId = $script:JobRoleIdOf[$Text.jobRole]; skillIds = $script:SkillIdsOf[$Text.jobRole]
+    experienceRequirement = $Text.experienceRequirement; cityCodes = @(); reapply = $V1Reapply
     minAge = 18; maxAge = 35; genderRequirement = "any"
     minEducationLevel = "senior_high"; minHeightCm = 249; deploymentLocation = "Check only"; employmentType = "Full-time"  # check-only height: publishing starts pool matching; no real applicant is 249 cm or taller
     slotsNeeded = 1; applicationCap = 8; endorsementCount = $Endorsement; matchingThreshold = 40; passingScore = $Passing
@@ -360,8 +426,9 @@ foreach ($k in $keys) {
   $body = @{
     firstName = "S15 Test"; middleName = $null; lastName = $k; suffix = $null
     contactNumber = $fill.Values.contactNumber; birthdate = $p.birthdate; gender = $p.gender; heightCm = $p.heightCm
-    addressLine = $fill.Values.addressLine; city = $fill.Values.city; province = $fill.Values.province
-    educationLevel = $p.educationLevel
+    addressLine = $TestAddress.addressLine; provinceCode = $TestAddress.provinceCode; cityCode = $TestAddress.cityCode
+    barangayCode = $TestAddress.barangayCode; zipCode = $TestAddress.zipCode
+    educationLevel = $p.educationLevel; declarationAccepted = $true
   }
   $r = Req Post "/api/applicant/profile/confirm" $tok[$k] $body
   if ($r.Status -ne 201) { Stop-Check "Profile confirm for $k -> $($r.Status): $($r.Json.error.message)" }
@@ -369,7 +436,7 @@ foreach ($k in $keys) {
 Check "Profiles confirmed: S15 Test A..G" $true
 
 function Apply([string]$Key, $Vacancy, [string]$Type, [string]$Expect) {
-  $r = Req Post "/api/applicant/applications" $tok[$Key] @{ vacancyId = $Vacancy.vacancyId; applicantType = $Type }
+  $r = Req Post "/api/applicant/applications" $tok[$Key] @{ vacancyId = $Vacancy.vacancyId; applicantType = $Type; declarationAccepted = $true }
   Check "$Key applies to $($Vacancy.jobTitle) as $Type -> 201" ($r.Status -eq 201) "got $($r.Status): $($r.Raw)"
   if ($r.Status -ne 201) { Stop-Check "Apply failed for $Key." }
   Check-NoLeaks "apply response ($Key)" $r.Json
@@ -422,7 +489,7 @@ Write-Host ""
 
 $final = @{}
 foreach ($k in @("A", "B", "C", "D")) {
-  $r = Req Post "/api/admin/applications/$($app[$k])/evaluation" $hrTok @{ ratings = $RatingsOf[$k] }
+  $r = Req Post "/api/admin/applications/$($app[$k])/evaluation" $hrTok (Eval-Body $($app[$k]) $RatingsOf[$k])
   Check "Evaluate $k -> 201, passed (passing 50)" ($r.Status -eq 201 -and $r.Json.data.status -eq "passed") "got $($r.Status): $($r.Raw)"
   if ($r.Status -ne 201 -or $r.Json.data.status -ne "passed") { Stop-Check "$k must pass for the rest of the check." }
   $final[$k] = $r.Json.data.finalScore

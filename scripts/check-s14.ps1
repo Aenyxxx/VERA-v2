@@ -10,6 +10,10 @@
 #     senior high, 150 cm) and clears a matching threshold of 40 on the Cashier and Store Crew requirements
 #     (the demo resume does).
 #   - node is on PATH (the expected scores come from packages/shared/src/scoring.js via scripts/check-s14-score.mjs).
+#   - v2 (Day 9): the v2 migrations 1-16 are applied (docs/DATABASE_SCHEMA.md section 7), then
+#     pnpm --filter api seed:admin and pnpm --filter api seed:demo. The ZZ vacancies take their job role and skills
+#     from the skills bank by name (decisions 50 / 51); the script STOPS before creating anything if one is missing.
+#     No check script creates a skill or a job role.
 #
 # What it creates (never Cashier, Store Crew, or juan@vera.test):
 #   - 4 companies "ZZ Check S14 <ts> Company 1..4" and 4 published vacancies, one per company:
@@ -20,7 +24,8 @@
 #     Why V1b: a passed application is ongoing (BR-17), so P cannot apply to V2. The reuse chain runs on R,
 #     whose own interview (V1b) fails; R is freed and can apply again.
 #   - P and R upload ResumePath, confirm the parsed profile ("S14 Test P/R"), apply as Experienced.
-#   - R ends with failed outcomes at Company 2 and Company 3 (company block, BR-19): throwaways only.
+#   - R ends with failed outcomes at Company 2 and Company 3 (blocked there by the reapply rule, RANK-06: the v1
+#     rule, pinned on every ZZ vacancy): throwaways only.
 # No SQL is run by this script. Clean up afterwards with supabase/scripts/delete-check-vacancies.sql.
 
 param(
@@ -168,9 +173,8 @@ function Profile-Problem($p, $v) {
 }
 
 # Non-prescreen fields: the parsed value if present, else a visible test value.
-$TestValues = [ordered]@{
-  addressLine = "S14 Test Street"; city = "Quezon City"; province = "Metro Manila"; contactNumber = "09170000000"
-}
+# Decision 46: the address is always $TestAddress (below); only the contact number may come from the resume.
+$TestValues = [ordered]@{ contactNumber = "09170000000" }
 function Fill-Profile($p) {
   $values = @{}
   $filled = @()
@@ -179,6 +183,67 @@ function Fill-Profile($p) {
     else { $values[$field] = $TestValues[$field]; $filled += $field }
   }
   return [pscustomobject]@{ Values = $values; Filled = $filled }
+}
+
+# ---------------------------------------------------------------- v2 request helpers (Day 9; identical in every check script)
+# Decision 46: a fixed test address (PSGC data in apps/api/data/psgc: Metro Manila > Quezon City > Alicia; 4-digit ZIP).
+# The address is not a prescreen field; the ZZ vacancies are open to any location (cityCodes empty, decision 47).
+$TestAddress = [ordered]@{
+  addressLine = "ZZ Check Test Street"; provinceCode = "1300000000"; cityCode = "1381300000"; barangayCode = "1381300001"; zipCode = "1100"
+}
+# Decision 52: every ZZ vacancy carries the v1 reapply rule (1 year from the result, any failed result, no early
+# reapply), so a changed default in System Settings never changes these checks.
+$V1Reapply = @{ overridden = $true; waitValue = 1; waitUnit = "year"; appliesTo = "any_failed"; countsFrom = "result_date"; allowEarly = $false }
+# Decisions 50 / 51: a vacancy's job role and skills come from the skills bank. pnpm --filter api seed:demo adds these;
+# no check script creates a skill or a job role.
+$DemoJobRoles = @("Cashier", "Store Crew")
+$DemoSkills = @{
+  "Cashier"    = @("Handling cash and giving correct change", "Operating a cash register or POS", "Serving and assisting customers", "Counting and balancing the cash drawer")
+  "Store Crew" = @("Stocking and arranging items on shelves", "Keeping the store clean and organized", "Assisting customers in finding items", "Working under pressure during busy hours")
+}
+
+# The active job role with exactly this name (ignoring case), or $null.
+function Find-JobRoleId([string]$Name) {
+  $r = Req Get "/api/admin/job-roles?status=active" $hrTok
+  if ($r.Status -ne 200) { Stop-Check "List job roles -> $($r.Status): $($r.Raw)" }
+  $row = @($r.Json.data) | Where-Object { $_ -and "$($_.name)".ToLowerInvariant() -eq $Name.ToLowerInvariant() } | Select-Object -First 1
+  if ($row) { return $row.jobRoleId }
+  return $null
+}
+
+# The active skills with exactly these names (ignoring case), in the given order, and the names not found.
+function Find-SkillIds([string[]]$Names) {
+  $ids = @()
+  $missing = @()
+  foreach ($name in $Names) {
+    $r = Req Get "/api/admin/skills/options?search=$([uri]::EscapeDataString($name))" $hrTok
+    if ($r.Status -ne 200) { Stop-Check "Search the skills bank -> $($r.Status): $($r.Raw)" }
+    $row = @($r.Json.data) | Where-Object { $_ -and "$($_.name)".ToLowerInvariant() -eq $name.ToLowerInvariant() } | Select-Object -First 1
+    if ($row) { $ids += $row.skillId } else { $missing += $name }
+  }
+  return [pscustomobject]@{ Ids = $ids; Missing = $missing }
+}
+
+# Resolves the demo job roles and their skills before anything is created; STOPS when one is missing.
+function Assert-DemoBank {
+  $script:JobRoleIdOf = @{}
+  $script:SkillIdsOf = @{}
+  $missing = @()
+  foreach ($role in $DemoJobRoles) {
+    $id = Find-JobRoleId $role
+    if ($id) { $script:JobRoleIdOf[$role] = $id } else { $missing += "job role $role" }
+    $found = Find-SkillIds $DemoSkills[$role]
+    $script:SkillIdsOf[$role] = $found.Ids
+    $missing += $found.Missing
+  }
+  if ($missing.Count -gt 0) { Stop-Check "Run pnpm --filter api seed:demo first. Missing: $($missing -join '; ')" }
+  Check "Skills bank: job roles Cashier and Store Crew and their 8 skills found (seed:demo)" $true
+}
+
+# Decision 54: the evaluate body = the ratings + the version of the profile the evaluation page was loaded with.
+function Eval-Body([string]$AppId, $Ratings) {
+  $page = (Req Get "/api/admin/applications/$AppId/evaluation" $hrTok).Json.data
+  return @{ ratings = @($Ratings); profileVersion = "$($page.profileVersion)" }
 }
 
 # ---------------------------------------------------------------- scores
@@ -258,6 +323,7 @@ $rubric = @((Req Get "/api/admin/competencies" $hrTok).Json.data)
 $counts = ($rubric | ForEach-Object { "$($_.sectionCode) $(@($_.items).Count)" }) -join " / "
 Check "Rubric is A 3 / B 9 / C 3" ($counts -eq "A 3 / B 9 / C 3") "got $counts"
 if ($counts -ne "A 3 / B 9 / C 3") { Stop-Check "Unexpected Competency Profile rubric." }
+Assert-DemoBank
 
 function Ratings-Body($BySection) {
   $list = @()
@@ -280,13 +346,13 @@ if ($answer -ne "S14") { Write-Host "Stopped before changing anything." -Foregro
 $CashierText = @{
   jobDescription = "CHECK ONLY. Handles payments at the counter and serves customers in a busy supermarket."
   keyResponsibilities = "Process cash and cashless payments`nIssue receipts and give correct change`nCount and balance the cash drawer at the end of each shift`nAssist customers at the counter"
-  requiredSkills = "Handling cash and giving correct change`nOperating a cash register or POS`nServing and assisting customers`nCounting and balancing the cash drawer"
+  jobRole = "Cashier"   # decisions 50 / 51: job role and skills from the bank ($DemoSkills)
   experienceRequirement = "Experience as a cashier or sales staff in a retail store, grocery or supermarket, handling payments and serving customers"
 }
 $StoreCrewText = @{
   jobDescription = "CHECK ONLY. Keeps the store stocked, clean and organized, and helps customers during busy hours."
   keyResponsibilities = "Stock and arrange items on shelves`nKeep the store and dining area clean`nAssist customers in finding items`nHelp with food preparation when needed"
-  requiredSkills = "Stocking and arranging items on shelves`nKeeping the store clean and organized`nAssisting customers in finding items`nWorking under pressure during busy hours"
+  jobRole = "Store Crew"   # decisions 50 / 51: job role and skills from the bank ($DemoSkills)
   experienceRequirement = "Experience as store crew, stock clerk or helper in a retail store, grocery or fast-food restaurant"
 }
 
@@ -304,7 +370,8 @@ function New-Vacancy([string]$Name, $Company, $Text, $Weights, [double]$Passing)
   $body = @{
     companyId = $Company.companyId; jobTitle = "ZZ Check S14 $ts $Name"
     jobDescription = $Text.jobDescription; keyResponsibilities = $Text.keyResponsibilities
-    requiredSkills = $Text.requiredSkills; experienceRequirement = $Text.experienceRequirement
+    jobRoleId = $script:JobRoleIdOf[$Text.jobRole]; skillIds = $script:SkillIdsOf[$Text.jobRole]
+    experienceRequirement = $Text.experienceRequirement; cityCodes = @(); reapply = $V1Reapply
     minAge = 18; maxAge = 35; genderRequirement = "any"
     minEducationLevel = "senior_high"; minHeightCm = 249; deploymentLocation = "Check only"; employmentType = "Full-time"  # check-only height: publishing starts pool matching; no real applicant is 249 cm or taller
     slotsNeeded = 1; applicationCap = 8; endorsementCount = 1; matchingThreshold = 40; passingScore = $Passing
@@ -342,8 +409,9 @@ foreach ($x in @(@{ Key = "P"; Token = $pTok }, @{ Key = "R"; Token = $rTok })) 
   $body = @{
     firstName = "S14 Test"; middleName = $null; lastName = $x.Key; suffix = $null
     contactNumber = $fill.Values.contactNumber; birthdate = $p.birthdate; gender = $p.gender; heightCm = $p.heightCm
-    addressLine = $fill.Values.addressLine; city = $fill.Values.city; province = $fill.Values.province
-    educationLevel = $p.educationLevel
+    addressLine = $TestAddress.addressLine; provinceCode = $TestAddress.provinceCode; cityCode = $TestAddress.cityCode
+    barangayCode = $TestAddress.barangayCode; zipCode = $TestAddress.zipCode
+    educationLevel = $p.educationLevel; declarationAccepted = $true
   }
   $r = Req Post "/api/applicant/profile/confirm" $x.Token $body
   if ($r.Status -ne 201) { Stop-Check "Profile confirm for $($x.Key) -> $($r.Status): $($r.Json.error.message)" }
@@ -352,7 +420,7 @@ foreach ($x in @(@{ Key = "P"; Token = $pTok }, @{ Key = "R"; Token = $rTok })) 
 
 # Applies, expects shortlisted (fresh vacancy, quota 2 per group), verifies the resume once (it carries over).
 function Apply-Shortlisted([string]$Key, [string]$Token, $Vacancy) {
-  $r = Req Post "/api/applicant/applications" $Token @{ vacancyId = $Vacancy.vacancyId; applicantType = "experienced" }
+  $r = Req Post "/api/applicant/applications" $Token @{ vacancyId = $Vacancy.vacancyId; applicantType = "experienced"; declarationAccepted = $true }
   Check "$Key applies to $($Vacancy.jobTitle) -> 201" ($r.Status -eq 201) "got $($r.Status): $($r.Raw)"
   if ($r.Status -ne 201) { Stop-Check "Apply failed for $Key." }
   Check-NoLeaks "apply response ($Key, $($Vacancy.jobTitle))" $r.Json
@@ -389,7 +457,7 @@ Info "Stored matching: P at V1 $pMatching, R at V1b $rMatching1"
 $r = Req Post "/api/admin/applications/$pApp/evaluation/reuse" $hrTok @{}
 Check "Reuse for P with no earlier evaluation -> 422" ($r.Status -eq 422) "got $($r.Status): $($r.Raw)"
 Check "422 message names the missing evaluation" ("$($r.Json.error.message)" -eq "This applicant has no earlier evaluation. Schedule an interview instead.") "$($r.Json.error.message)"
-$r = Req Post "/api/admin/applications/$pApp/evaluation" $hrTok @{ ratings = $workedBody }
+$r = Req Post "/api/admin/applications/$pApp/evaluation" $hrTok (Eval-Body $pApp $workedBody)
 Check "Evaluate P while still shortlisted -> 409" ($r.Status -eq 409) "got $($r.Status): $($r.Raw)"
 
 # ---------------------------------------------------------------- 5. schedule both at now + 90 s (decision 37: set at once)
@@ -405,12 +473,12 @@ foreach ($x in @(@{ Key = "P"; App = $pApp; Token = $pTok }, @{ Key = "R"; App =
 }
 Info "Interviews at $(Manila-Iso $scheduledUtc): P $($interviews.P), R $($interviews.R)"
 
-$r = Req Post "/api/admin/applications/$pApp/evaluation" $hrTok @{ ratings = $workedBody }
+$r = Req Post "/api/admin/applications/$pApp/evaluation" $hrTok (Eval-Body $pApp $workedBody)
 Check "Evaluate P before the interview time -> 409" ($r.Status -eq 409) "got $($r.Status): $($r.Raw)"
 Check "409 message: The interview has not started yet." ("$($r.Json.error.message)" -eq "The interview has not started yet.") "$($r.Json.error.message)"
 $page = (Req Get "/api/admin/applications/$pApp/evaluation" $hrTok).Json.data
 Check "Evaluation page before the time: canEvaluate false with the reason" ($page.canEvaluate -eq $false -and $page.blockedReason -eq "The interview has not started yet.") "$($page.canEvaluate) / $($page.blockedReason)"
-$r = Req Post "/api/admin/applications/$pApp/evaluation" $pTok @{ ratings = $workedBody }
+$r = Req Post "/api/admin/applications/$pApp/evaluation" $pTok (Eval-Body $pApp $workedBody)
 Check "Applicant token on the evaluation route -> 403" ($r.Status -eq 403) "got $($r.Status)"
 
 $target = $scheduledUtc.AddSeconds(5)
@@ -422,8 +490,13 @@ while ([datetime]::UtcNow -lt $target) {
 Write-Host ""
 
 # ---------------------------------------------------------------- 6. P: missing rating, pass, double evaluate
+# Decision 54: the version of the profile the form loaded is required (400 without it) and must be current (409).
+$r = Req Post "/api/admin/applications/$pApp/evaluation" $hrTok @{ ratings = $workedBody }
+Check "Evaluate P without profileVersion -> 400 (decision 54)" ($r.Status -eq 400) "got $($r.Status): $($r.Raw)"
+$r = Req Post "/api/admin/applications/$pApp/evaluation" $hrTok @{ ratings = $workedBody; profileVersion = ("0" * 64) }
+Check "Evaluate P with an old profileVersion -> 409 (decision 54)" ($r.Status -eq 409 -and "$($r.Json.error.message)" -eq "The competency profile changed. Reload the form.") "got $($r.Status): $($r.Raw)"
 $missing = @($workedBody | Select-Object -Skip 1)
-$r = Req Post "/api/admin/applications/$pApp/evaluation" $hrTok @{ ratings = $missing }
+$r = Req Post "/api/admin/applications/$pApp/evaluation" $hrTok (Eval-Body $pApp $missing)
 Check "Evaluate P with 14 ratings -> 400 (TC-49)" ($r.Status -eq 400) "got $($r.Status): $($r.Raw)"
 $page = (Req Get "/api/admin/applications/$pApp/evaluation" $hrTok).Json.data
 Check "Nothing written: no evaluation, still interview_confirmed, can evaluate" ($null -eq $page.evaluation -and $page.application.status -eq "interview_confirmed" -and $page.canEvaluate -eq $true) "evaluation $($page.evaluation), status $($page.application.status), canEvaluate $($page.canEvaluate)"
@@ -431,7 +504,7 @@ $sectionList = (@($page.sections) | ForEach-Object { "$($_.sectionCode)$($_.weig
 Check "Evaluation page: sections A/B/C with weights 30/30/40" ($sectionList -eq "A30,B30,C40") "got $sectionList"
 
 $jsP = Js-Score $Worked $W1 $pMatching 75
-$r = Req Post "/api/admin/applications/$pApp/evaluation" $hrTok @{ ratings = $workedBody }
+$r = Req Post "/api/admin/applications/$pApp/evaluation" $hrTok (Eval-Body $pApp $workedBody)
 Check "Evaluate P (worked example) after the start time -> 201" ($r.Status -eq 201) "got $($r.Status): $($r.Raw)"
 $e = $r.Json.data
 Check "Worked example values: 83.33 / 75 / 75, interview 77.50, overall 4 (TC-48)" `
@@ -441,10 +514,10 @@ Check-Scores "P POST response" $e $jsP
 Check "P passed (status passed), source = itself, attempt completed" ($e.status -eq "passed" -and $e.ratingsSourceApplicationId -eq $pApp -and $e.reused -eq $false -and $e.interviewStatus -eq "completed") ($r.Raw)
 $page = (Req Get "/api/admin/applications/$pApp/evaluation" $hrTok).Json.data
 Check-Scores "P re-read" $page.evaluation $jsP
-Check "P re-read: 15 ratings stored" (@($page.evaluation.ratings).Count -eq 15) "got $(@($page.evaluation.ratings).Count)"
+Check "P re-read: $($workedBody.Count) ratings stored" (@($page.evaluation.ratings).Count -eq $workedBody.Count) "got $(@($page.evaluation.ratings).Count)"
 $r = Req Get "/api/admin/interviews?vacancyId=$($v1.vacancyId)" $hrTok
 Check "P's completed interview left the open-interviews list" (@(@($r.Json.data) | Where-Object { $_.interviewId -eq $interviews.P }).Count -eq 0) ""
-$r = Req Post "/api/admin/applications/$pApp/evaluation" $hrTok @{ ratings = $workedBody }
+$r = Req Post "/api/admin/applications/$pApp/evaluation" $hrTok (Eval-Body $pApp $workedBody)
 Check "Evaluate P again -> 409" ($r.Status -eq 409) "got $($r.Status): $($r.Raw)"
 $d = My-Application $pTok $v1.vacancyId
 Check "P's status panel: passed" ($d.Row.status -eq "passed") "got $($d.Row.status)"
@@ -453,7 +526,7 @@ Check "P got no evaluation_did_not_pass notice" ((My-Notifications $pTok "evalua
 
 # ---------------------------------------------------------------- 7. R: does not pass V1b (pool, notice, company block)
 $jsR1 = Js-Score $Worked $W1 $rMatching1 100
-$r = Req Post "/api/admin/applications/$rApp1/evaluation" $hrTok @{ ratings = $workedBody }
+$r = Req Post "/api/admin/applications/$rApp1/evaluation" $hrTok (Eval-Body $rApp1 $workedBody)
 Check "Evaluate R at V1b (passing 100) -> 201" ($r.Status -eq 201) "got $($r.Status): $($r.Raw)"
 $e = $r.Json.data
 Check-Scores "R V1b POST response" $e $jsR1
@@ -470,7 +543,7 @@ if ($n.Rows.Count -ge 1) {
   Check "Notice has no company, score, rating, or reason" ($text -notmatch "(?i)company|score|rating|passing|selected|interview|\d+\.\d\d" -and $text -notmatch [regex]::Escape($c2.companyName)) $text
 }
 $r = Req Get "/api/applicant/vacancies/$($v1b.vacancyId)" $rTok
-Check "R gets 404 on V1b (company block, BR-19)" ($r.Status -eq 404) "got $($r.Status)"
+Check "R gets 404 on V1b (reapply rule RANK-06, the v1 rule)" ($r.Status -eq 404) "got $($r.Status)"
 $r = Req Get "/api/applicant/vacancies?pageSize=100" $rTok
 Check "V1b missing from R's job list" (@(@($r.Json.data) | Where-Object { $_.vacancyId -eq $v1b.vacancyId }).Count -eq 0) ""
 $r = Req Get "/api/applicant/vacancies/$($v1b.vacancyId)" $pTok
@@ -482,7 +555,7 @@ $s = Sheet $rApp2
 Check "R at V2: fully verified (resume verification carries over)" ($s.fullyVerified -eq $true) ""
 Check "R at V2: nextStep reuse_ratings, ratings on file from the V1b interview" ($s.nextStep -eq "reuse_ratings" -and $s.reusableEvaluation.sourceApplicationId -eq $rApp1) "nextStep $($s.nextStep), source $($s.reusableEvaluation.sourceApplicationId)"
 $rMatching2 = [double]$s.matching.matchingScore
-$r = Req Post "/api/admin/applications/$($rApp2)/evaluation" $hrTok @{ ratings = $workedBody }
+$r = Req Post "/api/admin/applications/$($rApp2)/evaluation" $hrTok (Eval-Body $($rApp2) $workedBody)
 Check "Evaluate (rate) R at V2 instead of reuse -> 409 (no interview)" ($r.Status -eq 409) "got $($r.Status)"
 $jsR2 = Js-Score $Worked $W2 $rMatching2 100
 $r = Req Post "/api/admin/applications/$rApp2/evaluation/reuse" $hrTok @{}
@@ -493,8 +566,8 @@ Check-Scores "R V2 reuse response" $e $jsR2
 Check "R V2: source = R's V1b application, reused, did_not_pass (passing 100)" ($e.ratingsSourceApplicationId -eq $rApp1 -and $e.reused -eq $true -and $e.status -eq "did_not_pass") ($r.Raw)
 $page = (Req Get "/api/admin/applications/$rApp2/evaluation" $hrTok).Json.data
 Check-Scores "R V2 re-read" $page.evaluation $jsR2
-Check "R V2 page: reused, source V1b, the 15 original ratings read-only, cannot evaluate" `
-  ($page.evaluation.reused -eq $true -and $page.evaluation.source.applicationId -eq $rApp1 -and @($page.evaluation.ratings).Count -eq 15 -and $page.canEvaluate -eq $false) ""
+Check "R V2 page: reused, source V1b, the $($workedBody.Count) original ratings read-only, cannot evaluate" `
+  ($page.evaluation.reused -eq $true -and $page.evaluation.source.applicationId -eq $rApp1 -and @($page.evaluation.ratings).Count -eq $workedBody.Count -and $page.canEvaluate -eq $false) ""
 $r = Req Post "/api/admin/applications/$rApp2/evaluation/reuse" $hrTok @{}
 Check "Reuse R at V2 again -> 409" ($r.Status -eq 409) "got $($r.Status): $($r.Raw)"
 $r = Req Get "/api/applicant/vacancies/$($v2.vacancyId)" $rTok
@@ -527,9 +600,11 @@ Write-Host @"
 
 Now run these in the Supabase SQL editor (read-only):
 
-  -- 1. ratings: 15 per interviewed application, rated_by = the HR user, linked to the attempt; none for reuses
+  -- 1. ratings: one per active item ($($workedBody.Count)) per interviewed application, rated_by = the HR user, linked
+  --    to the attempt, each with its stored label (decision 54); none for reuses
   select application_id, count(*) as ratings, min(rating) as min_r, max(rating) as max_r,
-         count(distinct rated_by) as raters, min(rated_by::text) as rated_by, count(interview_schedule_id) as with_attempt
+         count(distinct rated_by) as raters, min(rated_by::text) as rated_by, count(interview_schedule_id) as with_attempt,
+         count(competency_label) as labelled
   from competency_rating where application_id in ($allApps) group by application_id;
 
   -- 2. final evaluations (generated columns final_score, passed, overall_rating)
@@ -556,7 +631,8 @@ Now run these in the Supabase SQL editor (read-only):
     and conrelid in ('public.final_evaluation'::regclass, 'public.competency_rating'::regclass);
 
 Expect (P = $pApp, R V1b = $rApp1, R V2 = $rApp2, R V3 = $rApp3, HR = $hrUserId):
-  1. P and R V1b: 15 ratings each, min 3, max 5, raters 1, rated_by = HR, with_attempt 15. No rows for R V2 / R V3.
+  1. P and R V1b: $($workedBody.Count) ratings each, min 3, max 5, raters 1, rated_by = HR, with_attempt and labelled
+     $($workedBody.Count). No rows for R V2 / R V3.
   2. P: interview 77.50, final $($jsP.finalScore), passed true, overall 4, source = P.
      R V1b: interview 77.50, final $($jsR1.finalScore), passing 100, passed false, source = R V1b.
      R V2: interview 76.67, final $($jsR2.finalScore), passed false, source = R V1b.
