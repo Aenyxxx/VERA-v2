@@ -1,3 +1,4 @@
+import { ROLES } from "@vera/shared";
 import { AlertCircle, BellOff, CheckCheck, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -7,11 +8,17 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useMarkAllRead, useNotifications } from "@/features/notifications/api";
 import { NotificationList } from "@/features/notifications/NotificationList";
+import { useMe } from "@/hooks/useMe";
 
 const LIMIT = 50;
 
-/** All notifications of the signed-in user (PRD FR-NOTIF-01, simplified). Used for applicants and HR/admin. */
+/**
+ * All notifications of the signed-in user (PRD FR-NOTIF-01, simplified). Used for applicants, HR/admin and (decision
+ * 59) client accounts, whose notices are about job vacancies.
+ */
 export default function Notifications() {
+  const { data: me } = useMe();
+  const about = me?.role === ROLES.CLIENT ? "your job vacancies" : "your applications";
   const notifications = useNotifications(LIMIT);
   const markAllRead = useMarkAllRead();
   const unread = notifications.data?.meta.unreadCount ?? 0;
@@ -27,7 +34,7 @@ export default function Notifications() {
     <>
       <PageHeader
         title="Notifications"
-        description="Updates about your applications."
+        description={`Updates about ${about}.`}
         actions={
           unread > 0 && (
             <Button variant="secondary" onClick={markAll} disabled={markAllRead.isPending}>
@@ -52,7 +59,7 @@ export default function Notifications() {
           action={<Button onClick={() => notifications.refetch()}>Try again</Button>}
         />
       ) : notifications.data.data.length === 0 ? (
-        <EmptyState icon={BellOff} title="No notifications yet" description="Updates about your applications appear here." />
+        <EmptyState icon={BellOff} title="No notifications yet" description={`Updates about ${about} appear here.`} />
       ) : (
         <section className="rounded-xl bg-card px-4 py-4 shadow-card ring-1 ring-border/80 sm:px-6" aria-label="Notifications">
           <NotificationList items={notifications.data.data} />

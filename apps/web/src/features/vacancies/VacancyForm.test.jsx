@@ -708,3 +708,94 @@ describe("decision 52: the vacancy's reapply rule", () => {
     expect(api.post.mock.calls[0][1].reapply).toEqual(OWN);
   });
 });
+
+// Decision 59: a company that requires client approval (TC-195 onward).
+describe("decision 59: client approval in the form", () => {
+  const TWO = [
+    { companyId: "co-1", companyName: "Kabayan Mart", requiresClientApproval: false },
+    { companyId: "co-2", companyName: "Sari Foods", requiresClientApproval: true },
+  ];
+  const REASON = "Waiting for client approval.";
+  const WARNING = "Changing what the client sees takes this vacancy back; send it again for approval.";
+  const draft = (companyId, clientApproval) => ({
+    vacancyId: "v1", companyId, jobRoleId: "r1", jobRoleName: "Cashier", jobTitle: "Cashier", jobDescription: "x", keyResponsibilities: "x",
+    deploymentLocation: "Baliuag", employmentType: "", requiredSkills: "Cash handling", skillsLinked: true,
+    skills: [{ skillId: "s1", name: "Cash handling", isActive: true }], cities: [],
+    experienceRequirement: null, minAge: null, maxAge: null, genderRequirement: "any", minEducationLevel: null, minHeightCm: null,
+    slotsNeeded: 2, applicationCap: 16, endorsementCount: 3, matchingThreshold: 40, passingScore: 75,
+    sectionWeights: RUBRIC.map((s, i) => ({ sectionCode: s.sectionCode, sectionName: s.sectionName, weight: [30, 30, 40][i], items: [] })),
+    clientApproval,
+  });
+  const approval = (status, required = true) => ({
+    required, status, requestedAt: status === "not_sent" ? null : "2026-12-06T01:00:00.000Z", decidedAt: null,
+    publishBlockedReason: required && status !== "approved" ? REASON : null, sent: status !== "not_sent", history: [],
+  });
+  const publishButton = () => screen.getByRole("button", { name: "Save and publish" });
+  function expectBlocked() {
+    expect(publishButton()).toBeDisabled();
+    expect(publishButton()).toHaveAttribute("aria-describedby", "save-publish-blocked");
+    expect(document.getElementById("save-publish-blocked")).toHaveTextContent(REASON);
+  }
+  function expectFree() {
+    expect(publishButton()).toBeEnabled();
+    expect(publishButton()).not.toHaveAttribute("aria-describedby");
+    expect(screen.queryByText(REASON)).not.toBeInTheDocument();
+  }
+
+  it("new vacancy: switching to a company that requires approval disables Save and publish with the reason at once; switching back enables it", async () => {
+    const { user, onSubmit } = renderForm({ companies: TWO });
+    await fillCashier(user);
+    expectFree();
+    await user.selectOptions(screen.getByLabelText("Company"), "co-2");
+    expectBlocked();
+    await user.click(publishButton());
+    expect(screen.queryByRole("dialog", { name: "Publish Cashier?" })).not.toBeInTheDocument();
+    expect(onSubmit).not.toHaveBeenCalled();
+    await user.selectOptions(screen.getByLabelText("Company"), "co-1");
+    expectFree();
+    await user.click(publishButton());
+    await confirmIn(user, "Publish Cashier?", "Save and publish");
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+    expect(onSubmit.mock.calls[0][1]).toEqual({ publish: true });
+  });
+
+  it("unsent draft: both directions too; Save draft still works for the requiring company", async () => {
+    const { user, onSubmit } = renderForm({ mode: "draft", vacancy: draft("co-1", approval("not_sent", false)), companies: TWO });
+    expectFree();
+    expect(screen.getByLabelText("Company")).toBeEnabled();
+    expect(screen.queryByText(WARNING)).not.toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("Company"), "co-2");
+    expectBlocked();
+    await user.selectOptions(screen.getByLabelText("Company"), "co-1");
+    expectFree();
+    await user.selectOptions(screen.getByLabelText("Company"), "co-2");
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+    expect(onSubmit.mock.calls[0]).toEqual([expect.objectContaining({ companyId: "co-2" }), { publish: false }]);
+  });
+
+  it("pending draft: the warning, Publish blocked, and the company select locked (still sent with Save draft)", async () => {
+    const { user, onSubmit } = renderForm({ mode: "draft", vacancy: draft("co-2", approval("pending")), companies: TWO });
+    expect(screen.getByRole("note")).toHaveTextContent(WARNING);
+    expectBlocked();
+    expect(screen.getByLabelText("Company")).toBeDisabled();
+    expect(screen.getByText("Sent to this client already. Start a new vacancy for another client.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+    expect(onSubmit.mock.calls[0][0].companyId).toBe("co-2");
+  });
+
+  it("approved draft: the warning, Save and publish enabled, the company locked", async () => {
+    renderForm({ mode: "draft", vacancy: draft("co-2", approval("approved")), companies: TWO });
+    expect(screen.getByRole("note")).toHaveTextContent(WARNING);
+    expectFree();
+    expect(screen.getByLabelText("Company")).toBeDisabled();
+  });
+
+  it("sent back (changes requested): no warning, Publish blocked, the company locked", () => {
+    renderForm({ mode: "draft", vacancy: draft("co-2", approval("changes_requested")), companies: TWO });
+    expect(screen.queryByText(WARNING)).not.toBeInTheDocument();
+    expectBlocked();
+    expect(screen.getByLabelText("Company")).toBeDisabled();
+  });
+});

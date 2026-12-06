@@ -11,16 +11,23 @@ import {
   Pencil,
   Phone,
   Send,
+  ShieldCheck,
   Tag,
   UserRound,
 } from "lucide-react";
+import { useState } from "react";
+import { Link } from "react-router-dom";
+import { toast } from "sonner";
 
+import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { EmptyState } from "@/components/shared/EmptyState";
+import { TONE_CLASSES } from "@/components/shared/tones";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 
-import { useCompany } from "./api";
+import { useCompany, useSetClientApproval } from "./api";
 import { CompanyAvatar } from "./CompanyAvatar";
 
 // FR-COMP-03 counts (definitions in PRD FR-COMP-03). Icons are decorative (design 05). Decision 40-1: no Awaiting
@@ -51,6 +58,81 @@ function InfoCard({ title, children }) {
       <h3 className="bg-surface-subtle px-4 py-3 font-heading text-body font-bold text-heading">{title}</h3>
       <dl className="flex flex-col gap-4 p-4">{children}</dl>
     </section>
+  );
+}
+
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+/** Owner wording (decision 59): the toast after turning client approval off, from the PATCH response's withdrawn. */
+function turnedOffMessage(withdrawn) {
+  if (!withdrawn) return "Client approval turned off.";
+  return `Client approval turned off. ${plural(withdrawn, "vacancy", "vacancies")} taken back.`;
+}
+
+/**
+ * "Requires client approval" (decision 59; HR and admin): On / Off with Turn on / Turn off, each asking first; the
+ * active client-account count with a link to User Management → Client accounts.
+ */
+function ClientApprovalCard({ company }) {
+  const setFlag = useSetClientApproval(company.companyId);
+  const [asking, setAsking] = useState(false);
+  const on = company.requiresClientApproval;
+
+  function confirm() {
+    setFlag.mutate(!on, {
+      onSuccess: (result) => {
+        toast.success(on ? turnedOffMessage(result.withdrawn) : "Client approval turned on.");
+        setAsking(false);
+      },
+    });
+  }
+
+  return (
+    <InfoCard title="Client approval">
+      <div className="relative flex flex-col gap-0.5 pl-8">
+        <dt className="text-label-sm text-muted-foreground">
+          <ShieldCheck className="absolute top-0.5 left-0 size-5 text-primary" aria-hidden="true" />
+          Requires client approval
+        </dt>
+        <dd className="flex flex-wrap items-center justify-between gap-2">
+          <Badge className={TONE_CLASSES[on ? "info" : "neutral"]}>{on ? "On" : "Off"}</Badge>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              setFlag.reset();
+              setAsking(true);
+            }}
+          >
+            {on ? "Turn off" : "Turn on"}
+          </Button>
+        </dd>
+      </div>
+      <Row icon={UserRound} label="Client accounts">
+        <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="tabular">{plural(company.activeClientAccounts ?? 0, "active client account", "active client accounts")}</span>
+          <Link to="/admin/users?tab=clients" className="font-semibold text-primary hover:underline">
+            Manage client accounts
+          </Link>
+        </span>
+      </Row>
+      {asking && (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => !open && setAsking(false)}
+          title={on ? `Turn off client approval for ${company.companyName}?` : `Turn on client approval for ${company.companyName}?`}
+          description={
+            on
+              ? "Vacancies waiting for or approved by the client are taken back; the client is told in VERA."
+              : `Vacancies of ${company.companyName} must be approved by the client before they are published. Published vacancies are not affected.`
+          }
+          confirmLabel={on ? "Turn off" : "Turn on"}
+          pending={setFlag.isPending}
+          error={setFlag.error?.message}
+          onConfirm={confirm}
+        />
+      )}
+    </InfoCard>
   );
 }
 
@@ -110,6 +192,8 @@ function Details({ company, onEdit }) {
           {company.contactNumber && <span className="tabular">{company.contactNumber}</span>}
         </Row>
       </InfoCard>
+
+      <ClientApprovalCard company={company} />
 
       <Button variant="secondary" onClick={() => onEdit(company)} className="self-start">
         <Pencil aria-hidden="true" />

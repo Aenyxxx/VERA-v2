@@ -1,5 +1,6 @@
-// User Management (decision 19, Phase 4; TC-08/09, TC-110): admin-only nav item and route, staff table, Add HR
-// account (validation, body, API error), Deactivate / Activate with a confirm, no action on your own row.
+// User Management (decision 19, Phase 4; TC-08/09, TC-110): staff table, Add HR account (validation, body, API error),
+// Deactivate / Activate with a confirm, no action on your own row. Decision 59 (TC-195 onward): HR and admin; the admin
+// has Staff accounts | Client accounts tabs under one heading, HR only the client accounts (never GET /admin/users).
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -8,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/apiClient", async (importOriginal) => ({
   ...(await importOriginal()),
-  api: { get: vi.fn(), post: vi.fn(), patch: vi.fn() },
+  api: { get: vi.fn(), list: vi.fn(), post: vi.fn(), patch: vi.fn() },
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
 vi.mock("@/hooks/useMe", () => ({ useMe: vi.fn() }));
@@ -26,13 +27,20 @@ const ROWS = [
   { userId: "u-hr", email: "hr@vera.test", fullName: "Rosa Dela Cruz", role: "hr", accountStatus: "active", lastSignInAt: null, isSelf: false },
   { userId: "u-old", email: "old@vera.test", fullName: "Ben Old", role: "hr", accountStatus: "inactive", lastSignInAt: null, isSelf: false },
 ];
+// Decision 59: client accounts (GET /api/admin/client-accounts).
+const CLIENT_ROWS = [
+  { userId: "c-1", email: "ana@kabayan.test", fullName: "Ana Santos", companyId: "co-1", companyName: "Kabayan Mart", accountStatus: "active", createdAt: "2026-12-01T00:00:00.000Z", lastSignInAt: null },
+  { userId: "c-2", email: "ben@claygo.test", fullName: "Ben Cruz", companyId: "co-2", companyName: "ClayGo", accountStatus: "inactive", createdAt: "2026-12-01T00:00:00.000Z", lastSignInAt: "2030-10-18T00:30:00.000Z" },
+];
+const company = (i) => ({ companyId: `co-${String(i).padStart(3, "0")}`, companyName: `Company ${String(i).padStart(3, "0")}` });
 
 function renderAt(path = "/admin/users") {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   const router = createMemoryRouter(
     [
       { path: "/admin", element: <p>HR home</p> },
-      { element: <RequireRole roles={["admin"]} />, children: [{ path: "/admin/users", element: <Users /> }] },
+      // decision 59: the route is in the staff branch (HR and admin), as in app/routes.jsx
+      { element: <RequireRole roles={["admin", "hr"]} />, children: [{ path: "/admin/users", element: <Users /> }] },
     ],
     { initialEntries: [path] },
   );
@@ -41,6 +49,7 @@ function renderAt(path = "/admin/users") {
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
+  return router;
 }
 
 // The table shows skeleton rows while loading: wait for the data before picking a row.
@@ -55,20 +64,52 @@ beforeEach(() => {
   api.get.mockResolvedValue(ROWS);
 });
 
-describe("admin only", () => {
-  it("the nav item is shown to admin and never to HR", () => {
-    expect(navFor(ADMIN_NAV, "admin").map((i) => i.label)).toContain("User Management");
-    const hrNav = navFor(ADMIN_NAV, "hr").map((i) => i.label);
-    expect(hrNav).toContain("Applicant Pool");
-    expect(hrNav).not.toContain("User Management");
-    expect(hrNav).toHaveLength(ADMIN_NAV.length - 1);
+describe("who sees what (decision 59)", () => {
+  it("the nav item is shown to admin and to HR, once each; nothing else is hidden from HR", () => {
+    for (const role of ["admin", "hr"]) {
+      const nav = navFor(ADMIN_NAV, role);
+      expect(nav.filter((i) => i.label === "User Management")).toEqual([expect.objectContaining({ to: "/admin/users" })]);
+      expect(nav).toHaveLength(ADMIN_NAV.length);
+    }
+    expect(ADMIN_NAV.some((i) => i.roles)).toBe(false);
   });
 
-  it("HR opening /admin/users is sent home and nothing is loaded", async () => {
-    useMe.mockReturnValue({ data: { ...ME, role: "hr" } });
-    renderAt();
-    expect(await screen.findByText("HR home")).toBeInTheDocument();
-    expect(api.get).not.toHaveBeenCalled();
+  for (const path of ["/admin/users", "/admin/users?tab=staff"]) {
+    it(`HR at ${path}: one heading, only the client accounts (no tabs), GET /admin/users never called`, async () => {
+      useMe.mockReturnValue({ data: { ...ME, userId: "u-hr", role: "hr" } });
+      api.get.mockImplementation(async (p) => (p === "/admin/client-accounts" ? CLIENT_ROWS : ROWS));
+      renderAt(path);
+      expect(await screen.findByText("Ana Santos")).toBeInTheDocument();
+      expect(screen.getAllByRole("heading", { name: "User Management" })).toHaveLength(1);
+      expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+      expect(screen.queryByRole("tab", { name: "Staff accounts" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Add HR account" })).not.toBeInTheDocument();
+      expect(screen.queryByText("Rosa Dela Cruz")).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Add client account" })).toBeInTheDocument();
+      expect(api.get.mock.calls.map(([p]) => p)).toEqual(["/admin/client-accounts"]);
+      expect(api.get).not.toHaveBeenCalledWith("/admin/users");
+    });
+  }
+
+  it("admin: one heading, the tabs under it, Staff accounts first; Client accounts in the URL", async () => {
+    const user = userEvent.setup();
+    api.get.mockImplementation(async (p) => (p === "/admin/client-accounts" ? CLIENT_ROWS : ROWS));
+    const router = renderAt();
+    await rowsLoaded();
+    const headings = screen.getAllByRole("heading", { name: "User Management" });
+    expect(headings).toHaveLength(1);
+    const tablist = screen.getByRole("tablist", { name: "Account type" });
+    // the tab list follows the heading in document order
+    expect(headings[0].compareDocumentPosition(tablist) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(tablist).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Staff accounts", "Client accounts"]);
+    expect(screen.getByRole("tab", { name: "Staff accounts" })).toHaveAttribute("aria-selected", "true");
+    expect(api.get).not.toHaveBeenCalledWith("/admin/client-accounts");
+
+    await user.click(screen.getByRole("tab", { name: "Client accounts" }));
+    expect(await screen.findByText("Ana Santos")).toBeInTheDocument();
+    expect(router.state.location.search).toBe("?tab=clients");
+    expect(screen.getAllByRole("heading", { name: "User Management" })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Add HR account" })).not.toBeInTheDocument();
   });
 });
 
@@ -363,5 +404,168 @@ describe("Deactivate / Activate", () => {
     await user.click(within(dialog).getByRole("button", { name: "Activate" }));
     expect(api.patch).toHaveBeenCalledWith("/admin/users/u-old/status", { accountStatus: "active" });
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("Keep at least one active admin.");
+  });
+});
+
+// Decision 59: the Client accounts tab (HR and admin).
+describe("Client accounts", () => {
+  const asHr = () => {
+    useMe.mockReturnValue({ data: { ...ME, userId: "u-hr", role: "hr" } });
+    api.get.mockImplementation(async (p) => (p === "/admin/client-accounts" ? CLIENT_ROWS : ROWS));
+  };
+  async function clientRows() {
+    await screen.findByText("Ana Santos");
+    return screen.getAllByRole("row");
+  }
+
+  it("lists name / email, company, status, last sign-in, Edit and Deactivate / Activate", async () => {
+    asHr();
+    renderAt();
+    const [header, ana, ben] = await clientRows();
+    expect(within(header).getAllByRole("columnheader").map((c) => c.textContent)).toEqual([
+      "Name", "Company", "Status", "Last sign-in", "Actions",
+    ]);
+    expect(within(ana).getAllByRole("cell").map((c) => c.textContent)).toEqual([
+      "ASAna Santosana@kabayan.test", "Kabayan Mart", "Active", "Never", "EditDeactivate",
+    ]);
+    expect(within(ben).getAllByRole("cell")[2]).toHaveTextContent("Inactive");
+    expect(within(ben).getAllByRole("cell")[3]).toHaveTextContent("Oct 18, 2030, 8:30 AM");
+    expect(within(ben).getByRole("button", { name: "Activate" })).toBeInTheDocument();
+    expect(screen.getByText("Client accounts approve their own company's job vacancies. They see nothing else in VERA.")).toBeInTheDocument();
+  });
+
+  it("shows an empty state with Add client account", async () => {
+    asHr();
+    api.get.mockResolvedValue([]);
+    renderAt();
+    expect(await screen.findByText("No client accounts")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Add client account" })).toHaveLength(2);
+  });
+
+  it("shows an error state with Try again", async () => {
+    asHr();
+    api.get.mockRejectedValue(new ApiError(500, "INTERNAL", "boom"));
+    renderAt();
+    expect(await screen.findByRole("button", { name: /try again/i })).toBeInTheDocument();
+  });
+
+  it("Add client account: every company in the select (105 over two pages), validation, asks first, one password sent", async () => {
+    const user = userEvent.setup();
+    asHr();
+    const all = Array.from({ length: 105 }, (_, i) => company(i + 1));
+    api.list.mockImplementation(async (p) => {
+      const page = Number(new URLSearchParams(p.split("?")[1]).get("page"));
+      return { data: all.slice((page - 1) * 100, page * 100), meta: { page, pageSize: 100, total: 105 } };
+    });
+    api.post.mockResolvedValue({ ...CLIENT_ROWS[0], userId: "c-new", fullName: "Cora Reyes" });
+    renderAt();
+    await user.click(await screen.findByRole("button", { name: "Add client account" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add client account" });
+    const select = within(dialog).getByLabelText("Company");
+    await waitFor(() => expect(within(select).getAllByRole("option")).toHaveLength(106)); // + "Choose the company"
+    expect(api.list.mock.calls.map(([p]) => p)).toEqual([
+      "/admin/companies?search=&page=1&pageSize=100",
+      "/admin/companies?search=&page=2&pageSize=100",
+    ]);
+    expect(within(select).getAllByRole("option").at(-1)).toHaveTextContent("Company 105");
+
+    await user.click(within(dialog).getByRole("button", { name: "Create client account" }));
+    expect(await within(dialog).findByText("Choose the company", { selector: "p" })).toBeInTheDocument();
+    expect(within(dialog).getByText("Enter the full name")).toBeInTheDocument();
+    expect(within(dialog).getByText("Enter the email address")).toBeInTheDocument();
+    expect(within(dialog).getByText("Confirm the password")).toBeInTheDocument();
+    expect(api.post).not.toHaveBeenCalled();
+
+    await user.selectOptions(select, "co-105");
+    await user.type(within(dialog).getByLabelText("Full name"), "Cora Reyes");
+    await user.type(within(dialog).getByLabelText("Email"), "cora@company105.test");
+    await user.type(within(dialog).getByLabelText("Password"), "Client123");
+    await user.type(within(dialog).getByLabelText("Confirm password"), "Client124");
+    await user.click(within(dialog).getByRole("button", { name: "Create client account" }));
+    expect(await within(dialog).findByText("Passwords do not match")).toBeInTheDocument();
+    await user.clear(within(dialog).getByLabelText("Confirm password"));
+    await user.type(within(dialog).getByLabelText("Confirm password"), "Client123");
+    await user.click(within(dialog).getByRole("button", { name: "Create client account" }));
+
+    // decision 49: asks first, naming the company; Cancel sends nothing
+    const confirm = await screen.findByRole("dialog", { name: "Create the client account for Cora Reyes?" });
+    expect(confirm).toHaveTextContent("approve the job vacancies of Company 105");
+    await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Create the client account for Cora Reyes?" })).not.toBeInTheDocument());
+    expect(api.post).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "Create client account" }));
+    await confirmIn(user, "Create the client account for Cora Reyes?", "Create client account");
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith("/admin/client-accounts", {
+        companyId: "co-105",
+        fullName: "Cora Reyes",
+        email: "cora@company105.test",
+        password: "Client123",
+      }),
+    );
+    expect(api.post).toHaveBeenCalledOnce();
+    expect(toast.success).toHaveBeenCalledWith("Client account created for Cora Reyes");
+  });
+
+  it("a 409 (email taken) is shown in the dialog", async () => {
+    const user = userEvent.setup();
+    asHr();
+    api.list.mockResolvedValue({ data: [company(1)], meta: { page: 1, pageSize: 100, total: 1 } });
+    api.post.mockRejectedValue(new ApiError(409, "CONFLICT", "An account with this email already exists."));
+    renderAt();
+    await user.click(await screen.findByRole("button", { name: "Add client account" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add client account" });
+    await waitFor(() => expect(within(within(dialog).getByLabelText("Company")).getAllByRole("option")).toHaveLength(2));
+    await user.selectOptions(within(dialog).getByLabelText("Company"), "co-001");
+    await user.type(within(dialog).getByLabelText("Full name"), "Cora Reyes");
+    await user.type(within(dialog).getByLabelText("Email"), "ana@kabayan.test");
+    await user.type(within(dialog).getByLabelText("Password"), "Client123");
+    await user.type(within(dialog).getByLabelText("Confirm password"), "Client123");
+    await user.click(within(dialog).getByRole("button", { name: "Create client account" }));
+    await confirmIn(user, "Create the client account for Cora Reyes?", "Create client account");
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("An account with this email already exists.");
+  });
+
+  it("Edit sends only the changed fields to the client-accounts route (asks first)", async () => {
+    const user = userEvent.setup();
+    asHr();
+    api.patch.mockResolvedValue({ ...CLIENT_ROWS[0], fullName: "Ana M. Santos", passwordChanged: true });
+    renderAt();
+    await user.click(within((await clientRows())[1]).getByRole("button", { name: "Edit" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit Ana Santos" });
+    expect(within(dialog).getByText("Share a new password with the client.")).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText("Email")).not.toBeInTheDocument();
+    expect(within(dialog).queryByLabelText("Company")).not.toBeInTheDocument();
+    await user.clear(within(dialog).getByLabelText("Full name"));
+    await user.type(within(dialog).getByLabelText("Full name"), "Ana M. Santos");
+    await user.type(within(dialog).getByLabelText("New password"), "Client999");
+    await user.type(within(dialog).getByLabelText("Confirm new password"), "Client999");
+    await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+    await confirmIn(user, "Save the changes for Ana Santos?", "Save changes");
+    await waitFor(() =>
+      expect(api.patch).toHaveBeenCalledWith("/admin/client-accounts/c-1", { fullName: "Ana M. Santos", password: "Client999" }),
+    );
+    expect(api.patch).toHaveBeenCalledOnce();
+  });
+
+  it("Deactivate and Activate confirm first, then patch the client-accounts status route", async () => {
+    const user = userEvent.setup();
+    asHr();
+    api.patch.mockResolvedValueOnce({ userId: "c-1", accountStatus: "inactive", signInBlocked: true });
+    renderAt();
+    await user.click(within((await clientRows())[1]).getByRole("button", { name: "Deactivate" }));
+    const dialog = await screen.findByRole("dialog", { name: "Deactivate Ana Santos?" });
+    expect(within(dialog).getByText("Ana Santos can no longer sign in. Their past work stays in VERA.")).toBeInTheDocument();
+    expect(api.patch).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "Deactivate" }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith("/admin/client-accounts/c-1/status", { accountStatus: "inactive" }));
+    expect(toast.success).toHaveBeenCalledWith("Ana Santos can no longer sign in");
+
+    api.patch.mockResolvedValueOnce({ userId: "c-2", accountStatus: "active", signInBlocked: false });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Deactivate Ana Santos?" })).not.toBeInTheDocument());
+    await user.click(within(screen.getAllByRole("row")[2]).getByRole("button", { name: "Activate" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "Activate Ben Cruz?" })).getByRole("button", { name: "Activate" }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith("/admin/client-accounts/c-2/status", { accountStatus: "active" }));
+    expect(api.patch.mock.calls.every(([p]) => p.startsWith("/admin/client-accounts/"))).toBe(true);
   });
 });

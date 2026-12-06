@@ -1,7 +1,6 @@
 // Sidebar destinations (UI_GUIDELINES §5). Competencies stay deferred (ROADMAP §6). User Management is back (Phase 4,
-// decision 19), admin only. Application Board (v2 decision 58, A13) follows Resume Screening, as in mockup p13. Skills Bank (v2 decision 50, A13), then Recruitment Reports (decision 34; real data
+// decision 19); since decision 59 HR sees it too (Client accounts tab; the Staff accounts tab stays admin only). Application Board (v2 decision 58, A13) follows Resume Screening, as in mockup p13. Skills Bank (v2 decision 50, A13), then Recruitment Reports (decision 34; real data
 // since decision 57), then System Settings (v2 decision 51, p8; HR and admin, A14), always the last item.
-import { ROLES } from "@vera/shared";
 import {
   BarChart3,
   BriefcaseBusiness,
@@ -32,13 +31,13 @@ export const ADMIN_NAV = [
   { label: "Interview Assessment", to: "/admin/interviews", icon: ClipboardCheck },
   { label: "Endorsement Management", to: "/admin/endorsements", icon: Handshake },
   { label: "Applicant Pool", to: "/admin/talent-pool", icon: UsersRound },
-  { label: "User Management", to: "/admin/users", icon: UserCog, roles: [ROLES.ADMIN] },
+  { label: "User Management", to: "/admin/users", icon: UserCog }, // decision 59: HR and admin (tabs inside)
   { label: "Skills Bank", to: "/admin/skills", icon: Library }, // decision 50 Part A (A13; HR and admin, A14)
   { label: "Recruitment Reports", to: "/admin/reports", icon: BarChart3 },
   { label: "System Settings", to: "/admin/settings", icon: Settings }, // decision 51 (p8), last
 ];
 
-/** The items this role may see: an item with `roles` is shown only to those roles (HR never sees User Management). */
+/** The items this role may see: an item with `roles` is shown only to those roles. */
 export function navFor(items, role) {
   return items.filter((item) => !item.roles || item.roles.includes(role));
 }
@@ -61,6 +60,10 @@ export const APPLICANT_BOTTOM_NAV = [
   { label: "Applications", to: MY_APPLICATIONS, icon: ListChecks },
   { label: "Documents", to: "/applicant/documents", icon: FileText },
 ];
+
+// Decision 59 (client-approve-vacancies.pdf): a client account has one page, "Approve job vacancies". One item, so no
+// phone bottom bar (ClientLayout passes none); the drawer still holds it.
+export const CLIENT_NAV = [{ label: "Job Vacancies", to: "/client", icon: BriefcaseBusiness, end: true }];
 
 export const STAFF_BOTTOM_NAV = [
   { label: "Home", to: "/admin", icon: House, end: true },

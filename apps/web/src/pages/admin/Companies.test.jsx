@@ -258,3 +258,111 @@ describe("Company Management", () => {
     expect(toast.success).toHaveBeenCalledWith("Company updated");
   });
 });
+
+// Decision 59: the Client approval column and the drawer's "Requires client approval" (TC-195 onward).
+describe("Client approval (decision 59)", () => {
+  let detail;
+  beforeEach(() => {
+    vi.clearAllMocks();
+    rows = [{ ...KABAYAN_ROW, requiresClientApproval: false }, { ...SARI_ROW, requiresClientApproval: true }];
+    detail = { ...KABAYAN, requiresClientApproval: false, activeClientAccounts: 1 };
+    api.list.mockImplementation(async () => ({ data: rows, meta: { page: 1, pageSize: 100, total: rows.length } }));
+    api.get.mockImplementation(async () => detail);
+  });
+
+  // The PATCH answers like the API and the mocked database follows it, so a refetch shows the new state.
+  function flagAnswers(withdrawn) {
+    api.patch.mockImplementation(async (_path, { requiresClientApproval }) => {
+      detail = { ...detail, requiresClientApproval };
+      rows = rows.map((r) => (r.companyId === "c1" ? { ...r, requiresClientApproval } : r));
+      return { companyId: "c1", requiresClientApproval, withdrawn };
+    });
+  }
+
+  async function openDrawer(user) {
+    renderAt();
+    await user.click(await screen.findByRole("button", { name: "View Kabayan Mart" }));
+    const drawer = await screen.findByRole("dialog");
+    await within(drawer).findByText("Requires client approval");
+    return drawer;
+  }
+
+  it("the table has a Client approval column: Required, or a dash read as Not required", async () => {
+    renderAt();
+    const kabayan = (await screen.findByText("Kabayan Mart")).closest("tr");
+    const sari = screen.getByText("Sari Foods").closest("tr");
+    expect(screen.getByRole("columnheader", { name: "Client approval" })).toBeInTheDocument();
+    expect(within(sari).getByText("Required")).toHaveClass("bg-info-soft", "text-info");
+    expect(within(kabayan).queryByText("Required")).not.toBeInTheDocument();
+    expect(within(kabayan).getByText("Not required")).toHaveClass("sr-only");
+  });
+
+  it("the drawer shows Off, the active client-account count and a link to Client accounts", async () => {
+    const user = userEvent.setup();
+    const drawer = await openDrawer(user);
+    expect(within(drawer).getByText("Off")).toBeInTheDocument();
+    expect(within(drawer).getByRole("button", { name: "Turn on" })).toBeInTheDocument();
+    expect(within(drawer).getByText("1 active client account")).toBeInTheDocument();
+    expect(within(drawer).getByRole("link", { name: "Manage client accounts" })).toHaveAttribute("href", "/admin/users?tab=clients");
+  });
+
+  it("Turn on asks first with the owner text; Cancel sends nothing; confirming updates the badge and the table without a reload", async () => {
+    const user = userEvent.setup();
+    flagAnswers(0);
+    const drawer = await openDrawer(user);
+    await user.click(within(drawer).getByRole("button", { name: "Turn on" }));
+    let confirm = await screen.findByRole("dialog", { name: "Turn on client approval for Kabayan Mart?" });
+    expect(confirm).toHaveTextContent(
+      "Vacancies of Kabayan Mart must be approved by the client before they are published. Published vacancies are not affected.",
+    );
+    await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: /Turn on client approval/ })).not.toBeInTheDocument());
+    expect(api.patch).not.toHaveBeenCalled();
+
+    await user.click(within(drawer).getByRole("button", { name: "Turn on" }));
+    confirm = await screen.findByRole("dialog", { name: "Turn on client approval for Kabayan Mart?" });
+    await user.click(within(confirm).getByRole("button", { name: "Turn on" }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith("/admin/companies/c1/client-approval", { requiresClientApproval: true }));
+    expect(api.patch).toHaveBeenCalledOnce();
+    expect(toast.success).toHaveBeenCalledWith("Client approval turned on.");
+    // the drawer and the table refresh from the server (no reload)
+    expect(await within(drawer).findByText("On")).toBeInTheDocument();
+    expect(within(drawer).getByRole("button", { name: "Turn off" })).toBeInTheDocument();
+    const kabayan = screen.getByText("Kabayan Mart", { selector: "p" }).closest("tr");
+    await waitFor(() => expect(within(kabayan).getByText("Required")).toBeInTheDocument());
+  });
+
+  for (const [withdrawn, text] of [
+    [0, "Client approval turned off."],
+    [1, "Client approval turned off. 1 vacancy taken back."],
+    [3, "Client approval turned off. 3 vacancies taken back."],
+  ]) {
+    it(`Turn off asks first with the owner text; ${withdrawn} taken back → "${text}"`, async () => {
+      const user = userEvent.setup();
+      detail = { ...detail, requiresClientApproval: true };
+      rows = rows.map((r) => (r.companyId === "c1" ? { ...r, requiresClientApproval: true } : r));
+      flagAnswers(withdrawn);
+      const drawer = await openDrawer(user);
+      expect(within(drawer).getByText("On")).toBeInTheDocument();
+      await user.click(within(drawer).getByRole("button", { name: "Turn off" }));
+      const confirm = await screen.findByRole("dialog", { name: "Turn off client approval for Kabayan Mart?" });
+      expect(within(confirm).getByText("Vacancies waiting for or approved by the client are taken back; the client is told in VERA.")).toBeInTheDocument();
+      await user.click(within(confirm).getByRole("button", { name: "Turn off" }));
+      await waitFor(() => expect(api.patch).toHaveBeenCalledWith("/admin/companies/c1/client-approval", { requiresClientApproval: false }));
+      await waitFor(() => expect(toast.success).toHaveBeenCalledWith(text));
+      expect(toast.success).toHaveBeenCalledOnce();
+      expect(await within(drawer).findByText("Off")).toBeInTheDocument();
+    });
+  }
+
+  it("an API error stays in the confirm dialog", async () => {
+    const user = userEvent.setup();
+    api.patch.mockRejectedValue(new ApiError(404, "NOT_FOUND", "Company not found."));
+    const drawer = await openDrawer(user);
+    await user.click(within(drawer).getByRole("button", { name: "Turn on" }));
+    const confirm = await screen.findByRole("dialog", { name: "Turn on client approval for Kabayan Mart?" });
+    await user.click(within(confirm).getByRole("button", { name: "Turn on" }));
+    expect(await within(confirm).findByRole("alert")).toHaveTextContent("Company not found.");
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+});

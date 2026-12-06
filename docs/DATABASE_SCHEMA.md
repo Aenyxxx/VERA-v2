@@ -36,6 +36,10 @@ erDiagram
   applicant ||--o{ document_request : "is asked for"
 
   company ||--o{ job_vacancy : requests
+  user_account ||--o| company_user : "client of (v2, decision 59)"
+  company ||--o{ company_user : "client accounts"
+  job_vacancy ||--o{ vacancy_approval_event : "approval rounds (v2, decision 59)"
+  user_account |o--o{ vacancy_approval_event : "acted"
   skill_category ||--o{ skill : "groups (v2, decision 50)"
   skill ||--o{ skill_alias : "also read as"
   job_vacancy ||--o{ job_vacancy_skill : "requires (ordered)"
@@ -94,7 +98,8 @@ erDiagram
 *`applicant` gains five more (decision 46, `20261205006000`): `province_code`, `city_code`, `barangay_code`, `barangay`, `zip_code`. The PSGC lists are reference JSON in the API (`apps/api/data/psgc/`), not tables, so no new entity.*
 *`google_calendar_connection` (v2, decision 53, `20261206013000`) is one row (`connection_id = 1`): the agency's Google account; `connected_by` → `user_account` (set null).*
 *`audit_log` (v2, decision 54, `20261206014000`) records who changed a shared setting (`actor_id` → `user_account`, set null); `entity_id` is text (an item id or a section code), with no foreign key.*
-*v2 attributes on existing entities: `competency_section.default_weight`, `competency_rating.competency_label` (54); `interview_schedule.calendar_event_id`, `meeting_link_source`, `calendar_synced_at`, `reminders_minutes` (53); `resume_extraction.extraction_source`, `ocr_confidence` (43); `applicant.current_data_version_id`, `application.data_version_id` (44); `user_account.talent_pool_opt_in` (42); `job_vacancy.job_role_id`, `created_from_template_id` (51) and the six `reapply_*` columns (52); `notification.email_attempts` (55).*
+*`company_user` (v2, decision 59, `20261206016000`) links a client account (`user_account.role = client`) to its one company (pk = `user_account_id`, cascade; `company_id` restrict; `created_by` set null). `vacancy_approval_event` is the append-only history of the client approval rounds (`job_vacancy_id` cascade; `actor_id` → `user_account`, set null).*
+*v2 attributes on existing entities: `company.requires_client_approval`, `job_vacancy.client_approval_status`, `client_approval_requested_at`, `client_approval_decided_at`, `client_approval_decided_by` → `user_account` (set null) (59); `competency_section.default_weight`, `competency_rating.competency_label` (54); `interview_schedule.calendar_event_id`, `meeting_link_source`, `calendar_synced_at`, `reminders_minutes` (53); `resume_extraction.extraction_source`, `ocr_confidence` (43); `applicant.current_data_version_id`, `application.data_version_id` (44); `user_account.talent_pool_opt_in` (42); `job_vacancy.job_role_id`, `created_from_template_id` (51) and the six `reapply_*` columns (52); `notification.email_attempts` (55).*
 
 ---
 
@@ -103,7 +108,7 @@ erDiagram
 ### 3.1 Accounts
 
 **`user_account`** — one row per Supabase Auth user, created by trigger **only after the email is confirmed**.
-- `role` ∈ `admin | hr | applicant`. Set from `auth.users.raw_app_meta_data.vera_role` (only the service role can write app_metadata). Default `applicant`.
+- `role` ∈ `admin | hr | applicant | client`. Set from `auth.users.raw_app_meta_data.vera_role` (only the service role can write app_metadata). Default `applicant`. *(v2, decision 59, `20261206015000_v2_client_role.sql`: `client` = a client company's account, made only by HR / admin in User Management → Client accounts; it is never staff.)*
 - `auth_provider` ∈ `email | google`. `full_name` is for staff. *(v2, decision 42 owner change 2: sign-up sends no names, so applicants' `full_name` stays null, as in v1.)*
 - *v2, decision 42 / A8 (migration `20261205000000_v2_applicant_consent.sql`):* **`talent_pool_opt_in boolean not null default false`**, the applicant's current talent-pool choice (sign-up box, then the My Profile toggle). RANK-05 pool invitations go only to `true`. Existing accounts: false.
 
@@ -121,6 +126,11 @@ erDiagram
 - **Trigger:** `handle_confirmed_auth_user()` keeps its account insert (role from `app_metadata.vera_role`, provider, `full_name`, `on conflict do nothing`). It adds the consent rows only when it created the account and the metadata has a `consent` object. All reads are defensive (no failing cast), so a crafted payload never blocks a confirmation.
 - No `username` / `password_hash`: Supabase Auth owns credentials.
 - *Decision 39-4 (Oct 25, 2026; migration `20261025000000_account_deactivation_reason.sql`):* **`deactivation_reason text null`**: HR's reason while an **applicant** account is inactive (set by Deactivate on Applicant Management, null again on Activate; HR / admin only, never sent to the applicant; length 5–500 checked by zod, no DB constraint). The migration backfilled it from the active (else latest) `talent_pool.remarks` of applicants inactive at the time and cleared those remarks, so the reason has one home. Staff accounts do not use it.
+
+**`company_user`** (v2, decision 59, `20261206016000_v2_client_accounts.sql`) — the one company of a client account.
+- **Columns:** `user_account_id` pk → `user_account` **on delete cascade**; `company_id` → `company` **on delete restrict** (index `company_user_company_idx`); `created_by` → `user_account` (set null); `created_at`. RLS on, no policies.
+- One company per client account; the company never changes (to move a client, deactivate the account and add a new one).
+- The API checks `user_account.role = client` together with the row: a client account without a row (an orphan, USER_GUIDE §7) is refused on every client route (403) and is not listed. After a client account is created: `select count(*) from company_user cu join user_account u using (user_account_id) where u.role <> 'client'` returns 0.
 
 ### 3.2 Applicant side
 
@@ -197,6 +207,7 @@ erDiagram
 ### 3.3 Companies and vacancies
 
 **`company`** — client company (name, industry, description, website) + contact person (name, position, email, number). Name unique (case-insensitive).
+- *v2, decision 59 (`20261206016000`):* **`requires_client_approval boolean not null default false`**: the company's vacancies need its client's approval before they are published (HR's "Requires client approval" in the company drawer). Every existing company is `false`. Turning it off takes back every draft of the company that is pending or approved (one `withdrawn` event each, reason `flag_off`), in the same transaction.
 
 **`competency_section`** — the 3 Competency Profile sections: `section_code` A (Communication and Interpersonal Skills), B (Personal Effectiveness Skills and Traits), C (Job Specific Skills and Experience). *(migration 20261007000000, S9b)*
 
@@ -262,7 +273,16 @@ erDiagram
 - Prescreen (hard filters): `min_age`, `max_age`, `gender_requirement`, `min_education_level`, `min_height_cm`.
 - Pipeline config: `slots_needed`, `shortlist_per_group` (**generated** = slots × 2), `application_cap` (≥ slots × 4), `endorsement_count` (≥ slots), `matching_threshold` (default 40), `passing_score`.
 - `status` ∈ `draft | open | closed | endorsing | filled | archived`. Applicants only see `open`; they never see `company`.
+- *v2, decision 59 (`20261206016000`):* the **current** client approval state, written together with `vacancy_approval_event` under the vacancy lock:
+  - **`client_approval_status client_approval_status not null default 'not_sent'`** (`not_sent | pending | approved | changes_requested`); `client_approval_requested_at`, `client_approval_decided_at` (timestamptz) and `client_approval_decided_by` → `user_account` (set null).
+  - CHECK `job_vacancy_client_approval_check`: `not_sent` = all three null; `pending` = requested set, decision null; `approved` / `changes_requested` = requested and decided set.
+  - Partial index `job_vacancy_client_approval_idx (company_id, client_approval_status) where client_approval_status <> 'not_sent'` (HR badges, the client's tab counts).
+  - Publish of a draft whose company requires approval needs `approved` (409 "Waiting for client approval."). A take-back (draft edited in a client-visible field, archived, or the company flag turned off) resets a pending or approved draft to `not_sent` with the times cleared. Templates and past postings never carry the state.
 - *Phase 3 (decision 17, `20261020010000`):* `pool_matched_at` (timestamptz, the last pool-matching run finished) and `pool_match_summary` (jsonb `{ invited, skipped, failed, finishedAt }`), written by the background run after a publish or **Run pool matching again** (TRD §6.3).
+
+**`vacancy_approval_event`** (v2, decision 59, `20261206016000`) — append-only history of client approval rounds (the API only inserts; no route updates or deletes a row).
+- **Columns:** `approval_event_id` pk; `job_vacancy_id` → `job_vacancy` (cascade); `action` text (CHECK `vacancy_approval_event_action_check`: `sent | approved | changes_requested | withdrawn`); `withdraw_reason` text (CHECK `vacancy_approval_event_reason_check`: `edited | archived | flag_off` on `withdrawn` only, else null); `comment` text (CHECK `vacancy_approval_event_comment_check`: required 5–1000 on `changes_requested`, optional 1–1000 on `approved`, null otherwise); `actor_id` → `user_account` (set null: HR for sent / withdrawn, the client for approved / changes_requested); `created_at`.
+- Index `vacancy_approval_event_vacancy_idx (job_vacancy_id, created_at desc)`. RLS on, no policies.
 
 **`job_section_weight`** — one row per vacancy × section with `weight` (%, 0–100; 0 allowed). A **deferred constraint trigger** enforces that a vacancy's weights total exactly 100 (or 0 while a draft has none). The API additionally requires 100 before publishing and stores all 3 sections once any weight is set. Replaces `job_competency` (dropped in S9b; old weights were summed into sections).
 
@@ -365,7 +385,8 @@ erDiagram
 
 | Enum | Values |
 |---|---|
-| `user_role` | admin, hr, applicant |
+| `user_role` | admin, hr, applicant, client (v2, decision 59, `20261206015000`, alone in its file) |
+| `client_approval_status` | not_sent, pending, approved, changes_requested (v2, decision 59, `20261206016000`; `@vera/shared` `CLIENT_APPROVAL_STATUS`) |
 | `education_level` (ordered) | elementary < junior_high < senior_high < vocational < college_undergraduate < college_graduate < postgraduate |
 | `vacancy_status` | draft, open, closed, endorsing, filled, archived |
 | `applicant_type` | first_time, experienced |
@@ -424,7 +445,7 @@ erDiagram
 | `talent_pool.failed_stage`, `reason` | `pool_reason` enum + `remarks`, `removed_at` | consistent reasons; one active entry |
 | — | `pool_invitation`, `application_status_history`, `system_setting` | invitations, audit trail, HR-adjustable deadlines |
 | `notification.read_status`, `date_sent` | `is_read`, `read_at`, `email_status`, `created_at` | in-app + email outbox |
-| — | `user_account.deactivation_reason` (decision 39-4, Oct 25) | HR's reason for any inactive applicant account (one home; was `talent_pool.remarks`, which only pool entries had). ERD: attribute only on `user_account`, no new entity or relationship |
+| — | `user_account.deactivation_reason` (decision 39-4, Oct 25) | HR's reason for any inactive applicant account (one home; was `talent_pool.remarks`, which only pool entries had). ERD: attribute only on `user_account`, no new entity or relationship || "Client companies are not users" | `user_role` + `client`; **`company_user`**; `company.requires_client_approval`; `job_vacancy.client_approval_status`, `client_approval_requested_at`, `client_approval_decided_at`, `client_approval_decided_by`; **`vacancy_approval_event`** (v2, decision 59, `20261206015000` + `20261206016000`) | the client approves a vacancy before it is published; one company per client account; the history keeps every round. ERD: 2 new entities, 5 attributes |
 
 ---
 
@@ -687,6 +708,8 @@ select <group>, count(*)::int as "count"
 | 12 | `20261206012000_v2_applicant_skills.sql` (#20e, 50 Part B) | 50 Part B | 5 and 11 (`applicant_data_version`) | **no** |
 | 13 | `20261206013000_v2_interviews.sql` (#21, 53's part) | 53 | — | **no** (written Dec 5, 2026; owner yes) |
 | 14 | `20261206014000_v2_competency_profile.sql` (#20e rest, 54) | 54 | — | **no** (written Dec 5, 2026; owner yes 2026-12-05) |
+| 15 | `20261206015000_v2_client_role.sql` (#17, renamed: V2 Q36) | 59 | — | **no** (written Dec 6, 2026; owner yes 2026-12-06) |
+| 16 | `20261206016000_v2_client_accounts.sql` (#22, changed for the client screen) | 59 | 15 committed first (uses `'client'`) | **no** (written Dec 6, 2026; owner yes 2026-12-06) |
 
 **Before file 4:** v2 still shares v1's Supabase project (HANDOFF), and files 1–3 are already applied there. **Move v1 to its own Supabase project before the 9 remaining files are applied.**
 
@@ -1180,6 +1203,45 @@ select (select string_agg(section_code || ' ' || default_weight, ', ' order by s
 - **After HR saves the profile** (e.g. renames an item): one `audit_log` row (`competency_profile`, `item_renamed`, before / after names), the item's `competency_name` changed, no name starting with `~tmp:`.
 - **After an evaluation:** each new `competency_rating` row has `competency_label` = the item's name at that moment.
 
+**Verifying `20261206015000_v2_client_role.sql`** (v2, decision 59; approved by the owner on 2026-12-06).
+- Run it alone in the SQL Editor (it commits the enum value; Postgres cannot use a new value in the transaction that adds it), **before** `20261206016000` and before the API code of decision 59 runs.
+- Then run:
+```sql
+select count(*) as client_role
+  from pg_enum e join pg_type t on t.oid = e.enumtypid
+ where t.typname = 'user_role' and t.typnamespace = 'public'::regnamespace and e.enumlabel = 'client';
+```
+- **Expected:** `1`.
+
+**Verifying `20261206016000_v2_client_accounts.sql`** (v2, decision 59; approved by the owner on 2026-12-06; needs file 15 committed).
+- Run it in the SQL Editor after file 15, before starting the API code of decision 59 (publish, the vacancy pages and the company drawer read the new columns).
+- Then run:
+```sql
+select (select string_agg(enumlabel, ',' order by enumsortorder) from pg_enum e join pg_type t on t.oid = e.enumtypid
+          where t.typname = 'client_approval_status' and t.typnamespace = 'public'::regnamespace)          as approval_values,
+       (select count(*) from information_schema.tables where table_schema = 'public'
+          and table_name in ('company_user', 'vacancy_approval_event'))                                   as tables,
+       (select count(*) from pg_class where relnamespace = 'public'::regnamespace
+          and relname in ('company_user', 'vacancy_approval_event') and relrowsecurity)                   as rls_on,
+       (select count(*) from pg_policies where schemaname = 'public'
+          and tablename in ('company_user', 'vacancy_approval_event'))                                    as policies,
+       (select count(*) from information_schema.columns where table_schema = 'public'
+          and table_name = 'job_vacancy' and column_name like 'client\_approval\_%')                      as vacancy_cols,
+       (select count(*) from information_schema.columns where table_schema = 'public'
+          and table_name = 'company' and column_name = 'requires_client_approval')                        as company_col,
+       (select count(*) from pg_constraint where conname in ('job_vacancy_client_approval_check',
+          'vacancy_approval_event_action_check', 'vacancy_approval_event_reason_check',
+          'vacancy_approval_event_comment_check'))                                                        as checks,
+       (select count(*) from pg_indexes where schemaname = 'public' and indexname in ('company_user_company_idx',
+          'job_vacancy_client_approval_idx', 'vacancy_approval_event_vacancy_idx'))                       as idx,
+       (select count(*) from public.company where requires_client_approval)                               as requiring,
+       (select count(*) from public.job_vacancy where client_approval_status <> 'not_sent')               as changed,
+       (select count(*) from public.vacancy_approval_event)                                               as events;
+```
+- **Expected:** `not_sent,pending,approved,changes_requested · 2 · 2 · 0 · 4 · 1 · 4 · 3 · 0 · 0 · 0`.
+- **After a client account is created** (User Management → Client accounts): one `company_user` row, and `select count(*) from public.company_user cu join public.user_account u using (user_account_id) where u.role <> 'client'` returns `0`.
+- **After Send for approval:** the vacancy is `pending` with `client_approval_requested_at` set, and one `vacancy_approval_event` row `sent`.
+
 **Checking the document types (decision 29; no migration, read-only)** — run once before the final test:
 ```sql
 -- Expect 0 rows on the reset database. Later, only certificate / diploma / other may appear;
@@ -1200,8 +1262,10 @@ If you must keep data, write a new migration that `ALTER`s the old tables instea
 **One global lock order** for every transaction that locks more than one row (`select … for update`):
 
 ```
-job_vacancy  →  applicant  →  application
+company  →  job_vacancy  →  applicant  →  application
 ```
+
+*v2, decision 59:* `company` is the new first level. Only the client-approval flag (`for no key update`), publish and Send for approval (`for share`) lock a company row; everyone else starts at `job_vacancy` as before. `for share` and `for no key update` conflict, so a flag change and a publish or send of the same company serialize; the foreign-key `key share` lock taken by vacancy inserts conflicts with neither.
 
 A transaction may skip a level, but never locks an earlier level after a later one. Two transactions therefore always wait in the same direction and cannot deadlock. Every lock site has a comment pointing here.
 
@@ -1228,7 +1292,12 @@ A transaction may skip a level, but never locks an earlier level after a later o
 | Client decision (S16), incl. the fill | job_vacancy → this applicant **plus, when the hire will fill (hired count + 1 ≥ slots, read under the vacancy lock), every applicant `closeOutCandidates(…, "filled")` returns**, in one statement, ascending id → the endorsed application (status and item outcome re-read) → on fill, `closeOutVacancy` (its applicant locks are then already held, so no applicant is locked after an application) | `endorsements.service.js` → `recordOutcome` |
 | Training failed (S16; decision 37C: by item, only at For training) | job_vacancy → applicant (pool entry) → application (status and item outcome re-read under the lock); the item outcome is written only while the application lock is held | `endorsements.service.js` → `markTrainingFailed` |
 | Final interview / stage advance (Phase 2; decision 37C replaces For hiring) | job_vacancy → applicant → application (status and item outcome re-read under the lock); the endorsement item is written only while the application lock is held | `endorsements.service.js` → `scheduleFinalInterview`, `advanceStage` |
-| Vacancy edit / publish / close / reopen (S9) | job_vacancy | `vacancies.service.js` |
+| Vacancy edit / publish / close / reopen (S9) | job_vacancy. *Decision 59:* publish locks the company first (below); a draft edit that changes a client-visible field takes the approval back under the same vacancy lock (`withdrawApproval`, reason `edited`) | `vacancies.service.js` |
+| Client approval flag on / off (decision 59, `PATCH /companies/:id/client-approval`) | company `for no key update` → (off only) the company's drafts in `pending` / `approved`, one statement, `order by job_vacancy_id for update` (the state is re-read under the lock) → the company update → one `withdrawn` event per vacancy (reason `flag_off`) + the client notices | `companies.service.js` → `setClientApproval`; `domain/clientApproval.js` |
+| Publish (decision 59) | read `company_id` (no lock) → company `for share` → job_vacancy (`lockVacancy`); a different `company_id` under the lock → 409 "This vacancy changed meanwhile. Reload and try again."; then the guard (`publishBlockReason`) | `vacancies.service.js` → `changeVacancyStatus` |
+| Send for approval (decision 59) | the same as Publish (company `for share` → job_vacancy); then the state check, `pending`, one `sent` event, the client notices | `vacancies.service.js` → `sendForApproval` |
+| Approve / Request changes (decision 59, client) | job_vacancy only, scoped to the client's company (`where job_vacancy_id = $1 and company_id = $2 for update`); compare-and-set on `draft` + `pending` | `client-vacancies.service.js` |
+| Archive of a draft (decision 59) | job_vacancy (the archive's lock); a pending or approved draft is taken back (reason `archived`) under it | `vacancies.service.js` → `changeVacancyStatus` |
 | Rematch scan + offer (S17) | the scan (reads + svc `/match` per vacancy) runs with **no transaction**; then one transaction: applicant only (`lockApplicant`; no vacancy row is changed) → source, pool entry, BR-17, and pending offer re-read → insert `pool_invitation` (the `pool_invitation_one_pending` index is the last line) → pool availability `invited` → notices | `rematch.service.js` → `runRematch` |
 | Rematch accept (S17) | job_vacancy (`lockVacancy`) → applicant (`lockApplicant`) → offer re-read; re-checks (vacancy status, endorsement count, BR-17, BR-19, applied, profile, scores) under these locks → inserts the application, `matching_result`, `final_evaluation`; offer `accepted`; pool entry closed. A failed re-check commits offer `expired` + availability + notice instead (then 409) | `rematch.service.js` → `answerOffer` |
 | Pool-matching invite (Phase 3) | the run (candidate query, prescreen, svc `/match` per entry, 15 s timeout) has **no transaction**; then one transaction per invite: job_vacancy (`lockVacancy`; not open → the run stops) → applicant (`lockApplicant`) → re-check free entry, no pending row, not applied → `pool_invitation` + availability `invited` + notice | `invitations.service.js` → `runPoolMatching` |

@@ -4,15 +4,19 @@ import {
   Bell,
   CalendarCheck,
   CalendarClock,
+  CircleCheck,
   CircleSlash,
   FileSearch,
   Inbox,
+  MessageSquareText,
   Send,
   Sparkles,
   Undo2,
   UserCheck,
   UserX,
 } from "lucide-react";
+
+import { Link } from "react-router-dom";
 
 import { TONE_CLASSES } from "@/components/shared/tones";
 import { formatDateTime } from "@/lib/format";
@@ -47,9 +51,17 @@ const LOOK = {
   [N.FOR_TRAINING]: { icon: BadgeCheck, tone: "info" }, // decision 37C
   [N.FOR_REQUIREMENTS]: { icon: BadgeCheck, tone: "info" }, // decision 37C
   [N.FOR_ORIENTATION]: { icon: BadgeCheck, tone: "info" }, // decision 37C
+  [N.CLIENT_VACANCY_SENT]: { icon: Send, tone: "warning" }, // decision 59: the client has a vacancy to approve
+  [N.CLIENT_VACANCY_WITHDRAWN]: { icon: Undo2, tone: "neutral" }, // decision 59
+  [N.HR_VACANCY_APPROVED]: { icon: CircleCheck, tone: "success" }, // decision 59
+  [N.HR_VACANCY_CHANGES_REQUESTED]: { icon: MessageSquareText, tone: "error" }, // decision 59
 };
 
-/** Notification rows: icon, title, message, time, and a dot while unread. */
+// Decision 59: these notices open their vacancy (the client page or HR's vacancy page) from the title. Older types
+// keep their plain title (unchanged).
+const LINKED = new Set([N.CLIENT_VACANCY_SENT, N.CLIENT_VACANCY_WITHDRAWN, N.HR_VACANCY_APPROVED, N.HR_VACANCY_CHANGES_REQUESTED]);
+
+/** Notification rows: icon, title (a link for the decision 59 vacancy notices), message, time, a dot while unread. */
 export function NotificationList({ items }) {
   return (
     <ul className="divide-y divide-border">
@@ -64,7 +76,13 @@ export function NotificationList({ items }) {
             <div className="min-w-0 flex-1 sm:flex sm:items-start sm:justify-between sm:gap-4">
               <div className="min-w-0">
                 <p className="text-body font-bold wrap-anywhere text-heading">
-                  {n.title}
+                  {LINKED.has(n.type) && n.linkPath ? (
+                    <Link to={n.linkPath} className="rounded-sm text-primary outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/40">
+                      {n.title}
+                    </Link>
+                  ) : (
+                    n.title
+                  )}
                   {!n.isRead && <span className="sr-only">(unread)</span>}
                 </p>
                 <p className="mt-0.5 text-body-sm wrap-anywhere text-text">{n.message}</p>

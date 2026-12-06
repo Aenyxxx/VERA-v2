@@ -100,3 +100,24 @@ describe("Header bell", () => {
     expect(screen.queryByText("0")).not.toBeInTheDocument();
   });
 });
+
+// Decision 59: the vacancy-approval notices open their vacancy from the title; every older type keeps a plain title.
+describe("Decision 59 notice links", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("hr_vacancy_approved / hr_vacancy_changes_requested link to the vacancy; older types stay plain text", async () => {
+    api.list.mockResolvedValue({
+      data: [
+        { ...NOTICE, notificationId: "n2", type: "hr_vacancy_approved", title: "Client approved: Cashier", linkPath: "/admin/vacancies/v1" },
+        { ...NOTICE, notificationId: "n3", type: "hr_vacancy_changes_requested", title: "Changes requested: Bagger", linkPath: "/admin/vacancies/v3" },
+        NOTICE,
+      ],
+      meta: { unreadCount: 3 },
+    });
+    renderWithProviders(<Notifications />);
+    expect(await screen.findByRole("link", { name: "Client approved: Cashier" })).toHaveAttribute("href", "/admin/vacancies/v1");
+    expect(screen.getByRole("link", { name: "Changes requested: Bagger" })).toHaveAttribute("href", "/admin/vacancies/v3");
+    expect(screen.getByText("Under review: Cashier").closest("a")).toBeNull();
+    expect(screen.getAllByRole("link")).toHaveLength(2);
+  });
+});

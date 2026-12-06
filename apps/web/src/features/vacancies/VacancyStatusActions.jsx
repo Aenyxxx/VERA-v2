@@ -88,7 +88,8 @@ function CloseOutSummary({ preview }) {
 
 /**
  * Publish / Close / Reopen / Archive / Unarchive with a confirmation each (FR-VAC-03). Reopen at the cap asks for a higher
- * cap (FR-VAC-07). Unarchive (decision 40-5) shows only on an archived vacancy.
+ * cap (FR-VAC-07). Unarchive (decision 40-5) shows only on an archived vacancy. Decision 59: Publish is disabled with
+ * the API's reason ("Waiting for client approval.") while the client has not approved the draft.
  */
 export function VacancyStatusActions({ vacancy }) {
   const mutation = useVacancyAction(vacancy.vacancyId);
@@ -140,6 +141,7 @@ export function VacancyStatusActions({ vacancy }) {
 
   const available = actionsFor(vacancy.status);
   const copy = action ? copyFor(action, vacancy) : null;
+  const publishBlocked = vacancy.clientApproval?.publishBlockedReason ?? null;
 
   return (
     <>
@@ -147,11 +149,18 @@ export function VacancyStatusActions({ vacancy }) {
         <Button
           key={name}
           variant={name === "publish" || name === "reopen" ? "default" : name === "archive" ? "destructive" : "secondary"}
+          disabled={name === "publish" && Boolean(publishBlocked)}
+          aria-describedby={name === "publish" && publishBlocked ? "publish-blocked" : undefined}
           onClick={() => open(name)}
         >
           {VACANCY_ACTIONS[name].label}
         </Button>
       ))}
+      {available.includes("publish") && publishBlocked && (
+        <p id="publish-blocked" className="self-center text-body-sm font-medium text-warning">
+          {publishBlocked}
+        </p>
+      )}
 
       {action && (
         <ConfirmDialog

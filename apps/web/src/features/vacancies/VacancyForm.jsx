@@ -1,6 +1,24 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { EDUCATION_LEVEL_LABELS, EDUCATION_LEVELS, GENDER_REQUIREMENT } from "@vera/shared";
-import { BookmarkPlus, BriefcaseBusiness, FileText, GraduationCap, History, ListChecks, Loader2, Lock, Scale, SlidersHorizontal } from "lucide-react";
+import {
+  CLIENT_APPROVAL_STATUS as CA,
+  EDUCATION_LEVEL_LABELS,
+  EDUCATION_LEVELS,
+  GENDER_REQUIREMENT,
+  WAITING_FOR_CLIENT_APPROVAL,
+} from "@vera/shared";
+import {
+  BookmarkPlus,
+  BriefcaseBusiness,
+  FileText,
+  GraduationCap,
+  History,
+  ListChecks,
+  Loader2,
+  Lock,
+  Scale,
+  ShieldAlert,
+  SlidersHorizontal,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
@@ -117,6 +135,16 @@ export function VacancyForm({ mode, vacancy, defaults, rubric, companies, jobRol
   const weights = useWatch({ control, name: "weights" });
   const total = weightTotal(weights);
 
+  // Decision 59: a company that requires client approval blocks Save and publish (the reason is shown at once when HR
+  // picks such a company) unless this draft, with its saved company, is approved. A pending or approved draft warns
+  // that changing what the client sees takes it back; a draft that was ever sent keeps its company.
+  const approval = vacancy?.clientApproval;
+  const chosenCompany = companies.find((c) => c.companyId === companyId);
+  const approvedHere = approval?.status === CA.APPROVED && companyId === vacancy?.companyId;
+  const publishBlocked = !published && chosenCompany?.requiresClientApproval && !approvedHere ? WAITING_FOR_CLIENT_APPROVAL : null;
+  const approvalWatched = !published && (approval?.status === CA.PENDING || approval?.status === CA.APPROVED);
+  const companySent = !published && Boolean(approval?.sent);
+
   // New vacancy: cap follows slots × capMultiplier and the endorsement count follows slots until HR edits them (BR-02/03).
   useEffect(() => {
     if (mode !== "new") return;
@@ -203,9 +231,21 @@ export function VacancyForm({ mode, vacancy, defaults, rubric, companies, jobRol
           </p>
         )}
 
+        {approvalWatched && (
+          <p role="note" className="flex gap-2 rounded-xl bg-warning-soft px-4 py-3 text-body text-warning ring-1 ring-warning/15">
+            <ShieldAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            Changing what the client sees takes this vacancy back; send it again for approval.
+          </p>
+        )}
+
         <Section title="Company & position" icon={BriefcaseBusiness}>
-          <Field id="companyId" label="Company" error={error("companyId")}>
-            <select className={SELECT_CLASS} disabled={published} {...field("companyId")}>
+          <Field
+            id="companyId"
+            label="Company"
+            error={error("companyId")}
+            hint={companySent ? "Sent to this client already. Start a new vacancy for another client." : undefined}
+          >
+            <select className={SELECT_CLASS} disabled={published || companySent} {...field("companyId")}>
               <option value="">Select a company</option>
               {companies.map((c) => (
                 <option key={c.companyId} value={c.companyId}>
@@ -433,10 +473,20 @@ export function VacancyForm({ mode, vacancy, defaults, rubric, companies, jobRol
               <Button type="submit" value="save" variant="secondary" disabled={busy}>
                 Save draft
               </Button>
-              <Button type="submit" value="publish" disabled={busy || total !== 100}>
+              <Button
+                type="submit"
+                value="publish"
+                disabled={busy || total !== 100 || Boolean(publishBlocked)}
+                aria-describedby={publishBlocked ? "save-publish-blocked" : undefined}
+              >
                 {busy && <Loader2 className="animate-spin" aria-hidden="true" />}
                 Save and publish
               </Button>
+              {publishBlocked && (
+                <p id="save-publish-blocked" className="self-center text-body-sm font-medium text-warning sm:order-first sm:mr-2">
+                  {publishBlocked}
+                </p>
+              )}
             </>
           )}
         </div>

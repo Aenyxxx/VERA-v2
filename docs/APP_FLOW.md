@@ -46,12 +46,18 @@
 | `/admin/reports` | Recruitment Reports *(optional, P9.6; decision 34, Oct 20: a **preview with sample data**, no API, exports disabled; last sidebar item for HR and admin)* *(**v2, decision 57:** real data. The **Report builder** (type, From / To with This week · This month · This year, Client, Job role, Province → City, Group by, Columns, **Run report**) writes the report into the URL (`type, from, to, companyId, jobRoleId, provinceCode, cityCode, groupBy, columns`; unknown values fall back to the defaults: Endorsed, this month, by job role); tiles, the chart "Endorsed and prospect pool by job role", the table with a Total row, **Export CSV**. No saved reports, no PDF (A24); second-to-last item, before System Settings)* | Recruitment Reports |
 | `/admin/skills` | *(v2, decision 50)* Skills Bank (skills, categories, aliases, import, Review terms) | Skills Bank |
 | `/admin/settings` | Deadlines & defaults *(v2, decision 51: **System Settings**, HR and admin, last nav item: tabs Job roles and skills, Reapply rules (52); deadlines and defaults have no screen)* | System Settings | *(v2, decision 53: + tabs **Google Calendar** (`?tab=calendar`; Google's OAuth redirect lands here with `calendar=connected|error&reason=…`) and **Interview defaults** (`?tab=interview-defaults`))* *(v2, decision 55: + tabs **Email templates** (`?tab=email-templates`) and **Email log** (`?tab=email-log`; filters `status`, `from`, `to`, `vacancyId`, `q`, `page` in the URL; `&applicationId=` from the screening review sheet and the Schedule interview page shows one application))*
-| `/admin/users` | HR accounts (**admin only**) | User Management |
+| `/admin/users` | *(v2, decision 59: HR and admin)* **User Management**: one heading; the admin sees tabs **Staff accounts** (admin only, unchanged) and **Client accounts** (`?tab=clients`); HR sees only the client accounts | User Management |
 | `/admin/interviews/competency-profile` | *(v2, decision 54, p10)* **Competency profile** (HR and admin, A14): sections A/B/C with their items (rename, Add item, Remove = deactivate, Move up / Move down), Section weights (the defaults for new vacancies, total 100), Edit log; Discard changes / Save competency profile (a confirm lists every change). Replaces the planned admin-only `/admin/competencies` (never built) | Interview Assessment (a **Competency profile** button in its header, A13) |
 | `/admin/interviews/:vacancyId/:applicationId/score-sheet` | *(v2, decision 56, p11)* **Competency score sheet** (HR and admin, internal): the sheet + **Sheet contents**; **Download PDF**, **Print**, **Open evaluation**; without the admin layout (like the printable endorsement); "No evaluation yet" with **Edit ratings** only while the interview can be rated | a **Score sheet** link on the vacancy's **Ranking** rows and the evaluation page header |
 | `/admin/notifications` | All notifications | (bell in header) |
 
-Route guards: `RequireAuth` → `RequireRole(['applicant'])` / `RequireRole(['admin','hr'])` → (applicant only) `RequireProfile` (redirects to `/applicant/setup` if no profile).
+### 1.4 Client (`role = client`; v2, decision 59)
+| Route | Screen | Notes |
+|---|---|---|
+| `/client` | **Approve job vacancies** (client-approve-vacancies.pdf): tabs **Needs approval · Approved · Sent back** with counts, the list, the vacancy's client view; **Request changes** / **Approve vacancy** (each asks first) on Needs approval; read-only otherwise. `?tab=&vacancyId=`; a notice link without a tab opens the tab of the vacancy's state | sidebar: **Job Vacancies** only; no phone bottom bar; header: the company name + "Client" |
+| `/client/notifications` | All notifications (the shared page) | bell in header; a vacancy notice's title opens `/client?vacancyId=…` |
+
+Route guards: `RequireAuth` → `RequireRole(['applicant'])` / `RequireRole(['admin','hr'])` / *(decision 59)* `RequireRole(['client'])` → (applicant only) `RequireProfile` (redirects to `/applicant/setup` if no profile). A role on another role's page is sent to its own home (`homePathFor`: client → `/client`).
 
 ---
 
@@ -80,7 +86,7 @@ sequenceDiagram
 1. `supabase.auth.signInWithPassword` (or `signInWithOAuth({provider:'google'})` → `/auth/callback`).
 2. Storage chosen by **Remember me**: checked → `localStorage`; unchecked → `sessionStorage`.
 3. Web calls `GET /api/me` → `{ role, account_status, hasProfile }`.
-4. Inactive → sign out + message. `admin|hr` → `/admin`. `applicant` → `/applicant` or `/applicant/setup`.
+4. Inactive → sign out + message. `admin|hr` → `/admin`. `applicant` → `/applicant` or `/applicant/setup`. *(v2, decision 59)* `client` → `/client` (`/api/me` also returns `company: { companyId, companyName }`).
 
 ### 2.3 Forgot password
 `/forgot-password` → `auth.resetPasswordForEmail(email, { redirectTo: <origin>/reset-password })` → email link → `/reset-password` → `auth.updateUser({ password })` → `/login`.
@@ -226,6 +232,8 @@ Company List → add company (if new) → Job Vacancies → **New vacancy** (mul
 
 *v2 (decisions 47, 50, 51, 52):* **Create job vacancy** first shows a chooser (a job role template, a past posting, or Start blank; the company and slots are never filled), then the form: Company & position (with the required **Job role**), Job description, Requirements (skills picked from the **Skills Bank**), Qualifications (prescreen, with **Deployment cities**), Selection Settings, **Reapply rule** (the client's, or Override for this vacancy), Competency weights. **Save as a new template** is on new and draft vacancies. Pool matching runs automatically on publish (Phase 3; no Find matches step). *Decision 54 (Q32):* the competency weights start from the chosen template's or past posting's weights, else from the Competency profile's default section weights; the vacancy keeps its own weights afterwards.
 
+*v2, decision 59 (client approval):* for a company with **Requires client approval** (company drawer, Turn on / off), a draft is sent to the client before publishing: vacancy page → **Client approval** card → **Send for approval** (asks first) → the client approves or asks for changes on `/client` → HR's notice → (changes: edit → Send for approval again) → **Publish** (disabled with "Waiting for client approval." until approved). Editing a client-visible field of a pending or approved draft, archiving it, or turning the flag off takes it back (the client is told in VERA). Client accounts: User Management → Client accounts (HR and admin).
+
 ### 4.2 Resume screening
 ```mermaid
 flowchart LR
@@ -344,8 +352,9 @@ Hired count = slots → vacancy `filled`.
 - *Phase 3 (decision 17d):* the vacancy detail (any status but draft) has a **Pool invitations** tab: "Pool matching is running…" while the background run is going (polls every 3 s), else the last run (time in Philippine time, invited / skipped / failed); **Run pool matching again** while the vacancy is open; table of invitations (applicant, status, matching, invited, answered). The publish toast says "Vacancy published. Pool matching is running: see Pool invitations."
 - *Phase 3 (answer 15):* the screening review sheet lists svc's matching warnings (e.g. the decision-12 whole-resume fallback) as notes under Matching details.
 
-### 4.8 User Management *(Phase 4, decision 19; admin only)*
-- `/admin/users`: staff accounts (name, email, role, Active/Inactive, last sign-in); **Add HR account** (email, full name, password + confirm password; the admin shares it, VERA sends no email); **Edit** on every row, your own included (full name, new password + confirm; blank keeps the password; the email is shown, never editable; decision 22, Oct 19); **Deactivate** / **Activate** with a confirm. No Deactivate on your own row; the API also refuses deactivating the last active admin. HR never sees the nav item, and `/admin/users` sends HR home.
+### 4.8 User Management *(Phase 4, decision 19; admin only. v2, decision 59: HR and admin, see the last bullet)*
+- `/admin/users`: staff accounts (name, email, role, Active/Inactive, last sign-in); **Add HR account** (email, full name, password + confirm password; the admin shares it, VERA sends no email); **Edit** on every row, your own included (full name, new password + confirm; blank keeps the password; the email is shown, never editable; decision 22, Oct 19); **Deactivate** / **Activate** with a confirm. No Deactivate on your own row; the API also refuses deactivating the last active admin. HR never sees the nav item, and `/admin/users` sends HR home. *(Superseded by decision 59, below.)*
+- *v2, decision 59:* the nav item and `/admin/users` are open to HR and the admin. One **User Management** heading; the admin has the tabs **Staff accounts** (the page above, admin only) and **Client accounts**; HR sees only the client accounts (never the staff list or `GET /api/admin/users`). Client accounts: name / email, company, status, last sign-in; **Add client account** (company, full name, email, password + confirm; asks first; the company never changes later), **Edit** (full name / password), **Deactivate / Activate** with the staff texts.
 
 ### 4.7 Dashboard and Applicant Management *(S18)*
 - **Dashboard** (`/admin`, FR-ADM-01, read-only): 7 tiles in this order: Total applicants · For screening · For interview · For endorsement · Deployed · Applicant pool · Active vacancies (definitions in DATABASE_SCHEMA §6.5). *Decision 40-1 (Oct 25): the Waiting pool tile is no longer shown; the API still sends it and Applicant Management keeps its filter.*
@@ -468,6 +477,20 @@ stateDiagram-v2
 *Sprint (S16, decided Oct 10, 2026):* endorse and fill are made by the endorsement flow, never by HR buttons (`domain/vacancyStatus.js → SYSTEM_MOVES`): Create endorsement moves an open, closed, or endorsing vacancy to `endorsing`; the hire that reaches the slots moves an open, closed, or endorsing vacancy (HR may have reopened it) to `filled` and closes it out in the same transaction. Archive (from draft or closed) is refused while anyone is `endorsed`.
 *Decision 40-3 (Oct 25, 2026):* **filled → archived** is allowed too. The fill already closed the vacancy out, so archiving a filled vacancy changes only its status (its close-out finds nobody; Deployed applications, endorsement items, the pool and notices are untouched). The **Job Vacancies** list hides archived vacancies unless **Archived** is chosen in the status filter, and **Archive vacancies** archives several at once: a dialog lists only filled vacancies and closed ones with nobody with the client (checkboxes, **Select all**), archives each chosen one through the same single-vacancy action (one transaction each, close-out for closed ones), and shows a result per vacancy (archived, or not archived with the reason). The vacancy page keeps its single **Archive** button (now also on a filled vacancy).
 *Decision 40-5 (Oct 25, 2026):* **archived is no longer final.** **Unarchive** (HR and admin, on the archived vacancy's page, with a confirmation) returns it to the status it would have now, never `open`: `draft` if it was never published (`posted_at` is empty; it is set at the first publish and never cleared), `filled` if its Deployed (`hired`) count equals the slots, otherwise `closed` (then **Reopen** as usual). Only the vacancy's status changes: applicants the archive's close-out moved stay `not_selected` / `standby`, expired invitations stay expired, and there is no notice, pool matching or rematch. Like every vacancy action it is not written to a status history (only `application_status_history` exists; no application moves). Archive itself is unchanged.
+
+*v2, decision 59 — the client approval sub-state of a **draft*** (`job_vacancy.client_approval_status`; history in `vacancy_approval_event`). Only for a company that requires client approval; publish (`draft → open`) needs `approved`. The vacancy status machine itself is unchanged (`VACANCY_ACTIONS` pinned; the guard lives in `domain/clientApproval.js`).
+```mermaid
+stateDiagram-v2
+  [*] --> not_sent
+  not_sent --> pending: HR Send for approval
+  changes_requested --> pending: HR Send for approval (after editing)
+  pending --> approved: client Approve vacancy
+  pending --> changes_requested: client Request changes (comment 5-1000)
+  pending --> not_sent: take-back (client-visible edit, archive, flag off)
+  approved --> not_sent: take-back (client-visible edit, archive, flag off)
+  approved --> [*]: HR publishes (draft -> open)
+```
+A take-back writes exactly one `withdrawn` event (reason `edited | archived | flag_off`) and the client's notice; a `not_sent` or `changes_requested` draft writes none. Unarchive keeps `not_sent`. Published vacancies keep their state as a record.
 
 ### 5.3 Interview attempt
 `pending_confirmation` → `confirmed` → `completed` (set by **Save evaluation**, S14) | `no_show`

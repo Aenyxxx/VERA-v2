@@ -100,10 +100,13 @@ describe("Recruitment Reports (decision 57)", () => {
       expect(nav.filter((i) => i.to === "/admin/reports")).toHaveLength(1);
       expect(nav.filter((i) => i.to === "/admin/settings")).toHaveLength(1);
     }
-    // decision 50 Part A (A13): Skills Bank sits just before Reports for both; then Applicant Pool (HR) / User Management (admin)
-    for (const role of ["hr", "admin"]) expect(navFor(ADMIN_NAV, role).at(-3)).toMatchObject({ label: "Skills Bank", to: "/admin/skills" });
-    expect(navFor(ADMIN_NAV, "hr").at(-4).label).toBe("Applicant Pool");
-    expect(navFor(ADMIN_NAV, "admin").at(-4).label).toBe("User Management");
+    // decision 50 Part A (A13): Skills Bank sits just before Reports for both; then User Management (decision 59: HR and
+    // admin), then Applicant Pool
+    for (const role of ["hr", "admin"]) {
+      expect(navFor(ADMIN_NAV, role).at(-3)).toMatchObject({ label: "Skills Bank", to: "/admin/skills" });
+      expect(navFor(ADMIN_NAV, role).at(-4)).toMatchObject({ label: "User Management", to: "/admin/users" });
+      expect(navFor(ADMIN_NAV, role).at(-5).label).toBe("Applicant Pool");
+    }
 
     // the route sits under the staff guard (RequireRole STAFF_ROLES → AdminLayout), not the applicant area
     const paths = [];

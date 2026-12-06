@@ -1,10 +1,12 @@
-// Route map (APP_FLOW §1, sprint scope). Guards: RequireAuth → RequireRole → (applicant) RequireProfile.
+// Route map (APP_FLOW §1, sprint scope). Guards: RequireAuth → RequireRole → (applicant) RequireProfile. Decision 59: a
+// client account has its own branch (/client); RequireRole sends every role away from another role's pages to its home.
 // Placeholder pages say which roadmap slice builds them; each slice swaps in its real page.
 import { ROLES, STAFF_ROLES } from "@vera/shared";
 
 import { AdminLayout } from "@/layouts/AdminLayout";
 import { ApplicantLayout } from "@/layouts/ApplicantLayout";
 import { AuthLayout } from "@/layouts/AuthLayout";
+import { ClientLayout } from "@/layouts/ClientLayout";
 import AuthCallback from "@/pages/auth/AuthCallback";
 import Login from "@/pages/auth/Login";
 import SignUp from "@/pages/auth/SignUp";
@@ -37,6 +39,7 @@ import Users from "@/pages/admin/Users";
 import Vacancies from "@/pages/admin/Vacancies";
 import VacancyDetail from "@/pages/admin/VacancyDetail";
 import VacancyEdit from "@/pages/admin/VacancyEdit";
+import ApproveVacancies from "@/pages/client/ApproveVacancies";
 import ComingSoon from "@/pages/ComingSoon";
 import NotFound from "@/pages/NotFound";
 import Notifications from "@/pages/Notifications";
@@ -127,14 +130,28 @@ export const routes = [
               { path: "/admin/reports", element: <Reports /> }, // decision 57: report builder + CSV export, HR and admin
               { path: "/admin/settings", element: <Settings /> }, // decision 51 (p8): System Settings, HR and admin
               { path: "/admin/notifications", element: <Notifications /> },
-              // Phase 4 (decision 19): admin only; HR is sent to its home page like any other role mismatch.
-              { element: <RequireRole roles={[ROLES.ADMIN]} />, children: [{ path: "/admin/users", element: <Users /> }] },
+              // Phase 4 (decision 19); decision 59: HR and admin. The page shows HR only the Client accounts tab (the Staff
+              // accounts tab and its API stay admin only).
+              { path: "/admin/users", element: <Users /> },
             ],
           },
           // S16: the printable endorsement has no admin layout, so Print → Save as PDF shows only the document.
           { path: "/admin/endorsements/:vacancyId/print/:endorsementId", element: <EndorsementPrint /> },
           // Decision 56 (p11): the competency score sheet, also without the admin layout (Print shows only the sheet).
           { path: "/admin/interviews/:vacancyId/:applicationId/score-sheet", element: <ScoreSheet /> },
+        ],
+      },
+      {
+        // Decision 59: a client account (one company) sees only "Approve job vacancies" and its notifications.
+        element: <RequireRole roles={[ROLES.CLIENT]} />,
+        children: [
+          {
+            element: <ClientLayout />,
+            children: [
+              { path: "/client", element: <ApproveVacancies /> },
+              { path: "/client/notifications", element: <Notifications /> },
+            ],
+          },
         ],
       },
     ],

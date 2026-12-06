@@ -5,7 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 
 import { BottomNav } from "./BottomNav";
-import { APPLICANT_BOTTOM_NAV, APPLICANT_NAV, isNavItemActive, STAFF_BOTTOM_NAV } from "./navigation";
+import { ADMIN_NAV, APPLICANT_BOTTOM_NAV, APPLICANT_NAV, CLIENT_NAV, isNavItemActive, navFor, pageContextFor, STAFF_BOTTOM_NAV } from "./navigation";
 
 function renderAt(path, items, props = {}) {
   render(
@@ -82,6 +82,25 @@ describe("BottomNav (decision 61)", () => {
       </MemoryRouter>,
     );
     expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
+  });
+});
+
+describe("decision 59: client and User Management navigation", () => {
+  it("a client has one item, Job Vacancies (/client), active on /client only; the header context is Job Vacancies", () => {
+    expect(CLIENT_NAV.map(({ label, to }) => [label, to])).toEqual([["Job Vacancies", "/client"]]);
+    expect(isNavItemActive(CLIENT_NAV[0], { pathname: "/client", hash: "" }, CLIENT_NAV)).toBe(true);
+    expect(isNavItemActive(CLIENT_NAV[0], { pathname: "/client/notifications", hash: "" }, CLIENT_NAV)).toBe(false);
+    expect(pageContextFor("/client", CLIENT_NAV)).toBe("Job Vacancies");
+    expect(pageContextFor("/client/notifications", CLIENT_NAV)).toBe("Notifications");
+  });
+
+  it("User Management is in the staff sidebar for HR and admin; no client destination is", () => {
+    for (const role of ["hr", "admin"]) {
+      const nav = navFor(ADMIN_NAV, role);
+      expect(nav.map((i) => i.to)).toContain("/admin/users");
+      expect(nav.some((i) => i.to.startsWith("/client"))).toBe(false);
+    }
+    expect(STAFF_BOTTOM_NAV.some((i) => i.to.startsWith("/client"))).toBe(false);
   });
 });
 

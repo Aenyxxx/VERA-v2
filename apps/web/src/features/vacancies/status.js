@@ -1,5 +1,5 @@
 // Which HR actions a vacancy status allows (same rules as apps/api/src/domain/vacancyStatus.js, APP_FLOW §5.2).
-import { VACANCY_STATUS as V } from "@vera/shared";
+import { CLIENT_APPROVAL_STATUS as CA, VACANCY_STATUS as V } from "@vera/shared";
 
 export const VACANCY_ACTIONS = {
   publish: { from: [V.DRAFT], label: "Publish", done: "Vacancy published" },
@@ -15,3 +15,11 @@ export const canBulkArchive = (vacancy) =>
   vacancy.status === V.FILLED || (vacancy.status === V.CLOSED && (vacancy.withClientCount ?? 0) === 0);
 
 export const actionsFor = (status) => Object.keys(VACANCY_ACTIONS).filter((action) => VACANCY_ACTIONS[action].from.includes(status));
+
+/**
+ * Whether a draft card shows its client approval badge (decision 59): always while the company requires approval;
+ * otherwise only a state other than "not sent" (e.g. changes requested, kept after the company stopped requiring it).
+ */
+export const showsApprovalBadge = (vacancy) =>
+  vacancy.status === V.DRAFT &&
+  (Boolean(vacancy.requiresClientApproval) || (vacancy.clientApprovalStatus ?? CA.NOT_SENT) !== CA.NOT_SENT);

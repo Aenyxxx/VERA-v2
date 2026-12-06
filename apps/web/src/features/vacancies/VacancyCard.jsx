@@ -4,6 +4,8 @@ import { Link } from "react-router-dom";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { CompanyAvatar } from "@/features/companies/CompanyAvatar";
 
+import { showsApprovalBadge } from "./status";
+
 /** HR vacancy card (DESIGN.md: company identity, job title, needed/remaining slots; FR-VAC-05 stage counts; design 06). */
 export function VacancyCard({ vacancy }) {
   const { counts } = vacancy;
@@ -24,6 +26,10 @@ export function VacancyCard({ vacancy }) {
           aria-hidden="true"
         />
       </div>
+
+      {showsApprovalBadge(vacancy) && (
+        <StatusBadge kind="clientApproval" value={vacancy.clientApprovalStatus} className="self-start" />
+      )}
 
       <p className="flex items-center gap-3 text-body text-heading">
         <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary-soft text-primary" aria-hidden="true">

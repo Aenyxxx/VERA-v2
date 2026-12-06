@@ -51,6 +51,23 @@ export const useCreateVacancy = () => useVacancyMutation((payload) => api.post("
 
 export const useUpdateVacancy = (id) => useVacancyMutation((payload) => api.patch(`/admin/vacancies/${id}`, payload));
 
+/**
+ * POST /api/admin/vacancies/:id/send-for-approval → the vacancy (decision 59). Like every vacancy change it puts the new
+ * detail in the cache and refreshes the vacancy lists; it also refreshes the companies (["companies"], written out:
+ * features/companies/api imports this module).
+ */
+export function useSendForApproval(id) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.post(`/admin/vacancies/${id}/send-for-approval`),
+    onSuccess: (vacancy) => queryClient.setQueryData(vacancyKey(vacancy.vacancyId), vacancy),
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: vacanciesKey });
+      queryClient.invalidateQueries({ queryKey: ["companies"] });
+    },
+  });
+}
+
 const TO_NOT_SELECTED_IN_INTERVIEW = [APPLICATION_STATUS.INTERVIEW_SCHEDULED, APPLICATION_STATUS.INTERVIEW_CONFIRMED];
 const TO_STANDBY = [APPLICATION_STATUS.PASSED, APPLICATION_STATUS.PASSED_AWAITING_CONFIRMATION, APPLICATION_STATUS.FOR_ENDORSEMENT];
 

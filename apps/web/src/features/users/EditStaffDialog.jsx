@@ -14,7 +14,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
-import { useUpdateStaff } from "./api";
+import { useUpdateClientAccount, useUpdateStaff } from "./api";
 import { editStaffSchema } from "./schemas";
 
 /**
@@ -22,9 +22,12 @@ import { editStaffSchema } from "./schemas";
  * no longer repeated in the description). A blank password keeps the current one. Only the changed fields are sent.
  * Decision 40-1: each password field has a show / hide button. Decision 49: Save changes asks first, naming what
  * changes ("Nothing to change." still shows without a confirm). The parent remounts the dialog (key) each time.
+ * Decision 59: kind "client" edits a client account the same way (PATCH /api/admin/client-accounts/:id).
  */
-export function EditStaffDialog({ account, onOpenChange }) {
-  const update = useUpdateStaff();
+export function EditStaffDialog({ account, onOpenChange, kind = "staff" }) {
+  const updateStaff = useUpdateStaff();
+  const updateClient = useUpdateClientAccount();
+  const update = kind === "client" ? updateClient : updateStaff;
   const [nothingChanged, setNothingChanged] = useState(false);
   const {
     register,
@@ -78,7 +81,9 @@ export function EditStaffDialog({ account, onOpenChange }) {
         <form noValidate onSubmit={handleSubmit(submit)} className="flex flex-col gap-5">
           <DialogHeader>
             <DialogTitle>Edit {name}</DialogTitle>
-            <DialogDescription>Share a new password with the staff member.</DialogDescription>
+            <DialogDescription>
+              {kind === "client" ? "Share a new password with the client." : "Share a new password with the staff member."}
+            </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="fullName">Full name</Label>

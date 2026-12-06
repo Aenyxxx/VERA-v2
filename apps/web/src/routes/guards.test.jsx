@@ -92,6 +92,37 @@ describe("route guards", () => {
     await waitFor(() => expect(auth.signOut).toHaveBeenCalled());
   });
 
+  // Decision 59: a client account (TC-195 onward).
+  it("sends a client from / to /client, and the page renders (no redirect loop)", async () => {
+    signedInAs({ role: "client", hasProfile: false, company: { companyId: "co-1", companyName: "Kabayan Mart" } });
+    const router = renderAt("/");
+    expect(await screen.findByRole("heading", { name: "Approve job vacancies", level: 1 })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/client");
+  });
+
+  for (const path of ["/admin", "/admin/users", "/admin/vacancies/v1", "/applicant", "/applicant/jobs", "/applicant/setup"]) {
+    it(`sends a client away from ${path} to /client`, async () => {
+      signedInAs({ role: "client", hasProfile: false, company: { companyId: "co-1", companyName: "Kabayan Mart" } });
+      const router = renderAt(path);
+      await waitFor(() => expect(router.state.location.pathname).toBe("/client"));
+      expect(await screen.findByRole("heading", { name: "Approve job vacancies" })).toBeInTheDocument();
+      // no staff or applicant data was asked for
+      const paths = [...api.get.mock.calls, ...api.list.mock.calls].map(([p]) => p);
+      expect(paths.filter((p) => p.startsWith("/admin") || p.startsWith("/applicant"))).toEqual([]);
+    });
+  }
+
+  for (const [role, hasProfile, home] of [["hr", false, "/admin"], ["admin", false, "/admin"], ["applicant", true, "/applicant"]]) {
+    for (const path of ["/client", "/client/notifications"]) {
+      it(`sends ${role} away from ${path} to ${home}`, async () => {
+        signedInAs({ role, hasProfile });
+        const router = renderAt(path);
+        await waitFor(() => expect(router.state.location.pathname).toBe(home));
+        expect(api.list.mock.calls.map(([p]) => p).filter((p) => p.startsWith("/client"))).toEqual([]);
+      });
+    }
+  }
+
   it("shows the staff navigation inside the admin shell", async () => {
     signedInAs({ role: "hr", hasProfile: false, fullName: "Hannah Reyes" });
     renderAt("/admin/companies");

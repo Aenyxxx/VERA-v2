@@ -9,6 +9,9 @@ describe("homePathFor", () => {
     [{ role: "hr", hasProfile: false }, "/admin"],
     [{ role: "applicant", hasProfile: true }, "/applicant"],
     [{ role: "applicant", hasProfile: false }, "/applicant/setup"],
+    [{ role: "client", hasProfile: false, company: { companyId: "co-1", companyName: "Kabayan Mart" } }, "/client"], // decision 59
+    [{ role: "client", hasProfile: false, company: null }, "/client"], // decision 59: a client without its company row too
+    [{ role: "someone", hasProfile: false }, "/login"], // an unknown role still goes to /login
   ])("%o → %s", (me, path) => {
     expect(homePathFor(me)).toBe(path);
   });

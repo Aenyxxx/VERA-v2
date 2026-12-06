@@ -33,14 +33,15 @@ Client companies ask the agency for workers. HR records each request as a **job 
 
 Applicants who do not get through are kept in the **Applicant Pool** and are invited again when a new job fits them.
 
-### 1.2 The three roles
+### 1.2 The four roles (v2, decision 59 adds Client)
 | Role | Who | Signs in to | Main job |
 |---|---|---|---|
 | **Admin** | System administrator | the staff area (`/admin`) | Everything HR can do, plus **User Management** (create, edit, activate, deactivate staff accounts) |
 | **HR** | Agency recruitment staff | the staff area (`/admin`) | Companies, vacancies, screening, interviews, evaluation, ranking, endorsement, outcomes |
 | **Applicant** | Job seekers | the applicant area (`/applicant`) | Profile, resume and documents, applying, answering requests, offers, and invitations |
+| **Client** (v2, decision 59) | A client company's contact, one company per account | the client page (`/client`) | **Approve job vacancies**: approve a vacancy the agency prepared, or ask for changes with a comment |
 
-Client companies are **not** users. HR records what the client says (final interview time, hired / not hired).
+~~Client companies are **not** users.~~ *(Superseded by decision 59.)* A client company can have **client accounts**, made by HR or the Admin in **User Management → Client accounts**. A client signs in only to approve its company's job vacancies before they are published (§4.24). Everything else the client says (final interview time, hired / not hired) is still recorded by HR.
 
 ### 1.3 Signing in
 - **Log in** page: **Email address**, **Password**, **Remember me**, then **Log in**.
@@ -64,6 +65,7 @@ Client companies are **not** users. HR records what the client says (final inter
   - **Older profiles** (made before v2) show **"Complete your address"** on My Profile. Apply is refused with "Complete your address on My Profile (province, city or municipality, barangay and ZIP code) before applying." until the address is saved.
 - **HR accounts** are created only by the Admin (**User Management → Add HR account**); HR cannot sign up. VERA sends no email: the admin gives the password to the HR staff member.
 - An account that the admin deactivated cannot sign in. An **applicant** account that HR or the admin deactivated from **Applicant Management** cannot sign in either (decision 39-4; before Oct 25 this was on the Applicant Pool, decision 37D).
+- **Client accounts** (v2, decision 59) are created only by HR or the Admin (**User Management → Client accounts → Add client account**); clients cannot sign up. VERA sends no email: HR gives the password to the client. A client lands on **Approve job vacancies**; any other page sends them back there, and a client link opened by staff or an applicant sends them to their own home page.
 - **Log out**: the account menu in the header or the bottom of the sidebar (both **Log out**; on a phone, in the menu drawer). VERA asks first (decision 39-5): **Log out?** "You will need to sign in again to use VERA." Press **Log out** to sign out, or **Cancel** (or Escape) to stay signed in.
 - **Every form that sends something asks first** (decision 49, v2): a short "…?" dialog names what happens.
   - **Cancel** (or Escape) sends nothing and keeps what you typed.
@@ -81,7 +83,9 @@ Client companies are **not** users. HR records what the client says (final inter
 | Which prescreen condition they failed | **Yes** (the notice names it, e.g. "Height must be at least 150 cm.") | Yes | Yes |
 | Age and gender requirements of a job | Not on the job page (RA 10911); only if they fail them | Yes | Yes |
 | Other applicants | Never | Yes | Yes |
-| User Management | No | No (HR is sent back to the Dashboard) | Yes |
+| User Management | No | *(v2, decision 59)* **Client accounts** only (never the staff accounts) | Yes (Staff accounts and Client accounts) |
+
+*v2, decision 59 — the **Client** role sees only its own company's job vacancies that the agency sent for approval, and only what it approves: title, employment type, location, slots, description, key responsibilities, required skills, experience, age, gender, education and height. Never applicants, scores, interviews, the applicant pool, the agency's settings (cap, threshold, passing score, weights, reapply rule) or other companies.*
 
 ---
 
@@ -125,11 +129,20 @@ Pop-ups on **My Profile**:
 | **Recruitment Reports** (HR and Admin; just before System Settings; v2, decision 57) | **Real data** (§4.22): tiles **Endorsed applicants** (the date range), **Prospect pool** (Active in talent pool), **Deployed** (N% of endorsed), **Avg final score** (Endorsed only); the chart **Endorsed and prospect pool by job role**; the report table with a **Total** row | **Report builder**: Report type, **From** / **To** (or **This week** / **This month** / **This year**), Client, Job role, Province → City / Municipality, Group by, Columns → **Run report**; **Export CSV** |
 | **System Settings** (v2, decision 51; HR and Admin; the last menu item) | Tabs **Job roles and skills** and *(v2, decision 52)* **Reapply rules** (the default rule, then each client: Reapply after, Applies to, Early reapply; **Edit rule**, see §4.5). **Job roles and skills**: the **Job roles** card (job role, templates and vacancies using it, status), the **Vacancy templates** card (template, job role, skills, **Used**, status; search) and **Manage skills in the Skills Bank**. *(v2, decision 53)* **Google Calendar** (the agency account, options, **Send test invite**, the invite preview) and **Interview defaults** (default duration and reminders), see §4.9a. *(v2, decision 55)* **Email templates** and **Email log**, see §4.21 | **Job roles:** type a name → **Add job role** (asks first; names are unique ignoring case); **Rename**; **Deactivate** / **Activate** (a deactivated role is not offered for new vacancies or templates; the ones that use it keep it; there is no delete). **Templates:** **Add template** / **Edit** → job role, template name, description, key responsibilities, experience requirement, minimum education, competency weights A / B / C (must total 100%), skills from the bank → **Add template** / **Save template** (asks first); **Deactivate** / **Activate**. A template never holds a company, slots or a status |
 | **Notifications** (bell) | Staff notices (see §6) | **Mark all as read** |
+| **User Management** (v2, decision 59: HR too) | HR sees only **Client accounts**: name and email, company, **Active** / **Inactive**, last sign-in | **Add client account** (Company, Full name, Email, **Password**, **Confirm password**; asks first), **Edit** (full name, new password), **Deactivate** / **Activate** |
+| Company drawer → **Client approval** (v2, decision 59) | **Requires client approval: On / Off**, the number of active client accounts, **Manage client accounts** | **Turn on** / **Turn off** (each asks first; §4.24) |
+| Vacancy detail → **Client approval** card (v2, decision 59) | Not sent to the client / Waiting for the client / Approved by the client / Changes requested; the latest client comment; the history | **Send for approval** (asks first) |
+
+### 2.2a Client (v2, decision 59)
+| Menu / page | What it shows | Actions |
+|---|---|---|
+| **Job Vacancies** → **Approve job vacancies** (the only menu item; no bottom bar on phones) | Tabs **Needs approval · n**, **Approved · n**, **Sent back · n**; the list (title, "location · N slots", "Sent {date}"); the chosen vacancy: job description, key responsibilities, required skills, experience, qualifications (age, gender, education, height) | On Needs approval: **Request changes**, **Approve vacancy** (each asks first). On phones: the list first, then the vacancy with **Back to list** |
+| **Notifications** (bell; header shows the company name and "Client") | "Vacancy to approve: {job}", "Vacancy taken back: {job}" | the title opens the vacancy; **Mark all as read** |
 
 ### 2.3 Admin only
 | Menu / page | What it shows | Actions |
 |---|---|---|
-| **User Management** | Staff accounts: name and email (your row says "(you)"), role, **Active** / **Inactive**, last sign-in | **Add HR account** (Email, Full name, **Password**, **Confirm password** → **Create HR account**); **Edit** on every row (Full name, **New password**, **Confirm new password**; blank keeps the password; the email is shown, never editable → **Save changes**); **Deactivate** / **Activate** (not on your own row) |
+| **User Management** → **Staff accounts** tab (v2, decision 59: the admin also has the **Client accounts** tab, as HR) | Staff accounts: name and email (your row says "(you)"), role, **Active** / **Inactive**, last sign-in | **Add HR account** (Email, Full name, **Password**, **Confirm password** → **Create HR account**); **Edit** on every row (Full name, **New password**, **Confirm new password**; blank keeps the password; the email is shown, never editable → **Save changes**); **Deactivate** / **Activate** (not on your own row) |
 
 ---
 
@@ -423,8 +436,8 @@ The applicant never sees the rule, the date or the reason: the jobs simply reapp
 3. **Then:** the applicant's resume (the one matched and verified for this application).
 4. **Never on the cover:** section scores, section weights, the formula, the rating legend, matching score, final score, rank, status, notes, other applicants, or the client company. The client does not see how scores are computed.
 
-### 4.17 User Management (Admin)
-1. Only the Admin sees **User Management**; HR opening the page is sent to the Dashboard.
+### 4.17 User Management (Admin; v2, decision 59: HR sees the Client accounts)
+1. Only the Admin sees the **Staff accounts** (the tab under the **User Management** heading). *(v2, decision 59: HR now opens User Management too, but sees only the client accounts, never the staff list; client accounts are in §4.24.)*
 2. **Add HR account**: Email, Full name, **Password** + **Confirm password** (must match; at least 8 characters with a letter and a number). The account can sign in immediately; VERA sends no email. Admin accounts are not created here.
 3. **Edit** (every staff row, including your own): full name and/or a new password (+ confirm). The **email never changes** (it is not a field of the dialog). A blank password keeps the current one. VERA never stores passwords; the **eye** button next to each password field (decision 40-1, also in **Add HR account**) shows what you typed, and **Hide password** hides it again.
 4. **Deactivate** / **Activate**: deactivation also blocks sign-in at the login service. **Nobody can deactivate their own account**, and the **last active admin** cannot be deactivated ("Keep at least one active admin.").
@@ -526,6 +539,21 @@ Response deadline 3 days · max 2 reschedule requests · default matching thresh
 6. **Phones:** tap a stage chip to see its cards, tap a card, then choose from **Move to…** (only the moves allowed now, or the reason when there is none).
 7. Not on the board: Board settings, Undo after a move was sent.
 
+### 4.24 Client approval of vacancies (HR, Admin and Client; v2, decision 59)
+1. **Client accounts** (User Management → **Client accounts**, HR and Admin): **Add client account** asks for the **Company**, **Full name**, **Email**, **Password** and **Confirm password**, then asks first ("Create the client account for …?"). The account can sign in at once; VERA sends no email, so give the password to the client. One company per account, for good: to move a client to another company, deactivate the account and add a new one. **Edit** changes the full name or the password (never the email or the company). **Deactivate** / **Activate** work as for staff.
+2. **Requires client approval** (Company List → **View** → **Client approval**): **Turn on** asks first: "Vacancies of {company} must be approved by the client before they are published. Published vacancies are not affected." **Turn off** asks first: "Vacancies waiting for or approved by the client are taken back; the client is told in VERA." The message after it says how many were taken back ("Client approval turned off.", "… 1 vacancy taken back.", "… N vacancies taken back."). The Company List shows **Required** in its **Client approval** column.
+3. **Send for approval** (vacancy page → **Client approval** card): for a draft of such a company that is not sent yet or was sent back. It asks first ("Send {job} to {company} for approval?") and needs at least one **active** client account of the company ("… has no active client account yet. Add one in User Management."). Every active client account of the company gets "Vacancy to approve: {job}".
+4. **The client** (Approve job vacancies): picks a vacancy under **Needs approval**, reads it, then either **Approve vacancy** (a comment is optional) or **Request changes** (a comment of 5–1000 characters is required: "Tell the agency what to change"). Both ask first. HR gets "Client approved: {job}" or "Changes requested: {job}" with the comment. **Approved** and **Sent back** are read-only and show the decision date and the client's comment.
+5. **Publishing:** for a company that requires client approval, **Publish** and **Save and publish** are disabled with "Waiting for client approval." until the client approved the vacancy. After the approval HR publishes as usual (pool matching starts on publish). Job vacancy cards show the draft's badge (**Not sent to the client** only for a company that requires approval; **Waiting for the client**, **Approved by the client**, **Changes requested**).
+6. **Sent back:** edit the draft, then **Send for approval** again.
+7. **Taken back** (the vacancy goes back to "not sent", one history line, and the client gets "Vacancy taken back: {job}"): a pending or approved draft is taken back when HR changes something the client sees (job title, employment type, deployment location or cities, slots, job description, key responsibilities, required skills or their order, experience, age, gender, education, height), archives it, or turns the company's flag off. Changing only internal settings (job role, application cap, endorsement count, matching threshold, passing score, section weights, reapply rule) keeps the approval. The form warns: "Changing what the client sees takes this vacancy back; send it again for approval." A vacancy that was ever sent keeps its company ("Sent to this client already. Start a new vacancy for another client.").
+8. **History:** the card lists every round, newest first ("Sent to the client", "Approved by the client", "Changes requested: …", "Taken back (edited / archived / client approval turned off)"), with the date and who did it. Nothing in it can be edited or deleted.
+9. **Known limitations** (not built):
+   - There is **no manual take-back button**: to take a vacancy back, edit a client-visible field, archive the draft, or turn the company's flag off.
+   - **Client-account and flag changes are not in `audit_log`** (like staff accounts); the vacancy approval history is the record of each round.
+   - **Reopen is not guarded:** a closed vacancy can be reopened without a new approval (it was published before).
+   - The client gets **in-app notices only** (no email).
+
 ## 5. Scoring in plain words
 
 ### 5.1 Matching score (0–100)
@@ -615,6 +643,14 @@ All notices are in-app (bell and **Recent notifications**). *(v2, decision 55 co
 | Rematch offer sent / accepted / declined | Rematch offer: {applicant} / Rematch accepted: {applicant} / Rematch declined: {applicant} |
 | Job invitation accepted / declined | Invitation accepted: {applicant} / Invitation declined: {applicant} |
 | Pool matching finished | Pool matching finished: {job} (invited, skipped, failed) |
+| The client approved a vacancy (v2, decision 59) | Client approved: {job} (with the client's comment, if any; the title opens the vacancy) |
+| The client asked for changes (v2, decision 59) | Changes requested: {job} ("{company} asked for changes to {job}: {comment}") |
+
+### 6.3 To the client (v2, decision 59; in VERA only, no email)
+| Event | Title |
+|---|---|
+| HR sent a vacancy for approval | Vacancy to approve: {job} (the title opens it on the right tab) |
+| HR took a vacancy back (edit, archive, or client approval turned off) | Vacancy taken back: {job} |
 
 No notice is sent when an applicant **passes** the evaluation (they hear only when HR clicks **Notify**), and there are no interview reminders.
 
@@ -663,7 +699,10 @@ No notice is sent when an applicant **passes** the evaluation (they hear only wh
 | "Record the client's decision for every endorsed applicant before archiving this vacancy." | Archive is refused while anyone is with the client. |
 | "This applicant's application changed meanwhile. Refresh the page." | **Deactivate** on Applicant Management: the applicant's application moved (or they applied) while the dialog was open. Refresh and try again (decision 39-4; the old pool message "This applicant has an ongoing or hired application" is gone). |
 | "Keep at least one active admin." / "You cannot deactivate your own account." | User Management safety rules (§4.17). |
-| "An account with this email already exists." | Use a different email for the new HR account. |
+| "An account with this email already exists." | Use a different email for the new HR account (or client account, decision 59). |
+| "Waiting for client approval." | (v2, decision 59) The company requires client approval and the client has not approved this draft yet: **Send for approval**, wait for the client, then publish (§4.24). |
+| "This vacancy is no longer waiting for your approval." | (Client) The agency took it back or changed it meanwhile; the list refreshes. |
+| "This client account is not linked to a company. Contact the agency." | (Client) The account was only half made; see §7.6. |
 | "… was changed by someone else. Refresh and try again." / "… Refresh the page." | Two people acted at the same time; refresh and look again. |
 
 ### 7.2 The matching service (svc) is down
@@ -679,6 +718,11 @@ Possible reasons: no other vacancy is **open**; the client's reapply rule blocks
 
 ### 7.5 Pool matching invited nobody
 Possible reasons: nobody in the pool is free (all have an ongoing or hired application, or a pending offer/invitation); they fail the prescreen; their matching is below the threshold; they were already invited to or applied for this vacancy; the client's reapply rule blocks them; they did not opt in to the talent pool (v2, A8); their city is outside the job's deployment cities (v2, decision 47); or their account is **Inactive** (Applicant Pool, decision 37D). The **Pool invitations** tab shows invited / skipped / failed; reopening a vacancy does not run it again.
+
+### 7.6 A client account that was only half made (v2, decision 59)
+**Add client account** first creates the sign-in in Supabase Auth, then the VERA rows (the account and its company link) in one step. If that VERA step fails, VERA deletes the sign-in again and shows an error (try again). If that delete **also** fails, the API log has `CLIENT_ACCOUNT_ORPHAN` with the user's id only (never the email), and the address cannot be used again yet ("An account with this email already exists."):
+- The half-made account is harmless: it has no company link, so every client page answers "This client account is not linked to a company. Contact the agency." and it is not listed under Client accounts.
+- **Recovery (owner):** Supabase dashboard → **Authentication → Users** → find the user by that id → **Delete user** (the VERA account row is removed with it). Then add the client account again.
 
 ---
 

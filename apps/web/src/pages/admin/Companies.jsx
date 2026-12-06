@@ -4,6 +4,8 @@ import { useNavigate, useParams } from "react-router-dom";
 
 import { DataTable } from "@/components/shared/DataTable";
 import { PageHeader } from "@/components/shared/PageHeader";
+import { TONE_CLASSES } from "@/components/shared/tones";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useCompanies } from "@/features/companies/api";
@@ -52,6 +54,20 @@ export default function Companies() {
       header: "Email",
       accessorFn: (row) => row.contactEmail,
       cell: ({ row }) => <span className="text-muted-foreground">{row.original.contactEmail}</span>,
+    },
+    {
+      // decision 59: the company's vacancies need its client's approval before they are published
+      id: "clientApproval",
+      header: "Client approval",
+      accessorFn: (row) => (row.requiresClientApproval ? 1 : 0),
+      cell: ({ row }) =>
+        row.original.requiresClientApproval ? (
+          <Badge className={TONE_CLASSES.info}>Required</Badge>
+        ) : (
+          <span className="text-muted-foreground">
+            —<span className="sr-only">Not required</span>
+          </span>
+        ),
     },
     {
       id: "vacancies",

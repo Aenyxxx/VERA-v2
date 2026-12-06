@@ -27,6 +27,7 @@ One full flow with **new** companies, vacancies and resumes, then short extra de
 | Applicant **B** | main flow → **not hired** → automatic rematch → accept | throwaway, profile confirmed beforehand (Experienced resume, height ≥ 150 cm) |
 | Applicant **C** | prescreen failure → pool → job invitation; resume replacement | throwaway, profile confirmed beforehand with **height 145 cm** |
 | Applicant **D** | resume rejected (remarks) → dropped | throwaway, profile confirmed beforehand |
+| **Client** *(v2, decision 59)* | approves a vacancy before it is published (Extra H) | made by HR in User Management → Client accounts (Extra H, step 1); no client seed exists, and no password is written in any document |
 
 Use cashier / store-crew style resumes for A, B, D so they pass the matching threshold. Sign-up by email is not part of the run (the confirmation mail can be slow); mention it instead.
 
@@ -129,7 +130,7 @@ Panel sees: the weights must total 100 before Publish; after publishing, matchin
 - Point to the rule: an application already sent keeps the resume it was sent with (HR's review sheet still shows that one); new applications use the new resume.
 
 ### Extra D — User Management (Admin)
-- Admin → **User Management** (HR does not have this menu) → **Add HR account** (email, name, temporary password) → the new HR can sign in.
+- Admin → **User Management** (v2, decision 59: HR has this menu too, but sees only **Client accounts**; the admin's **Staff accounts** tab is this demo) → **Add HR account** (email, name, temporary password) → the new HR can sign in.
 - **Deactivate** → that HR is signed out on the next request and cannot sign in; the admin cannot deactivate themselves or the last active admin. **Activate** again, or leave it inactive and delete it after the defense.
 
 ### Extra E — Dashboard
@@ -141,6 +142,15 @@ Panel sees: the weights must total 100 before Publish; after publishing, matchin
 
 ### Extra G — Archive vacancies (decision 40-3; do it last, archiving cannot be undone)
 - HR → **Job Vacancies** → **Archive vacancies**: only **filled** vacancies and **closed** ones with nobody with the client are listed. Tick one (or **Select all**) → **Archive N vacancies** → each one shows **Archived** (a closed one with its close-out counts) or **Not archived** with the reason. The archived vacancies leave the list; choose **Archived** in the status filter to show them. A filled vacancy only changes its status: its Deployed applicants stay in Endorsement Management.
+
+### Extra H — Demo client setup and client approval (v2, decision 59)
+*Before:* migrations `20261206015000` then `20261206016000` applied and checked (DATABASE_SCHEMA §7). `seed:demo` never creates or publishes a vacancy of a company that requires client approval, so do these steps by hand, in this order:
+1. HR → **User Management** → **Client accounts** → **Add client account**: the demo company, the client's full name and email, a password you choose and type twice (say it aloud only if the panel asks; it is not written anywhere) → confirm.
+2. HR → **Company List** → that company → **View** → **Client approval** → **Turn on** → confirm. The list shows **Required**.
+3. HR → **Job Vacancies** → **Create job vacancy** for that company → **Save draft** (Save and publish is disabled: "Waiting for client approval.") → the vacancy page → **Client approval** → **Send for approval** → confirm.
+4. Sign in as the client (its own browser window): the page **Approve job vacancies** with the vacancy under **Needs approval**; show that any other URL returns here. **Request changes** with a comment, or **Approve vacancy**.
+5. Back as HR: the notice; after Request changes, edit and **Send for approval** again, then approve as the client; then **Publish** (pool matching starts as usual).
+- Optional: edit the approved draft's job title before publishing → it is taken back ("Taken back (edited)") and the client is told.
 
 ---
 

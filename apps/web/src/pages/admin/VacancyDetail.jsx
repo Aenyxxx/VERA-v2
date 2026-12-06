@@ -13,6 +13,7 @@ import { PoolInvitationsTab } from "@/features/invitations/PoolInvitationsTab";
 import { RankingTab } from "@/features/ranking/RankingTab";
 import { ruleSummary } from "@/features/reapply/summary";
 import { useVacancy } from "@/features/vacancies/api";
+import { ClientApprovalCard } from "@/features/vacancies/ClientApprovalCard";
 import { SkillList } from "@/features/vacancies/SkillPicker";
 import { VacancyStatusActions } from "@/features/vacancies/VacancyStatusActions";
 import { formatDateTime } from "@/lib/format";
@@ -202,6 +203,8 @@ export default function VacancyDetail() {
           <VacancyStatusActions vacancy={v} />
         </div>
       </div>
+
+      <ClientApprovalCard vacancy={v} />
 
       <Tabs defaultValue="details">
         <TabsList aria-label="Vacancy sections">

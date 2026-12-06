@@ -1,4 +1,4 @@
-import { ROLE_LABELS, STAFF_ROLES } from "@vera/shared";
+import { ROLE_LABELS, ROLES, STAFF_ROLES } from "@vera/shared";
 import { Bell, ChevronDown, LogOut, Menu } from "lucide-react";
 import { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
@@ -24,6 +24,7 @@ import { pageContextFor } from "./navigation";
  * (docs/UI_REDESIGN.md §3).
  * The bell shows the real unread count only when it is above 0 (S11); a fake count is never shown.
  * Decision 39-5: the account menu's Log out opens a confirmation first.
+ * Decision 59 (mockup): a client account shows its company name and "Client"; its bell opens /client/notifications.
  */
 export function Header({ items, onMenuClick }) {
   const { pathname } = useLocation();
@@ -31,8 +32,10 @@ export function Header({ items, onMenuClick }) {
   const [confirmingLogout, setConfirmingLogout] = useState(false);
 
   const isStaff = STAFF_ROLES.includes(me?.role);
-  const name = me?.fullName || me?.email || ""; // applicants: name from the profile once confirmed
-  const notificationsPath = isStaff ? "/admin/notifications" : "/applicant/notifications";
+  const isClient = me?.role === ROLES.CLIENT;
+  // applicants: name from the profile once confirmed; a client: its company (decision 59, the account's own name if none)
+  const name = (isClient && me?.company?.companyName) || me?.fullName || me?.email || "";
+  const notificationsPath = isStaff ? "/admin/notifications" : isClient ? "/client/notifications" : "/applicant/notifications";
   const unread = useNotifications(5).data?.meta.unreadCount ?? 0; // same query as the dashboard card
 
   return (
