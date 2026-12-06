@@ -417,3 +417,51 @@ describe("notification templates", () => {
     expect(params.slice(0, 2)).toEqual([["admin", "hr"], "active"]);
   });
 });
+
+// Decision 59: client approval notices. Client notices go to the company's active client accounts, in-app only;
+// staff notices to active HR + admin. The client notices never name the agency or any company.
+describe("decision 59 notices", () => {
+  it("the 4 texts", () => {
+    expect(messageFor("client_vacancy_sent", { jobTitle: "Cashier" })).toEqual({
+      title: "Vacancy to approve: Cashier",
+      message: "The agency prepared Cashier for you. Check it, then approve it or ask for changes.",
+    });
+    expect(messageFor("client_vacancy_withdrawn", { jobTitle: "Cashier" })).toEqual({
+      title: "Vacancy taken back: Cashier",
+      message: "The agency took back Cashier. It is no longer waiting for you.",
+    });
+    expect(messageFor("hr_vacancy_approved", { jobTitle: "Cashier", companyName: "Kabayan Mart", comment: null })).toEqual({
+      title: "Client approved: Cashier",
+      message: "Kabayan Mart approved Cashier. You can publish it now.",
+    });
+    const long = "x".repeat(1000);
+    expect(messageFor("hr_vacancy_changes_requested", { jobTitle: "Cashier", companyName: "Kabayan Mart", comment: long })).toEqual({
+      title: "Changes requested: Cashier",
+      message: `Kabayan Mart asked for changes to Cashier: ${long}`, // a 1,000-character comment is carried whole
+    });
+    for (const type of ["client_vacancy_sent", "client_vacancy_withdrawn"]) {
+      expect(JSON.stringify(messageFor(type, { jobTitle: "Cashier" }))).not.toMatch(/Confiable|Manpower|Kabayan|applicant/i);
+    }
+  });
+
+  it("notifyCompanyClients: one row per ACTIVE client account of THAT company, never emailed", async () => {
+    const { notifyCompanyClients } = await import("../src/domain/notify.js");
+    const client = { query: vi.fn().mockResolvedValue({ rowCount: 2 }) };
+    await notifyCompanyClients(client, { companyId: "c1", type: "client_vacancy_sent", vars: { jobTitle: "Cashier" }, linkPath: "/client?vacancyId=v1" });
+    const [sql, params] = client.query.mock.calls[0];
+    const s = sql.replace(/\s+/g, " ");
+    expect(s).toContain("insert into public.notification (user_account_id, notification_type, title, message, link_path)");
+    expect(s).toContain("where cu.company_id = $1 and u.role = $2::public.user_role and u.account_status = $3");
+    expect(s).not.toContain("email_status"); // the column default not_required: no email to clients
+    expect(params).toEqual([
+      "c1", "client", "active", "client_vacancy_sent", "Vacancy to approve: Cashier",
+      "The agency prepared Cashier for you. Check it, then approve it or ask for changes.", "/client?vacancyId=v1",
+    ]);
+  });
+
+  it("the client types are not applicant email types (no email_template row, never queued)", () => {
+    for (const type of ["client_vacancy_sent", "client_vacancy_withdrawn", "hr_vacancy_approved", "hr_vacancy_changes_requested"]) {
+      expect(APPLICANT_EMAIL_TYPES).not.toContain(type);
+    }
+  });
+});

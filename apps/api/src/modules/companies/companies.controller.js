@@ -1,4 +1,4 @@
-import { createCompany, editCompany, getCompany, searchCompanies } from "./companies.service.js";
+import { createCompany, editCompany, getCompany, searchCompanies, setClientApproval } from "./companies.service.js";
 
 // GET /api/admin/companies?search=&page=&pageSize=
 export async function list(req, res) {
@@ -18,4 +18,9 @@ export async function create(req, res) {
 // PATCH /api/admin/companies/:id
 export async function update(req, res) {
   res.json({ data: await editCompany(req.valid.params.id, req.valid.body) });
+}
+
+// PATCH /api/admin/companies/:id/client-approval { requiresClientApproval } (decision 59)
+export async function clientApproval(req, res) {
+  res.json({ data: await setClientApproval(req.valid.params.id, req.valid.body.requiresClientApproval, req.auth.userId) });
 }

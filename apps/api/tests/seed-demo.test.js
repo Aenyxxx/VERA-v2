@@ -30,7 +30,8 @@ const skillId = (n) => `66666666-6666-4666-8666-${String(n).padStart(12, "0")}`;
 const ROLE_IDS = { cashier: "44444444-4444-4444-8444-444444444441", "store crew": "44444444-4444-4444-8444-444444444442" };
 
 /** existingCompanies / existingVacancies / existingSkills / existingRoles: lower-case names already in the database. */
-function fakeClient({ existingCompanies = [], existingVacancies = [], existingSkills = [], existingCategory = false, existingRoles = [] } = {}) {
+// approvalCompanies (decision 59): lower-case names of existing companies with requires_client_approval = true.
+function fakeClient({ existingCompanies = [], existingVacancies = [], existingSkills = [], existingCategory = false, existingRoles = [], approvalCompanies = [] } = {}) {
   const calls = [];
   let nextVacancy = 0;
   let nextSkill = 0;
@@ -41,7 +42,7 @@ function fakeClient({ existingCompanies = [], existingVacancies = [], existingSk
       calls.push({ sql: sql.replace(/\s+/g, " ").trim(), params });
       if (sql.includes("from public.company where")) {
         const key = params[0].toLowerCase();
-        return { rows: existingCompanies.includes(key) ? [{ companyId: COMPANY_IDS[key] }] : [] };
+        return { rows: existingCompanies.includes(key) ? [{ companyId: COMPANY_IDS[key], requiresClientApproval: approvalCompanies.includes(key) }] : [] };
       }
       if (sql.includes("insert into public.company")) return { rows: [{ companyId: COMPANY_IDS[params[0].toLowerCase()] }] };
       if (sql.includes("select 1 from public.job_vacancy")) {
@@ -257,5 +258,34 @@ describe("seedDemo", () => {
     expect(log).toContain("job role Store Crew: created");
     expect(client.calls.some((c) => /^update public\.job_role/.test(c.sql))).toBe(false);
     expect(client.calls.some((c) => c.sql.startsWith("update public.job_vacancy set") && c.params[0] !== "vac-1")).toBe(false);
+  });
+});
+
+// Decision 59: seed:demo never creates or publishes a vacancy for a company that requires client approval.
+describe("seedDemo and client approval (decision 59)", () => {
+  it("a company with requires_client_approval: its vacancy is neither created nor published; the other one is", async () => {
+    const client = fakeClient({ existingCompanies: ["kabayan mart", "claygo"], approvalCompanies: ["kabayan mart"] });
+    const log = await seedDemo(client, HR_ID);
+    expect(log).toContain("vacancy Cashier (Kabayan Mart): skipped: client approval required");
+    expect(log).toContain("vacancy Store Crew (ClayGo): created and published");
+    const inserted = client.calls.filter((c) => c.sql.startsWith("insert into public.job_vacancy ("));
+    expect(inserted.map((c) => c.params[0])).toEqual([CLAYGO]);
+    const published = client.calls.filter((c) => c.sql.startsWith("update public.job_vacancy set status"));
+    expect(published.map((c) => c.params.slice(0, 3))).toEqual([["vac-1", "open", true]]);
+    expect(client.calls.some((c) => c.sql.startsWith("select 1 from public.job_vacancy") && c.params[0] === KABAYAN)).toBe(false);
+  });
+
+  it("both companies require approval → no vacancy at all", async () => {
+    const client = fakeClient({ existingCompanies: ["kabayan mart", "claygo"], approvalCompanies: ["kabayan mart", "claygo"] });
+    await seedDemo(client, HR_ID);
+    expect(client.calls.some((c) => c.sql.startsWith("insert into public.job_vacancy ("))).toBe(false);
+    expect(client.calls.some((c) => c.sql.startsWith("update public.job_vacancy set status"))).toBe(false);
+  });
+
+  it("the seed takes the pure guard from @vera/shared (not src/domain/clientApproval.js, which loads notify.js)", async () => {
+    const { readFileSync } = await import("node:fs");
+    const source = readFileSync(new URL("../scripts/demo-data.js", import.meta.url), "utf8");
+    expect(source).toContain('import { CLIENT_APPROVAL_STATUS, publishBlockReason, VACANCY_STATUS } from "@vera/shared";');
+    expect(source).not.toMatch(/domain\/clientApproval|domain\/notify/);
   });
 });

@@ -237,3 +237,31 @@ describe("GET /api/applicant/vacancies/:id", () => {
     expect((await get("/api/applicant/vacancies")).status).toBe(403);
   });
 });
+
+// Decision 59 (owner review point 4): the applicant job list and detail carry no client-approval data, and their SQL
+// never reads it (the approval columns, the company flag, company_user or the approval history).
+describe("decision 59: no client-approval data for applicants", () => {
+  const APPROVAL_KEY = /approval|requiresClient|companyId|clientApproval/i;
+  const APPROVAL_SQL = /client_approval|requires_client_approval|company_user|vacancy_approval_event/;
+
+  it("list rows, meta and detail have no approval keys; no applicant query names the approval columns", async () => {
+    const list = await get("/api/applicant/vacancies");
+    expect(list.status).toBe(200);
+    expect(list.body.data.length).toBeGreaterThan(0);
+    for (const row of list.body.data) for (const key of Object.keys(row)) expect(key).not.toMatch(APPROVAL_KEY);
+    expect(JSON.stringify(list.body.meta)).not.toMatch(APPROVAL_KEY);
+    const detail = await get(`/api/applicant/vacancies/${VACANCY_ID}`);
+    expect(detail.status).toBe(200);
+    for (const key of Object.keys(detail.body.data)) expect(key).not.toMatch(APPROVAL_KEY);
+    expect(queries.length).toBeGreaterThan(3);
+    for (const q of queries) expect(q.sql).not.toMatch(APPROVAL_SQL);
+  });
+
+  it("the applicant repository never names an approval column or table (its rows reach the response as selected)", async () => {
+    const { readFileSync } = await import("node:fs");
+    const source = readFileSync(new URL("../src/modules/public-vacancies/public-vacancies.repository.js", import.meta.url), "utf8");
+    expect(source).toContain("from public.job_vacancy v");
+    expect(source).not.toMatch(APPROVAL_SQL);
+    expect(source).not.toContain("VACANCY_COLUMNS");
+  });
+});

@@ -1,6 +1,6 @@
 // Demo data for `pnpm --filter api seed:demo` (ROADMAP §5 demo script, docs/test-cases.md standard data).
 // Kept apart from seed-demo.js so the tests can check the values and the insert-only logic without a database.
-import { VACANCY_STATUS } from "@vera/shared";
+import { CLIENT_APPROVAL_STATUS, publishBlockReason, VACANCY_STATUS } from "@vera/shared";
 
 import { assertTransition } from "../src/domain/vacancyStatus.js";
 import { insertCompany } from "../src/modules/companies/companies.repository.js";
@@ -106,19 +106,21 @@ export const DEMO_VACANCIES = [
 ];
 
 /** Existing company id (same name, case-insensitive) or a new company. Never updates an existing company. */
+/** @returns {Promise<{ companyId: string, requiresClientApproval: boolean }>} (decision 59: a new company is false) */
 async function ensureCompany(client, demo, hrUserId, log) {
   const company = companySchema.parse(demo);
   const { rows } = await client.query(
-    `select company_id as "companyId" from public.company where lower(company_name) = lower($1)`,
+    `select company_id as "companyId", requires_client_approval as "requiresClientApproval"
+       from public.company where lower(company_name) = lower($1)`,
     [company.companyName],
   );
   if (rows[0]) {
     log.push(`company ${company.companyName}: exists, left unchanged`);
-    return rows[0].companyId;
+    return rows[0];
   }
   const companyId = await insertCompany(company, hrUserId, client);
   log.push(`company ${company.companyName}: created`);
-  return companyId;
+  return { companyId, requiresClientApproval: false };
 }
 
 export const DEMO_SKILL_CATEGORY = "Retail";
@@ -176,7 +178,8 @@ async function ensureDemoJobRoles(client, hrUserId, log) {
 /**
  * Inserts the demo companies and vacancies when they are missing. Never updates an existing row:
  * an existing company (same name) is reused, and an existing vacancy (same title at that company) is left as is.
- * New vacancies are published (open) by the HR user, like HR would in the app. Decision 50 Part A: the demo skills are
+ * New vacancies are published (open) by the HR user, like HR would in the app. Decision 59: never for a company that
+ * requires client approval (its vacancy is skipped: not created, not published). Decision 50 Part A: the demo skills are
  * added to the skills bank (insert-only) and each NEW vacancy is linked to its skills, in order. Decision 51: the job
  * roles are added the same way (insert-only) and each NEW vacancy gets its role.
  * @param {import("pg").PoolClient} client inside withTransaction(hrUserId)
@@ -186,16 +189,22 @@ async function ensureDemoJobRoles(client, hrUserId, log) {
 export async function seedDemo(client, hrUserId) {
   const log = [];
 
-  const companyIds = {};
+  const companies = {};
   for (const demo of DEMO_COMPANIES) {
-    companyIds[demo.companyName] = await ensureCompany(client, demo, hrUserId, log);
+    companies[demo.companyName] = await ensureCompany(client, demo, hrUserId, log);
   }
   const skillIds = await ensureDemoSkills(client, hrUserId, log);
   const jobRoleIds = await ensureDemoJobRoles(client, hrUserId, log);
 
   for (const { companyName, jobRole, requiredSkills, ...demo } of DEMO_VACANCIES) {
-    const companyId = companyIds[companyName];
+    const { companyId, requiresClientApproval } = companies[companyName];
     const label = `vacancy ${demo.jobTitle} (${companyName})`;
+    // Decision 59: the demo never creates or publishes a vacancy for a company that requires client approval (the
+    // client approves it in the app; HR then publishes it).
+    if (requiresClientApproval) {
+      log.push(`${label}: skipped: client approval required`);
+      continue;
+    }
     const { rows: existing } = await client.query(
       `select 1 from public.job_vacancy where company_id = $1 and lower(job_title) = lower($2)`,
       [companyId, demo.jobTitle],
@@ -216,6 +225,10 @@ export async function seedDemo(client, hrUserId) {
     const vacancyId = await insertVacancy(client, { ...fields, requiredSkills: lines.join("\n") }, hrUserId);
     await replaceSectionWeights(client, vacancyId, fields.sectionWeights);
     await replaceVacancySkills(client, vacancyId, fields.skillIds);
+    // Decision 59: the same publish guard as the app (a new vacancy is not_sent).
+    if (publishBlockReason({ requiresClientApproval, clientApprovalStatus: CLIENT_APPROVAL_STATUS.NOT_SENT })) {
+      throw new Error(`${label}: client approval required`);
+    }
     await setVacancyStatus(client, vacancyId, assertTransition(VACANCY_STATUS.DRAFT, "publish"), { posted: true });
     log.push(`${label}: created and published`);
   }

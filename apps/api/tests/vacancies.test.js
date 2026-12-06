@@ -84,6 +84,7 @@ let storedCities; // decision 47: job_vacancy_city rows of the vacancy
 let companyRule; // decision 52: the client's own reapply rule (null = uses the default)
 let defaultRule; // decision 52: system_setting default_reapply_rule
 let companyExists;
+let company; // decision 59: the company row publish / send lock FOR SHARE
 
 /** findSkillsForVacancy, answered from BANK (same query through the pool on create and the client on edit). */
 const skillRows = (params) => ({
@@ -120,7 +121,9 @@ beforeEach(() => {
   };
   vi.clearAllMocks();
   role = "hr";
-  locked = { status: "draft", slotsNeeded: 2, applicationCap: 16, applicationCount: 0 };
+  // decision 59: the lock also returns the company, title and approval state
+  locked = { status: "draft", slotsNeeded: 2, applicationCap: 16, applicationCount: 0, companyId: COMPANY_ID, jobTitle: "Cashier", clientApprovalStatus: "not_sent" };
+  company = { companyName: "Kabayan Mart", requiresClientApproval: false };
   weights = { total: 100, count: 3 };
   poolQueries = [];
   supabaseAdmin.auth.getUser.mockResolvedValue({ data: { user: { id: USER_ID } }, error: null });
@@ -186,6 +189,9 @@ beforeEach(() => {
     if (sql.includes("setting_key = 'default_reapply_rule'")) return { rows: defaultRule ? [{ value: defaultRule }] : [] };
     if (sql.includes('as "endorsed"')) return { rows: [{ endorsed }] }; // S15 archive guard (domain/closeOut.js)
     if (sql.includes('as "hired" from public.application')) return { rows: [{ hired }] }; // countHired (decision 40-5)
+    // decision 59: publish reads the company (no lock), locks it FOR SHARE, then locks the vacancy
+    if (sql.includes('select company_id as "companyId" from public.job_vacancy')) return { rows: locked?.companyId ? [{ companyId: locked.companyId }] : [] };
+    if (sql.includes("for share")) return { rows: company ? [company] : [] };
     if (sql.includes("for update")) return { rows: locked ? [locked] : [] };
     if (/insert into public\.job_vacancy\s+\(/.test(sql)) return { rows: [{ vacancyId: VACANCY_ID }] };
     if (sql.includes("coalesce(sum(weight), 0)")) return { rows: [weights] };

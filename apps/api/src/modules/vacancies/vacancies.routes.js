@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import { validate } from "../../middleware/validate.js";
 
-import { copy, create, defaults, list, pastPostings, show, statusAction, update } from "./vacancies.controller.js";
+import { copy, create, defaults, list, pastPostings, sendApproval, show, statusAction, update } from "./vacancies.controller.js";
 import { listVacanciesQuery, pastPostingsQuery, reopenSchema, vacancyIdParams, vacancySchema } from "./vacancies.schemas.js";
 
 export const vacanciesRouter = Router();
@@ -22,3 +22,4 @@ vacanciesRouter.post("/:id/close", validate({ params: vacancyIdParams, body: noB
 vacanciesRouter.post("/:id/reopen", validate({ params: vacancyIdParams, body: reopenSchema }), statusAction("reopen"));
 vacanciesRouter.post("/:id/archive", validate({ params: vacancyIdParams, body: noBody }), statusAction("archive"));
 vacanciesRouter.post("/:id/unarchive", validate({ params: vacancyIdParams, body: noBody }), statusAction("unarchive")); // decision 40-5
+vacanciesRouter.post("/:id/send-for-approval", validate({ params: vacancyIdParams, body: noBody }), sendApproval); // decision 59

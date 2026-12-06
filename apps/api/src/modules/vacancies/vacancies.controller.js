@@ -9,6 +9,7 @@ import {
   getVacancyCopy,
   getVacancyDefaults,
   searchVacancies,
+  sendForApproval,
 } from "./vacancies.service.js";
 
 // GET /api/admin/vacancies/defaults
@@ -44,6 +45,11 @@ export async function create(req, res) {
 // PATCH /api/admin/vacancies/:id (the schema depends on the vacancy's status, so the service validates)
 export async function update(req, res) {
   res.json({ data: await editVacancy(req.valid.params.id, req.body ?? {}, req.auth.userId) });
+}
+
+// POST /api/admin/vacancies/:id/send-for-approval (decision 59)
+export async function sendApproval(req, res) {
+  res.json({ data: await sendForApproval(req.valid.params.id, req.auth.userId) });
 }
 
 // POST /api/admin/vacancies/:id/{publish|close|reopen|archive|unarchive}

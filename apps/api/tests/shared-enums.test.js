@@ -61,6 +61,7 @@ const cases = {
   reapply_scope: shared.REAPPLY_SCOPE,
   reapply_counts_from: shared.REAPPLY_COUNTS_FROM,
   data_version_kind: shared.DATA_VERSION_KIND, // decision 44 (20261206011000)
+  client_approval_status: shared.CLIENT_APPROVAL_STATUS, // decision 59 (20261206016000; user_role + client: 20261206015000)
 };
 
 describe("@vera/shared mirrors the SQL enums", () => {

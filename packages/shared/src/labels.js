@@ -107,6 +107,7 @@ export const ROLE_LABELS = Object.freeze({
   [ROLES.ADMIN]: "Admin",
   [ROLES.HR]: "HR",
   [ROLES.APPLICANT]: "Applicant",
+  [ROLES.CLIENT]: "Client", // decision 59
 });
 
 export const APPLICANT_TYPE_LABELS = Object.freeze({

@@ -1,5 +1,5 @@
 // SQL for vacancies. Functions that write take the transaction client first.
-import { APPLICATION_STATUS as A } from "@vera/shared";
+import { APPLICATION_STATUS as A, CLIENT_APPROVAL_STATUS } from "@vera/shared";
 
 import { pool } from "../../db/pool.js";
 
@@ -33,7 +33,9 @@ const VACANCY_COLUMNS = `
   v.status, v.posted_at as "postedAt", v.closed_at as "closedAt", v.created_at as "createdAt",
   v.updated_at as "updatedAt", v.job_role_id as "jobRoleId", jr.name as "jobRoleName",
   v.created_from_template_id as "createdFromTemplateId",
-  ${REAPPLY_JSON} as "reapply"`;
+  ${REAPPLY_JSON} as "reapply",
+  c.requires_client_approval as "requiresClientApproval", v.client_approval_status as "clientApprovalStatus",
+  v.client_approval_requested_at as "clientApprovalRequestedAt", v.client_approval_decided_at as "clientApprovalDecidedAt"`;
 
 /**
  * Form defaults: the system_setting values (rule 10: settings live in the DB, not in code) and, decision 54 (Q32),
@@ -78,6 +80,7 @@ export async function listVacancies({ search, status, page, pageSize, stages, ar
       `select v.job_vacancy_id as "vacancyId", v.job_title as "jobTitle", v.company_id as "companyId",
               c.company_name as "companyName", v.status, v.slots_needed as "slotsNeeded",
               v.application_cap as "applicationCap", v.posted_at as "postedAt", v.updated_at as "updatedAt",
+              c.requires_client_approval as "requiresClientApproval", v.client_approval_status as "clientApprovalStatus",
               count(a.application_id)::int as "total",
               (count(a.application_id) filter (where a.status = any($6::public.application_status[])))::int as "screening",
               (count(a.application_id) filter (where a.status = any($7::public.application_status[])))::int as "interview",
@@ -89,7 +92,7 @@ export async function listVacancies({ search, status, page, pageSize, stages, ar
          left join public.application a on a.job_vacancy_id = v.job_vacancy_id
         where (v.job_title ilike $1 or c.company_name ilike $1)
           and ${STATUS_FILTER}
-        group by v.job_vacancy_id, c.company_name
+        group by v.job_vacancy_id, c.company_name, c.requires_client_approval
         order by v.updated_at desc
         limit $4 offset $5`,
       params,
@@ -140,11 +143,14 @@ export async function findVacancySectionWeights(vacancyId, db = pool) {
 
 /**
  * Row lock for status changes, edits, applying, screening actions, and drops (the shortlist refresh locks the
- * same row). Lock order (DATABASE_SCHEMA §8): job_vacancy → applicant → application; this is always the first.
+ * same row). Lock order (DATABASE_SCHEMA §8): company → job_vacancy → applicant → application; decision 59: only
+ * publish, Send for approval and the client-approval flag lock the company (first); everyone else starts here.
+ * Decision 59: also returns the company, title and approval state (the take-back and the publish guard use them).
  */
 export async function lockVacancy(client, vacancyId) {
   const { rows } = await client.query(
     `select status, slots_needed as "slotsNeeded", application_cap as "applicationCap", posted_at as "postedAt",
+            company_id as "companyId", job_title as "jobTitle", client_approval_status as "clientApprovalStatus",
             ${QUALIFIED_COUNT} as "applicationCount"
        from public.job_vacancy v
       where v.job_vacancy_id = $1
@@ -305,7 +311,25 @@ export async function setApplicationCap(client, vacancyId, applicationCap) {
   await client.query("update public.job_vacancy set application_cap = $2 where job_vacancy_id = $1", [vacancyId, applicationCap]);
 }
 
-/** Status change with its timestamp: posted_at on first publish, closed_at on close. */
+/**
+ * Decision 59: Send for approval (the caller holds the company and vacancy locks and checked the state): pending,
+ * sent now, no decision.
+ */
+export async function markApprovalPending(client, vacancyId) {
+  await client.query(
+    `update public.job_vacancy
+        set client_approval_status = $2::public.client_approval_status, client_approval_requested_at = now(),
+            client_approval_decided_at = null, client_approval_decided_by = null
+      where job_vacancy_id = $1`,
+    [vacancyId, CLIENT_APPROVAL_STATUS.PENDING],
+  );
+}
+
+/**
+ * Status change with its timestamp: posted_at on first publish, closed_at on close. Decision 59: the only writer of
+ * job_vacancy.status (a test lists its callers); a publish reaches it only through changeVacancyStatus (guarded) or
+ * seed:demo (guarded).
+ */
 export async function setVacancyStatus(client, vacancyId, status, { posted = false, closed = false } = {}) {
   await client.query(
     `update public.job_vacancy

@@ -51,6 +51,12 @@ export const NOTIFICATION_TYPE = Object.freeze({
   HR_POOL_MATCHING_FINISHED: "hr_pool_matching_finished",
   // Phase 4 (decision 20): HR declined the applicant's reschedule request (approve reuses interview_rescheduled)
   RESCHEDULE_DECLINED: "reschedule_declined",
+  // Decision 59: client approval of vacancies. Client notices go to the company's active client accounts (in-app
+  // only); the hr_* ones to all active HR + admin.
+  CLIENT_VACANCY_SENT: "client_vacancy_sent",
+  CLIENT_VACANCY_WITHDRAWN: "client_vacancy_withdrawn",
+  HR_VACANCY_APPROVED: "hr_vacancy_approved",
+  HR_VACANCY_CHANGES_REQUESTED: "hr_vacancy_changes_requested",
 });
 
 /** Length of the editable Notify message body (FR-END-03, S15). The final interview line is added by the API. */

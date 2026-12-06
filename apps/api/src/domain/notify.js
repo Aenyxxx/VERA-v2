@@ -2,7 +2,7 @@
 // status change. Decision 55 (v2): an applicant notice whose type has an active email_template is also queued for
 // email (email_status 'pending', same insert, same transaction); the email worker (src/jobs/emailWorker.js) sends it.
 // Staff notices stay in-app only ('not_required'). Messages never name the client company (CLAUDE.md rule 4).
-import { ACCOUNT_STATUS, NOTIFICATION_TYPE as N, STAFF_ROLES } from "@vera/shared";
+import { ACCOUNT_STATUS, NOTIFICATION_TYPE as N, ROLES, STAFF_ROLES } from "@vera/shared";
 
 const manila = new Intl.DateTimeFormat("en-US", {
   timeZone: "Asia/Manila",
@@ -261,6 +261,25 @@ const TEMPLATES = {
     title: `Endorsement declined: ${applicantName}`,
     message: `${applicantName} declined the endorsement for ${jobTitle}. You can notify the next passed applicant.`,
   }),
+  // Decision 59: client approval of vacancies. The client notices go to the client company itself (rule 4 is about
+  // applicants); they never mention applicants. The staff notices name the company and carry the client's comment
+  // (≤ 1000 characters; notification.message is unbounded text).
+  [N.CLIENT_VACANCY_SENT]: ({ jobTitle }) => ({
+    title: `Vacancy to approve: ${jobTitle}`,
+    message: `The agency prepared ${jobTitle} for you. Check it, then approve it or ask for changes.`,
+  }),
+  [N.CLIENT_VACANCY_WITHDRAWN]: ({ jobTitle }) => ({
+    title: `Vacancy taken back: ${jobTitle}`,
+    message: `The agency took back ${jobTitle}. It is no longer waiting for you.`,
+  }),
+  [N.HR_VACANCY_APPROVED]: ({ jobTitle, companyName, comment }) => ({
+    title: `Client approved: ${jobTitle}`,
+    message: `${companyName} approved ${jobTitle}. You can publish it now.${comment ? ` Comment: ${comment}` : ""}`,
+  }),
+  [N.HR_VACANCY_CHANGES_REQUESTED]: ({ jobTitle, companyName, comment }) => ({
+    title: `Changes requested: ${jobTitle}`,
+    message: `${companyName} asked for changes to ${jobTitle}: ${comment}`,
+  }),
 };
 
 /**
@@ -339,5 +358,21 @@ export async function notifyStaff(client, { type, applicationId = null, vars, li
        from public.user_account
       where role = any($1::public.user_role[]) and account_status = $2`,
     [STAFF_ROLES, ACCOUNT_STATUS.ACTIVE, applicationId, type, title, message, linkPath],
+  );
+}
+
+/**
+ * Decision 59: the same notification for every active client account of one company (company_user + role client).
+ * In-app only: email_status stays 'not_required' (the decision 55 outbox is for applicants).
+ */
+export async function notifyCompanyClients(client, { companyId, type, vars, linkPath }) {
+  const { title, message } = messageFor(type, vars);
+  await client.query(
+    `insert into public.notification (user_account_id, notification_type, title, message, link_path)
+     select u.user_account_id, $4, $5, $6, $7
+       from public.company_user cu
+       join public.user_account u on u.user_account_id = cu.user_account_id
+      where cu.company_id = $1 and u.role = $2::public.user_role and u.account_status = $3`,
+    [companyId, ROLES.CLIENT, ACCOUNT_STATUS.ACTIVE, type, title, message, linkPath],
   );
 }

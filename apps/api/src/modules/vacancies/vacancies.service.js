@@ -1,12 +1,35 @@
-import { APPLICATION_STATUS as A, SECTION_CODES, VACANCY_STATUS, WITH_CLIENT_STATUSES } from "@vera/shared";
+import {
+  APPLICATION_STATUS as A,
+  APPROVAL_EVENT_ACTION,
+  CLIENT_APPROVAL_STATUS as CA,
+  NOTIFICATION_TYPE as N,
+  publishBlockReason,
+  SECTION_CODES,
+  VACANCY_STATUS,
+  WITH_CLIENT_STATUSES,
+  WITHDRAW_REASON,
+  WITHDRAWABLE_APPROVAL_STATUSES,
+} from "@vera/shared";
 
 import { pool } from "../../db/pool.js";
 import { withTransaction } from "../../db/tx.js";
+import {
+  approvalSnapshot,
+  countActiveClients,
+  findVacancyCompanyId,
+  hasApprovalEvents,
+  insertApprovalEvent,
+  listApprovalEvents,
+  lockCompanyShared,
+  sameSnapshot,
+  withdrawApproval,
+} from "../../domain/clientApproval.js";
 import { closeOutVacancy, countEndorsed } from "../../domain/closeOut.js";
+import { notifyCompanyClients } from "../../domain/notify.js";
 import { deleteEvents } from "../calendar/calendarSync.js";
 import { expireJobInvitations } from "../../domain/invitationExpiry.js";
 import { assertTransition, PUBLISHED_EDITABLE_STATUSES, unarchiveStatus } from "../../domain/vacancyStatus.js";
-import { AppError, businessRule, notFound, validationError } from "../../lib/errors.js";
+import { AppError, businessRule, conflict, notFound, validationError } from "../../lib/errors.js";
 import { countHired } from "../endorsements/endorsements.repository.js";
 import { findCity, findProvince } from "../geo/geo.data.js";
 import { findCompanyRule } from "../reapply-rules/reapply-rules.repository.js";
@@ -27,6 +50,7 @@ import {
   listVacancyCities,
   listVacancySkills,
   lockVacancy,
+  markApprovalPending,
   replaceSectionWeights,
   replaceVacancyCities,
   replaceVacancySkills,
@@ -51,6 +75,11 @@ const STAGES = {
 const capOnlyUp = (current) =>
   businessRule(`The application cap can only be raised (now ${current}).`, [
     { path: "applicationCap", message: `Use ${current} or more` },
+  ]);
+
+const companyLocked = () =>
+  businessRule("This vacancy was already sent to its client. Start a new vacancy for another client.", [
+    { path: "companyId", message: "Sent to this client already" },
   ]);
 
 const skillNotInBank = () =>
@@ -147,16 +176,29 @@ export async function searchVacancies(query) {
 }
 
 export async function getVacancy(vacancyId) {
-  const vacancy = await findVacancy(vacancyId);
-  if (!vacancy) throw notFound("Vacancy not found.");
-  const [sectionWeights, skills, cities] = await Promise.all([
+  const row = await findVacancy(vacancyId);
+  if (!row) throw notFound("Vacancy not found.");
+  const [sectionWeights, skills, cities, approvalHistory] = await Promise.all([
     findVacancySectionWeights(vacancyId),
     listVacancySkills(vacancyId),
     listVacancyCities(vacancyId),
+    listApprovalEvents(vacancyId),
   ]);
+  const { requiresClientApproval, clientApprovalStatus, clientApprovalRequestedAt, clientApprovalDecidedAt, ...vacancy } = row;
   const published = PUBLISHED_EDITABLE_STATUSES.includes(vacancy.status);
   return {
     ...vacancy,
+    // Decision 59: HR's view of the client approval (the card, the Publish reason, the form's warning)
+    clientApproval: {
+      required: requiresClientApproval,
+      status: clientApprovalStatus,
+      requestedAt: clientApprovalRequestedAt,
+      decidedAt: clientApprovalDecidedAt,
+      publishBlockedReason:
+        vacancy.status === VACANCY_STATUS.DRAFT ? publishBlockReason({ requiresClientApproval, clientApprovalStatus }) : null,
+      sent: approvalHistory.length > 0, // ever sent: the company can no longer change
+      history: approvalHistory,
+    },
     cities, // decision 47: [] = anywhere
     // decision 50 Part A: the bank skills in order; skillsLinked false = made before the bank (requiredSkills typed)
     skills,
@@ -246,15 +288,24 @@ export async function editVacancy(vacancyId, body, userId) {
 
       if (current.status === VACANCY_STATUS.DRAFT) {
         const fields = vacancySchema.parse(body);
+        // Decision 59: a vacancy that was ever sent to its client stays with that company (its history is theirs).
+        if (fields.companyId !== current.companyId && (await hasApprovalEvents(client, vacancyId))) throw companyLocked();
         const requiredSkills = await resolveVacancySkills(client, fields.skillIds, vacancyId);
         const cities = resolveCities(fields.cityCodes);
         const reapply = await resolveVacancyReapply(client, fields.companyId, fields.reapply);
         await assertVacancyRole(client, fields.jobRoleId, vacancyId);
+        const watched = WITHDRAWABLE_APPROVAL_STATUSES.includes(current.clientApprovalStatus);
+        const before = watched ? await approvalSnapshot(client, vacancyId) : null;
         await updateVacancyFull(client, vacancyId, { ...fields, requiredSkills });
         await replaceSectionWeights(client, vacancyId, allSections(fields.sectionWeights));
         await replaceVacancySkills(client, vacancyId, fields.skillIds);
         await replaceVacancyCities(client, vacancyId, cities);
         await setVacancyReapplyRule(client, vacancyId, reapply); // decision 52: a draft re-copies the client rule
+        // Decision 59 (take-back "edited"): a change to what the client approves (the counted columns, the deployment
+        // cities) of a pending or approved draft → not_sent + one withdrawn event; internal settings keep the approval.
+        if (watched && !sameSnapshot(before, await approvalSnapshot(client, vacancyId))) {
+          await withdrawApproval(client, vacancyId, current, { actorId: userId, reason: WITHDRAW_REASON.EDITED });
+        }
         return;
       }
 
@@ -276,8 +327,56 @@ export async function editVacancy(vacancyId, body, userId) {
   return getVacancy(vacancyId);
 }
 
+const vacancyChanged = () => conflict("This vacancy changed meanwhile. Reload and try again.");
+
+/**
+ * Decision 59: lock order company → job_vacancy. Reads the vacancy's company without a lock and locks the company
+ * FOR SHARE; the caller then locks the vacancy and checks that the company is still the same (else 409, reload).
+ * @returns {Promise<{ companyId: string, companyName: string, requiresClientApproval: boolean }>}
+ */
+async function lockVacancyCompany(client, vacancyId) {
+  const companyId = await findVacancyCompanyId(client, vacancyId);
+  if (!companyId) throw notFound("Vacancy not found.");
+  const company = await lockCompanyShared(client, companyId);
+  if (!company) throw notFound("Vacancy not found.");
+  return { companyId, ...company };
+}
+
+/**
+ * POST /api/admin/vacancies/:id/send-for-approval (decision 59; HR and admin): a draft of a company that requires
+ * client approval, not sent yet or sent back → pending + one "sent" event + an in-app notice to every active client
+ * account of the company. Locks the company (FOR SHARE), then the vacancy.
+ */
+export async function sendForApproval(vacancyId, userId) {
+  await withTransaction(userId, async (client) => {
+    const company = await lockVacancyCompany(client, vacancyId);
+    const current = await lockVacancy(client, vacancyId);
+    if (!current) throw notFound("Vacancy not found.");
+    if (current.companyId !== company.companyId) throw vacancyChanged();
+    if (current.status !== VACANCY_STATUS.DRAFT) throw conflict("Only a draft can be sent for approval.");
+    if (!company.requiresClientApproval) throw conflict("This client does not approve vacancies in VERA.");
+    if (current.clientApprovalStatus === CA.PENDING) throw conflict("Already waiting for the client.");
+    if (current.clientApprovalStatus === CA.APPROVED) throw conflict("The client already approved this vacancy.");
+    if ((await countActiveClients(client, company.companyId)) === 0) {
+      throw conflict(`${company.companyName} has no active client account yet. Add one in User Management.`);
+    }
+    await markApprovalPending(client, vacancyId);
+    await insertApprovalEvent(client, { vacancyId, action: APPROVAL_EVENT_ACTION.SENT, actorId: userId });
+    await notifyCompanyClients(client, {
+      companyId: company.companyId,
+      type: N.CLIENT_VACANCY_SENT,
+      vars: { jobTitle: current.jobTitle },
+      linkPath: `/client?vacancyId=${vacancyId}`,
+    });
+  });
+  return getVacancy(vacancyId);
+}
+
 /**
  * Publish / close / reopen / archive / unarchive (FR-VAC-03, APP_FLOW §5.2), under the vacancy row lock.
+ * Decision 59: publish is refused (409 "Waiting for client approval.") for a company that requires client approval
+ * unless the vacancy is approved (the company is locked first). Reopen of a closed vacancy is NOT guarded: it was
+ * published before. Archive takes a pending or approved draft back (reason archived).
  * Publish needs weights = 100. Reopen needs applications < cap; the cap may be raised in the same step (FR-VAC-07).
  * Archive closes out the vacancy's open applications in the same transaction (BR-22, S15) and is refused while an
  * endorsed applicant waits for the client's decision. Close (pause or cap) never closes out.
@@ -288,8 +387,11 @@ export async function editVacancy(vacancyId, body, userId) {
  */
 export async function changeVacancyStatus(vacancyId, action, body, userId) {
   const closeOut = await withTransaction(userId, async (client) => {
-    const current = await lockVacancy(client, vacancyId); // 1. job_vacancy (DATABASE_SCHEMA §8); closeOutVacancy relies on it
+    // Decision 59: publish locks the company first (FOR SHARE), then the vacancy (DATABASE_SCHEMA §8).
+    const company = action === "publish" ? await lockVacancyCompany(client, vacancyId) : null;
+    const current = await lockVacancy(client, vacancyId); // job_vacancy (DATABASE_SCHEMA §8); closeOutVacancy relies on it
     if (!current) throw notFound("Vacancy not found.");
+    if (company && current.companyId !== company.companyId) throw vacancyChanged();
     let nextStatus = assertTransition(current.status, action);
 
     if (action === "unarchive") {
@@ -302,10 +404,21 @@ export async function changeVacancyStatus(vacancyId, action, body, userId) {
     }
 
     if (action === "publish") {
+      // Decision 59, the publish guard: a company that requires client approval → only an approved vacancy.
+      const blocked = publishBlockReason({
+        requiresClientApproval: company.requiresClientApproval,
+        clientApprovalStatus: current.clientApprovalStatus,
+      });
+      if (blocked) throw conflict(blocked);
       const { total, count } = await sectionWeightTotal(client, vacancyId);
       if (count === 0 || total !== 100) {
         throw businessRule(`Section weights must total 100% before publishing (now ${total}%).`);
       }
+    }
+
+    // Decision 59 (take-back "archived"): archiving a draft whose approval is pending or approved.
+    if (action === "archive") {
+      await withdrawApproval(client, vacancyId, current, { actorId: userId, reason: WITHDRAW_REASON.ARCHIVED });
     }
 
     if (action === "reopen") {

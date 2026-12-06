@@ -42,3 +42,6 @@ export const listCompaniesQuery = z.object({
 });
 
 export const companyIdParams = z.object({ id: z.uuid("Unknown company") });
+
+// Decision 59: the company's "Requires client approval" switch (its own route: turning it off takes drafts back).
+export const clientApprovalSchema = z.strictObject({ requiresClientApproval: z.boolean() });

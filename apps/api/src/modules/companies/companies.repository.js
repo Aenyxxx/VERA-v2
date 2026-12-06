@@ -4,7 +4,7 @@ const COMPANY_COLUMNS = `
   c.company_id as "companyId", c.company_name as "companyName", c.industry, c.description, c.website,
   c.contact_person_name as "contactPersonName", c.contact_person_position as "contactPersonPosition",
   c.contact_email as "contactEmail", c.contact_number as "contactNumber",
-  c.created_at as "createdAt", c.updated_at as "updatedAt"`;
+  c.requires_client_approval as "requiresClientApproval", c.created_at as "createdAt", c.updated_at as "updatedAt"`;
 
 /** "50%_off" → "50\%\_off" so user input is matched literally inside ILIKE. */
 const escapeLike = (text) => text.replace(/[\\%_]/g, (ch) => `\\${ch}`);
@@ -18,6 +18,7 @@ export async function listCompanies({ search, page, pageSize, archivedStatus }, 
     db.query(
       `select c.company_id as "companyId", c.company_name as "companyName", c.industry,
               c.contact_person_name as "contactPersonName", c.contact_email as "contactEmail",
+              c.requires_client_approval as "requiresClientApproval",
               (select count(*)::int from public.job_vacancy v
                 where v.company_id = c.company_id and v.status <> $4) as "vacancyCount"
          from public.company c
@@ -82,6 +83,14 @@ export async function insertCompany(c, createdBy, db = pool) {
     ],
   );
   return rows[0].companyId;
+}
+
+/** Decision 59: the "Requires client approval" flag (the caller holds the company lock). */
+export async function setRequiresClientApproval(client, companyId, requiresClientApproval) {
+  await client.query(`update public.company set requires_client_approval = $2 where company_id = $1`, [
+    companyId,
+    requiresClientApproval,
+  ]);
 }
 
 /** Returns false when the company does not exist. */

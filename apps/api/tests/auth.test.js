@@ -78,6 +78,7 @@ describe("GET /api/me", () => {
         accountStatus: "active",
         hasProfile: true,
         talentPoolOptIn: false, // decision 42: the My Profile toggle (default false)
+        company: null, // decision 59: only a client gets its company
       },
     });
     expect(supabaseAdmin.auth.getUser).toHaveBeenCalledWith("valid-token");
@@ -97,5 +98,39 @@ describe("GET /api/me", () => {
     givenAccount(account(), false);
     const res = await getMe();
     expect(res.body.data.hasProfile).toBe(false);
+  });
+});
+
+// Decision 59: /api/me tells the web a client's company (the header shows it); nobody else gets one.
+describe("GET /api/me for a client (decision 59)", () => {
+  beforeEach(() => vi.clearAllMocks());
+  const COMPANY = { companyId: "55555555-5555-4555-8555-555555555555", companyName: "Kabayan Mart" };
+
+  it("a client gets its company from company_user + role client, and no applicant data", async () => {
+    supabaseAdmin.auth.getUser.mockResolvedValue({ data: { user: { id: USER_ID } }, error: null });
+    const seen = [];
+    pool.query.mockImplementation(async (sql, params) => {
+      if (sql.includes("from public.company_user cu")) {
+        seen.push(params);
+        return { rows: [COMPANY] };
+      }
+      if (sql.includes("from public.user_account")) return { rows: [account({ role: "client", fullName: "Kabayan Owner" })] };
+      if (sql.includes("from public.applicant")) return { rows: [{ hasProfile: false }] };
+      throw new Error(`unexpected query: ${sql}`);
+    });
+    const res = await getMe();
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({
+      userId: USER_ID, email: "applicant@vera.test", role: "client", fullName: "Kabayan Owner", accountStatus: "active",
+      hasProfile: false, talentPoolOptIn: null, company: COMPANY,
+    });
+    expect(seen).toEqual([[USER_ID, "client"]]);
+  });
+
+  it.each(["applicant", "hr", "admin"])("%s: company null, and the company lookup never runs", async (role) => {
+    givenAccount(account({ role }), false); // givenAccount throws on any company_user query
+    const res = await getMe();
+    expect(res.status).toBe(200);
+    expect(res.body.data.company).toBeNull();
   });
 });

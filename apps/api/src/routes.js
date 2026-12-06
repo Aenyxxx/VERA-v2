@@ -3,12 +3,15 @@ import { ROLES, STAFF_ROLES } from "@vera/shared";
 import { Router } from "express";
 
 import { authenticate } from "./middleware/authenticate.js";
+import { requireClientCompany } from "./middleware/requireClientCompany.js";
 import { requireRole } from "./middleware/requireRole.js";
 import { applicantProfileRouter } from "./modules/applicant-profile/applicant-profile.routes.js";
 import { applicantsRouter } from "./modules/applicants/applicants.routes.js";
 import { applicationsRouter } from "./modules/applications/applications.routes.js";
 import { boardRouter } from "./modules/board/board.routes.js";
 import { calendarCallbackRouter, calendarRouter, interviewDefaultsRouter } from "./modules/calendar/calendar.routes.js";
+import { clientAccountsRouter } from "./modules/client-accounts/client-accounts.routes.js";
+import { clientVacanciesRouter } from "./modules/client-vacancies/client-vacancies.routes.js";
 import { companiesRouter } from "./modules/companies/companies.routes.js";
 import { competenciesRouter, competencyProfileRouter } from "./modules/competencies/competencies.routes.js";
 import { emailLogRouter } from "./modules/email-log/email-log.routes.js";
@@ -69,6 +72,13 @@ applicant.use("/offers", applicantOffersRouter); // S17 rematch offer accept/dec
 applicant.use("/consents", consentsRouter); // decision 42 / A8: talent-pool opt-in (evidence in consent_record)
 routes.use("/applicant", applicant);
 
+// Decision 59: client area (role client; never staff, never applicant). requireClientCompany loads the account's one
+// company; every client query is scoped to req.clientCompany.companyId. The bell uses /notifications above.
+const clientArea = Router();
+clientArea.use(authenticate, requireRole(ROLES.CLIENT), requireClientCompany);
+clientArea.use("/vacancies", clientVacanciesRouter); // "Approve job vacancies": list, detail, approve, request changes
+routes.use("/client", clientArea);
+
 // Decision 53: Google OAuth redirect. It carries no bearer token, so ONLY this GET is mounted before the admin area;
 // the one-time state minted for an authenticated admin protects it (modules/calendar). Every other calendar route is
 // inside the admin area below.
@@ -82,6 +92,7 @@ admin.use("/applicants", applicantsRouter); // Applicant Management list (S18) +
 admin.use("/applicants", adminPhotoRouter); // /:applicantId/photo/url (decision 48)
 admin.use("/applicants", earlyReapplyRouter); // /:applicantId/reapply, /:applicantId/reapply-exceptions (decision 52)
 admin.use("/users", requireRole(ROLES.ADMIN), usersRouter); // User Management, admin only (decision 19)
+admin.use("/client-accounts", clientAccountsRouter); // decision 59: client accounts (HR and admin)
 admin.use("/companies", companiesRouter);
 admin.use("/skills", skillsRouter); // decision 50 Part A: Skills Bank (HR and admin, A14)
 admin.use("/skill-categories", skillCategoriesRouter);

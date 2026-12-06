@@ -313,3 +313,43 @@ describe("PATCH /api/admin/users/:id/status", () => {
     expect(supabaseAdmin.auth.admin.updateUserById).not.toHaveBeenCalled();
   });
 });
+
+// Decision 59 (owner condition 3): staff User Management never makes, lists or edits a client account.
+describe("decision 59: staff routes and the client role", () => {
+  const CLIENT_ID = "44444444-4444-4444-8444-444444444444";
+
+  it("the Add HR account form's exact payload (email, fullName, temporaryPassword) → 201, always role hr", async () => {
+    const res = await as("post", "/api/admin/users").send({ email: "hr2@agency.test", fullName: "HR Two", temporaryPassword: PASSWORD });
+    expect(res.status).toBe(201);
+    expect(supabaseAdmin.auth.admin.createUser.mock.calls[0][0].app_metadata).toEqual({ vera_role: "hr" });
+  });
+
+  it.each([{ role: "client" }, { role: "hr" }, { companyId: CLIENT_ID }])("an extra key %o → 400, Supabase never called", async (extra) => {
+    const res = await as("post", "/api/admin/users").send({ ...BODY, ...extra });
+    expect(res.status).toBe(400);
+    expect(supabaseAdmin.auth.admin.createUser).not.toHaveBeenCalled();
+    expect(queries.some((q) => q.sql.startsWith("insert"))).toBe(false);
+  });
+
+  it("a client id is not a staff account: edit and status → 404, the lookup is limited to admin and hr", async () => {
+    staff = null; // findStaff matches role = any(['admin','hr']) only
+    expect((await as("patch", `/api/admin/users/${CLIENT_ID}`).send({ fullName: "X" })).status).toBe(404);
+    expect((await as("patch", `/api/admin/users/${CLIENT_ID}/status`).send({ accountStatus: "inactive" })).status).toBe(404);
+    const finds = queries.filter((q) => q.sql.includes("u.user_account_id = $1 and u.role = any"));
+    expect(finds).toHaveLength(2);
+    for (const f of finds) expect(f.params).toEqual([CLIENT_ID, ["admin", "hr"]]);
+    expect(supabaseAdmin.auth.admin.updateUserById).not.toHaveBeenCalled();
+  });
+
+  it("a role key on the staff edit → 400 (strict: fullName and password only)", async () => {
+    expect((await as("patch", `/api/admin/users/${HR_ID}`).send({ fullName: "X", role: "client" })).status).toBe(400);
+    expect(supabaseAdmin.auth.admin.updateUserById).not.toHaveBeenCalled();
+  });
+
+  it("the list asks for staff roles only, so client rows never appear", async () => {
+    await as("get", "/api/admin/users");
+    const list = queries.find((q) => q.sql.includes("left join auth.users"));
+    expect(list.params).toEqual([["admin", "hr"]]);
+    expect(list.params[0]).not.toContain("client");
+  });
+});
