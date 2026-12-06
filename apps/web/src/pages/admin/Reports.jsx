@@ -1,114 +1,177 @@
-import { BadgeCheck, BriefcaseBusiness, FileDown, FileSpreadsheet, Send, Users } from "lucide-react";
-import { useState } from "react";
+import {
+  NO_CITY_LABEL,
+  NO_CLIENT_LABEL,
+  NO_JOB_ROLE_LABEL,
+  REPORT_COLUMN as C,
+  REPORT_COLUMN_LABELS,
+  REPORT_GROUP as G,
+  REPORT_GROUP_LABELS,
+  REPORT_MEASURE_COLUMNS,
+  REPORT_NONE,
+  REPORT_SPLIT_COLUMNS,
+  REPORT_TYPE_MEASURE,
+} from "@vera/shared";
+import { BadgeCheck, Download, Gauge, Loader2, Send, Users } from "lucide-react";
+import { useMemo } from "react";
+import { useSearchParams } from "react-router-dom";
+import { toast } from "sonner";
 
 import { DataTable } from "@/components/shared/DataTable";
 import { MetricTile } from "@/components/shared/MetricTile";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Button } from "@/components/ui/button";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { OutcomeChart, PipelineChart } from "@/features/reports/ReportCharts";
-import { DEFAULT_PERIOD, percent, PERIODS, SAMPLE_PERIODS } from "@/features/reports/sampleData";
-
-// Tinted tiles: same icon and tone as the Dashboard tile with the same meaning (docs/UI_REDESIGN.md §3.2).
-const TILE_LOOK = {
-  "Total applications": { icon: Users, tone: "info" },
-  "Active vacancies": { icon: BriefcaseBusiness, tone: "success" },
-  Endorsed: { icon: Send, tone: "info" },
-  Deployed: { icon: BadgeCheck, tone: "success" },
-};
+import { Skeleton } from "@/components/ui/skeleton";
+import { useCompanies } from "@/features/companies/api";
+import { useCities } from "@/features/geo/api";
+import { useExportReport, useReport } from "@/features/reports/api";
+import { monthLabel, rangeLabel, readReport, reportQueryString, reportSearchParams } from "@/features/reports/params";
+import { ReportBuilder } from "@/features/reports/ReportBuilder";
+import { EndorsedPoolChart } from "@/features/reports/ReportCharts";
+import { saveFile } from "@/lib/apiClient";
 
 const cardClass = "min-w-0 rounded-xl bg-card p-4 shadow-card ring-1 ring-border/80 sm:p-6";
 
-const number = (key) => ({ row }) => <span className="tabular">{row.original[key]}</span>;
+// The group fields of a row (the API's names) and the label of an empty group.
+const LABEL_FIELD = { [G.JOB_ROLE]: "jobRole", [G.CLIENT]: "client", [G.CITY]: "city", [G.MONTH]: "month" };
+const EMPTY_LABEL = { [G.JOB_ROLE]: NO_JOB_ROLE_LABEL, [G.CLIENT]: NO_CLIENT_LABEL, [G.CITY]: NO_CITY_LABEL };
 
-const COLUMNS = [
-  { accessorKey: "vacancy", header: "Vacancy", cell: ({ row }) => <span className="font-semibold text-heading">{row.original.vacancy}</span> },
-  { accessorKey: "company", header: "Company" },
-  { accessorKey: "applications", header: "Applications", cell: number("applications") },
-  { accessorKey: "shortlisted", header: "Shortlisted", cell: number("shortlisted") },
-  { accessorKey: "endorsed", header: "Endorsed", cell: number("endorsed") },
-  { accessorKey: "hired", header: "Deployed", cell: ({ row }) => <span className="tabular">{row.original.hired} of {row.original.slots}</span> },
-  {
-    id: "fillRate",
-    header: "Fill rate",
-    accessorFn: (r) => percent(r.hired, r.slots),
+const scoreText = (value) => (value === null || value === undefined ? "—" : value.toFixed(2));
+
+/** The group keys (the group, then each ticked split column) and the shown measures, as the API builds them. */
+function layout({ type, groupBy, columns }) {
+  const keys = [groupBy, ...REPORT_SPLIT_COLUMNS.filter((col) => col !== groupBy && columns.includes(col))];
+  const measures = REPORT_MEASURE_COLUMNS.filter((col) => col === REPORT_TYPE_MEASURE[type] || columns.includes(col));
+  return { keys, measures };
+}
+
+function tableColumns({ keys, measures }, groupBy) {
+  const keyColumns = keys.map((key) => ({
+    id: key,
+    header: key === groupBy ? REPORT_GROUP_LABELS[key] : REPORT_COLUMN_LABELS[key],
+    accessorFn: (row) => row[LABEL_FIELD[key]] ?? "",
     cell: ({ row }) => {
-      const rate = percent(row.original.hired, row.original.slots);
-      return (
-        <div className="flex items-center gap-3">
-          {/* the same value as the text beside it, drawn as a bar (blue only: no implied pass / fail) */}
-          <span aria-hidden="true" className="h-2 w-20 shrink-0 overflow-hidden rounded-full bg-progress-track">
-            <span className="block h-full rounded-full bg-primary" style={{ width: `${Math.min(rate, 100)}%` }} />
-          </span>
-          <span className="tabular">{rate}%</span>
-        </div>
-      );
+      const value = row.original[LABEL_FIELD[key]];
+      if (value === null || value === undefined) return <span className="text-muted-foreground">{EMPTY_LABEL[key] ?? "—"}</span>;
+      const text = key === G.MONTH ? monthLabel(value) : value;
+      return key === groupBy ? <span className="font-semibold text-heading">{text}</span> : text;
     },
-  },
-];
+  }));
+  const measureColumns = measures.map((measure) => ({
+    id: measure,
+    accessorKey: measure,
+    header: REPORT_COLUMN_LABELS[measure],
+    cell: ({ row }) => <span className="tabular">{measure === C.AVG_FINAL ? scoreText(row.original[measure]) : row.original[measure]}</span>,
+  }));
+  return [...keyColumns, ...measureColumns];
+}
 
 /**
- * Recruitment Reports (decision 34, HR and admin): a PREVIEW with fixed SAMPLE numbers only. No API call, nothing
- * read from the database. Owner change Oct 20: no banner; Export PDF / Export Excel are enabled but do nothing. The
- * presenter says aloud that the page shows sample data (DEFENSE_DEMO_CHECKLIST Extra F); real reports come later.
- * Decision 40-4: a Week / Month / Year selector (default Month) switches between three sample sets; still no API.
+ * Recruitment Reports (decision 57, p12; HR and admin): real data from GET /api/admin/reports. The builder writes the
+ * report into the URL; the tiles, the chart and the table read it from there. Export CSV downloads the same table
+ * (no applicant data). Cut line A24: no saved reports, no PDF. Replaces the decision 34 / 40-4 sample preview.
  */
 export default function Reports() {
-  const [period, setPeriod] = useState(DEFAULT_PERIOD);
-  const sample = SAMPLE_PERIODS[period];
+  const [params, setParams] = useSearchParams();
+  const report = useMemo(() => readReport(params), [params]);
+  const queryString = reportQueryString(report);
+  const result = useReport(queryString);
+  const exporter = useExportReport();
+  const companies = useCompanies("");
+  const cities = useCities(report.provinceCode);
+  const data = result.data;
+  const rows = data?.rows ?? [];
+  const shape = layout(report);
+
+  // The builder shows "No city on profile" in its Province select; the URL keeps only cityCode=none.
+  const builderValues = useMemo(
+    () => ({ ...report, provinceCode: report.cityCode === REPORT_NONE ? REPORT_NONE : report.provinceCode }),
+    [report],
+  );
+
+  function run(values) {
+    setParams(reportSearchParams(values));
+  }
+
+  function exportCsv() {
+    exporter.mutate(queryString, {
+      onSuccess: (file) => saveFile(file),
+      onError: (error) => toast.error(error.message),
+    });
+  }
+
+  const clientName = (companies.data?.data ?? []).find((c) => c.companyId === report.companyId)?.companyName;
+  const cityName = (cities.data ?? []).find((c) => c.code === report.cityCode)?.name;
+  const where = report.cityCode === REPORT_NONE ? NO_CITY_LABEL.toLowerCase() : report.cityCode ? (cityName ?? "one city or municipality") : "all cities";
+  const caption = `${clientName ?? "All clients"} · ${where}`;
+  const tiles = data?.tiles;
+  const totals = data?.totals;
+  const footerTotals = totals && {
+    [shape.keys[0]]: "Total",
+    ...Object.fromEntries(shape.measures.map((m) => [m, m === C.AVG_FINAL ? scoreText(totals[m]) : totals[m]])),
+  };
 
   return (
     <>
       <PageHeader
         title="Recruitment Reports"
         actions={
-          <>
-            {/* Owner change Oct 20: enabled, but inactive (no request, navigation, download, or toast). */}
-            <Button type="button" variant="secondary">
-              <FileDown aria-hidden="true" />
-              Export PDF
-            </Button>
-            <Button type="button" variant="secondary">
-              <FileSpreadsheet aria-hidden="true" />
-              Export Excel
-            </Button>
-          </>
+          <Button
+            type="button"
+            variant="secondary"
+            className="w-full sm:w-auto"
+            disabled={exporter.isPending || result.isLoading || rows.length === 0}
+            onClick={exportCsv}
+          >
+            {exporter.isPending ? <Loader2 className="animate-spin" aria-hidden="true" /> : <Download aria-hidden="true" />}
+            Export CSV
+          </Button>
         }
       />
 
-      <Tabs value={period} onValueChange={setPeriod} className="mb-6 min-w-0">
-        <TabsList aria-label="Period">
-          {PERIODS.map(({ key, label }) => (
-            <TabsTrigger key={key} value={key}>
-              {label}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-      </Tabs>
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]">
+        <aside className={`${cardClass} xl:order-2 xl:self-start`}>
+          <ReportBuilder report={builderValues} onRun={run} />
+        </aside>
 
-      <section aria-label="Totals (sample)" className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {sample.tiles.map((t) => (
-          <MetricTile key={t.label} label={t.label} value={t.value} icon={TILE_LOOK[t.label]?.icon} tone={TILE_LOOK[t.label]?.tone} />
-        ))}
-      </section>
+        <div className="flex min-w-0 flex-col gap-6 xl:order-1">
+          <section aria-label="Totals" className="grid grid-cols-1 gap-4 sm:grid-cols-2 2xl:grid-cols-4">
+            {tiles ? (
+              <>
+                <MetricTile label="Endorsed applicants" value={tiles.endorsed} caption={rangeLabel(report.from, report.to)} icon={Send} tone="info" />
+                <MetricTile label="Prospect pool" value={tiles.prospectPool} caption="Active in talent pool" icon={Users} tone="neutral" />
+                <MetricTile
+                  label="Deployed"
+                  value={tiles.hired}
+                  caption={tiles.hiredPercent === null ? "— of endorsed" : `${tiles.hiredPercent}% of endorsed`}
+                  icon={BadgeCheck}
+                  tone="success"
+                />
+                <MetricTile label="Avg final score" value={scoreText(tiles.avgFinal)} caption="Endorsed only" icon={Gauge} tone="info" />
+              </>
+            ) : (
+              Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-28 rounded-xl" />)
+            )}
+          </section>
 
-      <div className="mb-6 grid grid-cols-1 gap-4 lg:grid-cols-[3fr_2fr]">
-        <section className={cardClass}>
-          <PipelineChart stages={sample.pipeline} />
-        </section>
-        <section className={cardClass}>
-          <OutcomeChart outcomes={sample.outcomes} />
-        </section>
+          <section className={cardClass}>
+            {data ? <EndorsedPoolChart rows={data.chart} caption={caption} /> : <Skeleton className="h-40" />}
+          </section>
+
+          <section className="flex min-w-0 flex-col gap-3">
+            <h2 className="text-section-title font-bold text-heading">Report table</h2>
+            <DataTable
+              columns={tableColumns(shape, report.groupBy)}
+              data={rows}
+              isLoading={result.isLoading}
+              isError={result.isError}
+              onRetry={() => result.refetch()}
+              pageSize={25}
+              totals={footerTotals}
+              empty={{ title: "No results for these filters" }}
+            />
+          </section>
+        </div>
       </div>
-
-      <section className="flex min-w-0 flex-col gap-3">
-        <h2 className="text-section-title font-bold text-heading">Vacancy performance</h2>
-        <DataTable
-          columns={COLUMNS}
-          data={sample.vacancies}
-          empty={{ title: "No vacancies", description: "Vacancy results appear here." }}
-        />
-      </section>
     </>
   );
 }

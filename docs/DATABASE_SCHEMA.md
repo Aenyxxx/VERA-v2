@@ -620,6 +620,53 @@ where tp.removed_at is null
 ```
 The exact text lives in the repository; the fragments are `freePoolEntry` (`domain/pool.js`) and `atFailedCompany` (`domain/eligibility.js`). *v2: `atFailedCompany` is replaced by RANK-06's `reapplyBlock` (decision 52, §6.6), and the query also requires `user_account.talent_pool_opt_in` (decision 42 / A8, re-checked under the applicant lock).*
 
+### 6.8 Report queries (decision 57; read-only, no schema change)
+`apps/api/src/modules/reports/reports.repository.js` builds ONE query per report type from constants only: the type's base (below), the group map (Job role `v.job_role_id, jr.name` · Client `v.company_id, c.company_name` · City `p.city_code` + "city, province" · Month `to_char(<event> at time zone 'Asia/Manila', 'YYYY-MM')`), then the shared filters; every value is a parameter. The dated types add `<event> >= ($n::date at time zone 'Asia/Manila') and <event> < (($n+1::date + 1) at time zone 'Asia/Manila')`.
+```sql
+-- Endorsed applicants (event e.sent_at; Avg final = sum(final_score) / count(final_score), 2 dp, in the service)
+select <group>, count(*)::int as "count", count(ei.final_score)::int as "scored",
+       coalesce(sum(ei.final_score * 100), 0)::bigint as "finalCents"
+  from public.endorsement_item ei
+  join public.endorsement e on e.endorsement_id = ei.endorsement_id
+  join public.application a on a.application_id = ei.application_id
+  join public.applicant p on p.applicant_id = a.applicant_id
+  join public.job_vacancy v on v.job_vacancy_id = a.job_vacancy_id
+  join public.company c on c.company_id = v.company_id
+  left join public.job_role jr on jr.job_role_id = v.job_role_id
+ where e.status = $1::public.endorsement_status            -- 'sent'
+   and <PH range on e.sent_at> and <filters>
+ group by <group>;
+
+-- Prospect pool (no date range: a snapshot; Month = tp.added_at)
+select <group>, count(*)::int as "count"
+  from public.talent_pool tp
+  join public.applicant p on p.applicant_id = tp.applicant_id
+  join public.user_account u on u.user_account_id = p.user_account_id
+  left join lateral (select la.job_vacancy_id from public.application la
+                      where la.applicant_id = tp.applicant_id
+                      order by la.applied_at desc, la.application_id desc limit 1) last on true
+  left join public.job_vacancy v on v.job_vacancy_id = last.job_vacancy_id
+  left join public.company c on c.company_id = v.company_id
+  left join public.job_role jr on jr.job_role_id = v.job_role_id
+ where <freePoolEntry('tp', $1)>                          -- BLOCKS_APPLYING_STATUSES
+   and tp.availability = $2::public.pool_availability      -- 'available'
+   and u.account_status = $3::public.account_status        -- 'active'
+   and u.talent_pool_opt_in                                -- A8
+   and <filters>
+ group by <group>;
+
+-- Deployed: from public.application a (+ the same joins) where a.status = $1 ('hired') and <PH range on a.status_changed_at>
+-- Applications: from public.application a (+ the same joins) where <PH range on a.applied_at>
+
+-- <filters> (aliases v, p):
+--   and ($c::uuid is null or v.company_id = $c::uuid)
+--   and (not $nr::boolean or v.job_role_id is null)   and ($r::uuid is null or v.job_role_id = $r::uuid)
+--   and (not $nc::boolean or p.city_code is null)     and ($k::text is null or p.city_code = $k::text)
+```
+- `endorsement_item` has no `created_at`; its batch's `sent_at` is written in the same Notify transaction (decision 39-3).
+- City = the applicant's `city_code` (decision 46), so each record is in one group; null = "No city on profile". `job_role_id` null = "No job role" (vacancies before 51); a pool entry without an application has no vacancy, so it is "No job role" / "No client".
+- `tests/reports-columns.test.js` checks every column named here against the migrations.
+
 ## 7. Applying this schema to your existing Supabase project
 
 **v2 migrations: apply in filename order** (audit H1, Dec 5, 2026). Each one is written and approved by the owner. **Applied status (owner verified Dec 5, 2026): files 1–3 are applied; files 4–12 (`20261205006000` … `20261206012000`, 9 files) are NOT applied.** The API code needs all 12 (13 with decision 53, 14 with decision 54; 13 and 14 are not applied either). Run the remaining ones in this order in the SQL Editor, each followed by its verification block below (the blocks are in the same order):

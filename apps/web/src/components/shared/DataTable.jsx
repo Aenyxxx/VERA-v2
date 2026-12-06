@@ -10,7 +10,7 @@ import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 import { EmptyState } from "./EmptyState";
 
@@ -26,8 +26,10 @@ import { EmptyState } from "./EmptyState";
  * @param {{ title: string, description?: string, action?: React.ReactNode }} [props.empty]
  * @param {React.ReactNode} [props.footer] a server pager shown in the card's footer bar once rows have loaded
  * @param {boolean} [props.bare] the table sits inside a card: no shadow or ring of its own (and a bare empty state)
+ * @param {Record<string, React.ReactNode>} [props.totals] a Total row under every page (decision 57 Reports), keyed by
+ *   column id; a column without a key gets an empty cell
  */
-export function DataTable({ columns, data = [], isLoading, isError, onRetry, isFiltered, empty, pageSize = 10, footer, bare }) {
+export function DataTable({ columns, data = [], isLoading, isError, onRetry, isFiltered, empty, pageSize = 10, footer, bare, totals }) {
   const [sorting, setSorting] = useState([]);
   // TanStack Table returns functions that cannot be memoized; this is expected with useReactTable.
   // eslint-disable-next-line react-hooks/incompatible-library
@@ -115,6 +117,15 @@ export function DataTable({ columns, data = [], isLoading, isError, onRetry, isF
                   </TableRow>
                 ))}
           </TableBody>
+          {!isLoading && totals && (
+            <TableFooter>
+              <TableRow className="h-12 bg-surface-subtle font-semibold text-heading hover:bg-surface-subtle">
+                {table.getVisibleLeafColumns().map((column) => (
+                  <TableCell key={column.id} className="tabular">{totals[column.id] ?? ""}</TableCell>
+                ))}
+              </TableRow>
+            </TableFooter>
+          )}
         </Table>
       </div>
       {!isLoading && data.length > pageSize && (

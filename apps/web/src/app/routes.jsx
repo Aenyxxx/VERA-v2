@@ -122,7 +122,7 @@ export const routes = [
               // decision 50 Part A: Skills Bank (HR and admin); :id opens the skill panel ("new" = add a skill)
               { path: "/admin/skills", element: <SkillsBank /> },
               { path: "/admin/skills/:id", element: <SkillsBank /> },
-              { path: "/admin/reports", element: <Reports /> }, // decision 34: sample-data preview, HR and admin
+              { path: "/admin/reports", element: <Reports /> }, // decision 57: report builder + CSV export, HR and admin
               { path: "/admin/settings", element: <Settings /> }, // decision 51 (p8): System Settings, HR and admin
               { path: "/admin/notifications", element: <Notifications /> },
               // Phase 4 (decision 19): admin only; HR is sent to its home page like any other role mismatch.

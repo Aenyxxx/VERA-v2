@@ -23,9 +23,10 @@ const TONES = {
  * blue→cyan top accent (Reports). With `icon` (lucide): the icon in a round disc on the left, the number above the
  * label, and a soft `tone` fill (keys of TONES, default info). With `to`, the whole tile links to the filtered list
  * behind the number and shows a chevron. The label and the number stay direct siblings, label first in the DOM
- * (tests read the number as the label's next element; screen readers hear "label value").
+ * (tests read the number as the label's next element; screen readers hear "label value"). An optional `caption`
+ * (decision 57 Reports: "45% of endorsed") follows them in muted text.
  */
-export function MetricTile({ label, value, to, icon: Icon, tone = "info" }) {
+export function MetricTile({ label, value, to, icon: Icon, tone = "info", caption }) {
   const toneClasses = TONES[tone] ?? TONES.info;
   const number = <span className="font-heading text-metric font-extrabold text-heading tabular">{value}</span>;
 
@@ -37,6 +38,7 @@ export function MetricTile({ label, value, to, icon: Icon, tone = "info" }) {
       <span className="flex min-w-0 flex-1 flex-col-reverse gap-0.5">
         <span className={cn("text-body font-semibold", toneClasses.text)}>{label}</span>
         {number}
+        {caption && <span className="order-first text-body-sm text-muted-foreground">{caption}</span>}
       </span>
       {to && (
         <ChevronRight
@@ -49,6 +51,7 @@ export function MetricTile({ label, value, to, icon: Icon, tone = "info" }) {
     <>
       <span className="text-label-sm font-semibold text-muted-foreground">{label}</span>
       {number}
+      {caption && <span className="text-body-sm text-muted-foreground">{caption}</span>}
       {to && (
         <ChevronRight
           className="absolute top-4 right-4 size-5 text-primary transition-transform duration-150 group-hover/tile:translate-x-0.5 sm:top-6 sm:right-6"

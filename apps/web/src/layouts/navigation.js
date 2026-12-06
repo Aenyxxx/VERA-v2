@@ -1,6 +1,6 @@
 // Sidebar destinations (UI_GUIDELINES §5). Competencies stay deferred (ROADMAP §6). User Management is back (Phase 4,
-// decision 19), admin only. Skills Bank (v2 decision 50, A13), then Recruitment Reports (decision 34, a sample-data
-// preview), then System Settings (v2 decision 51, p8; HR and admin, A14), always the last item.
+// decision 19), admin only. Skills Bank (v2 decision 50, A13), then Recruitment Reports (decision 34; real data
+// since decision 57), then System Settings (v2 decision 51, p8; HR and admin, A14), always the last item.
 import { ROLES } from "@vera/shared";
 import {
   BarChart3,

@@ -100,6 +100,16 @@ v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`
   - ERD: entity `email_template`, attribute `notification.email_attempts`.
 
 ### Added
+- Decision 57 (v2, Dec 6, 2026): **Recruitment Reports** with real data (panel p12; A8, A15, A24, A34; Q34). No migration.
+  - **API `modules/reports`:** `GET /api/admin/reports` and `…/export.csv` (HR and admin; applicants 403); one whitelisted SQL per type (Endorsed applicants by batch `sent_at`, Prospect pool now, Deployed by status date, Applications by `applied_at`), Philippine-time bounds, every value a parameter; group by Job role / Client / City / Month, Job role and Client columns split the rows; 400 on anything else.
+  - **Q34:** the prospect pool's vacancy = the last application (latest `applied_at`, ties `application_id desc`, LEFT JOIN LATERAL: an entry without one = No job role / No client); "No job role" for vacancies before 51; City = the applicant's city on the profile ("No city on profile").
+  - **Numbers:** totals = tiles = the sum of the rows; Avg final = the endorsed items' stored final scores over the items with a score, 2 dp half-up from the sums; "% of endorsed" whole percent half-up, may exceed 100.
+  - **CSV:** `lib/csv.js` (BOM, quoted cells, formula guard), a Total row, no applicant data.
+  - **Web:** `pages/admin/Reports.jsx`, `features/reports/` (ReportBuilder, ReportCharts, params, api); the report in the URL; presets This week / This month / This year replace 40-4's selector; `MetricTile` `caption`, `DataTable` `totals`; Export PDF / Excel removed.
+  - Owner fixes after the diff review: `c.company_name` (was `c.name`), the average divided by the scored items, the Client option = `companyName`; found by tests: the async-option selects are controlled, a new report shows the loading state (no stale rows).
+  - Tests: api `reports.test.js` (53), `reports-columns.test.js` (static column check); `tests/helpers/migrationColumns.js` shared with `email-log-columns.test.js`, which now reads every column of a multi-column alter table; web `Reports.test.jsx` (17, rewritten), `params.test.js`, `MetricTile.test.jsx`, `DataTable.test.jsx`. Suites: api 1,805 / 93, web 708 / 66, svc 245; lint clean; algo:check 37 / 27.
+  - Docs: V2 §57 / Q34, FINAL_DESIGN_DECISIONS row 57, PRD FR-ADM-05 and §8, TRD §3.3 / §6.3, APP_FLOW §1.3, DATABASE_SCHEMA §6.8, USER_GUIDE §2.2 / §4.22 / §9, UI_REDESIGN §4 / §5, test-cases TC-173 to TC-184, HANDOFF, DEFENSE_DEMO_CHECKLIST Extra F.
+- Removed (decision 57): `apps/web/src/features/reports/sampleData.js` and the decision 34 / 40-4 sample preview (tiles, Applicant progress, Hiring outcomes, vacancy table, Week / Month / Year, inactive Export PDF / Excel).
 - Decision 56 (v2, Dec 6, 2026): **Competency score sheet** (panel p11; A16 internal, A22). No migration.
   - **API `modules/score-sheet`:** `GET /api/admin/applications/:id/score-sheet` (page data) and `…/score-sheet.pdf` (pdf-lib, never stored, `no-store`); admin area only (applicants 403); 409 without an evaluation.
   - **Source version (owner, audit M8):** the latest data version at or before the application's first interview (reused ratings: the evaluation); none that old → v1 "(recorded after the interview)"; none at all → the live rows.

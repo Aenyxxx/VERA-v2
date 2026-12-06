@@ -31,6 +31,7 @@ import { notificationsRouter } from "./modules/notifications/notifications.route
 import { adminPhotoRouter, applicantPhotoRouter } from "./modules/photos/photos.routes.js";
 import { publicVacanciesRouter } from "./modules/public-vacancies/public-vacancies.routes.js";
 import { reapplyRulesRouter } from "./modules/reapply-rules/reapply-rules.routes.js";
+import { reportsRouter } from "./modules/reports/reports.routes.js";
 import { adminRankingRouter } from "./modules/ranking/ranking.routes.js";
 import { adminRematchRouter, applicantOffersRouter } from "./modules/rematch/rematch.routes.js";
 import { resumesRouter } from "./modules/resumes/resumes.routes.js";
@@ -90,6 +91,7 @@ admin.use("/integrations/google", calendarRouter); // decision 53: Google Calend
 admin.use("/interview-defaults", interviewDefaultsRouter); // decision 53: Interview defaults tab (HR and admin)
 admin.use("/email-templates", emailTemplatesRouter); // decision 55 remainder: Email templates tab (HR and admin, A14)
 admin.use("/email-log", emailLogRouter); // decision 55 remainder: Email log tab + CSV export (HR and admin)
+admin.use("/reports", reportsRouter); // decision 57: Recruitment Reports + CSV export (HR and admin, read-only)
 admin.use("/competencies", competenciesRouter);
 admin.use("/competency-profile", competencyProfileRouter); // decision 54 (p10): HR and admin edit the profile (A14)
 admin.use("/vacancies", vacanciesRouter);

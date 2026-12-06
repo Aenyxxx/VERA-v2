@@ -1,41 +1,96 @@
-// Recruitment Reports placeholder (decision 34): HR and admin nav item (just before System Settings, decision 51), sample tiles, the pipeline and
-// hiring-outcome charts, the vacancy performance table, and no API call. Owner change Oct 20: no "Preview: sample data"
-// banner and no "Coming soon"; Export PDF / Export Excel are enabled but do nothing. Decision 40-4: a Week / Month /
-// Year selector (Month by default) switches between three consistent sample sets.
-import { render, screen, within } from "@testing-library/react";
+// Recruitment Reports (decision 57, p12; HR and admin): real data from GET /api/admin/reports, replacing the decision
+// 34 / 40-4 sample preview. The builder writes the report into the URL and the page reads it back; the tiles, the
+// "Endorsed and prospect pool by job role" chart and the table with its Total row come from the API; Export CSV
+// downloads the same report. Cut line A24: no saved reports, no PDF (and no Excel: the CSV replaces it).
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/apiClient", async (importOriginal) => ({
   ...(await importOriginal()),
-  api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), download: vi.fn() },
+  api: { get: vi.fn(), list: vi.fn(), post: vi.fn(), patch: vi.fn(), download: vi.fn() },
+  saveFile: vi.fn(),
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 
-const { api } = await import("@/lib/apiClient");
+const { api, ApiError, saveFile } = await import("@/lib/apiClient");
 const { toast } = await import("sonner");
-
-function LocationProbe() {
-  return <span data-testid="location">{useLocation().pathname}</span>;
-}
 const { ADMIN_NAV, navFor } = await import("@/layouts/navigation");
 const { routes } = await import("@/app/routes");
 const { default: Reports } = await import("./Reports");
 
-function renderPage() {
+const COMPANY = "66666666-6666-4666-8666-666666666666";
+const ROLE = "55555555-5555-4555-8555-555555555555";
+const PROVINCE = "0301400000";
+const CITY = "0301405000";
+const DEFAULT_QUERY = "type=endorsed&from=2026-12-01&to=2026-12-05&groupBy=jobRole&columns=endorsed%2CprospectPool%2Chired%2CavgFinal";
+
+const REPORT = {
+  tiles: { endorsed: 51, prospectPool: 105, hired: 23, hiredPercent: 45, avgFinal: 79.4 },
+  chart: [
+    { jobRoleId: ROLE, jobRole: "Cashier", endorsed: 18, prospectPool: 32 },
+    { jobRoleId: null, jobRole: null, endorsed: 3, prospectPool: 1 },
+  ],
+  rows: [
+    { jobRoleId: ROLE, jobRole: "Cashier", endorsed: 48, prospectPool: 104, hired: 22, applications: 300, avgFinal: 79.38 },
+    { jobRoleId: null, jobRole: null, endorsed: 3, prospectPool: 1, hired: 1, applications: 9, avgFinal: null },
+  ],
+  totals: { endorsed: 51, prospectPool: 105, hired: 23, applications: 309, avgFinal: 79.4 },
+};
+const EMPTY = {
+  tiles: { endorsed: 0, prospectPool: 0, hired: 0, hiredPercent: null, avgFinal: null },
+  chart: [],
+  rows: [],
+  totals: { endorsed: 0, prospectPool: 0, hired: 0, applications: 0, avgFinal: null },
+};
+
+let report;
+
+function LocationProbe() {
+  const location = useLocation();
+  return <span data-testid="location">{`${location.pathname}${location.search}`}</span>;
+}
+
+function renderPage(path = "/admin/reports") {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <MemoryRouter>
-      <Reports />
-    </MemoryRouter>,
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="/admin/reports" element={<><Reports /><LocationProbe /></>} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
+const reportCalls = () => api.get.mock.calls.map(([path]) => path).filter((p) => p.startsWith("/admin/reports?"));
+const tile = (label) => {
+  const number = within(screen.getByRole("region", { name: "Totals" })).getByText(label).nextElementSibling;
+  return { value: number.textContent, caption: number.nextElementSibling?.textContent };
+};
+const searchOf = () => new URLSearchParams(screen.getByTestId("location").textContent.split("?")[1] ?? "");
+
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-05T02:00:00Z")); // Saturday Dec 5, 2026, 10:00 in Manila
+  report = REPORT;
+  api.get.mockImplementation(async (path) => {
+    if (path.startsWith("/admin/reports?")) return report;
+    if (path === "/admin/job-roles?status=all") return [{ jobRoleId: ROLE, name: "Cashier", isActive: true }];
+    if (path === "/geo/provinces") return [{ code: PROVINCE, name: "Bulacan" }];
+    if (path === `/geo/provinces/${PROVINCE}/cities`) return [{ code: CITY, name: "City of Baliwag" }];
+    return [];
+  });
+  api.list.mockResolvedValue({ data: [{ companyId: COMPANY, companyName: "Kabayan Mart" }], meta: { page: 1, pageSize: 100, total: 1 } });
+  api.download.mockResolvedValue({ blob: new Blob(["x"]), filename: "vera-report-endorsed-2026-12-01-to-2026-12-05.csv" });
 });
+afterEach(() => vi.useRealTimers());
 
-describe("Recruitment Reports (decision 34)", () => {
+describe("Recruitment Reports (decision 57)", () => {
   it("is the second-to-last sidebar item for HR and for admin (System Settings is last), at /admin/reports, inside the staff area", () => {
     for (const role of ["hr", "admin"]) {
       const nav = navFor(ADMIN_NAV, role);
@@ -63,180 +118,267 @@ describe("Recruitment Reports (decision 34)", () => {
     expect(paths.filter(([p]) => p === "/admin/settings")).toEqual([["/admin/settings", true]]); // decision 51: HR and admin
   });
 
-  it("shows the sample tiles, both charts, and the vacancy table; no banner, no 'Coming soon'; no API call", () => {
+  it("first visit: the default report (Endorsed, this month in Manila, by job role) runs at once; tiles with their captions", async () => {
     renderPage();
+    expect(await screen.findByText("Cashier", { selector: "td *" })).toBeInTheDocument();
+    expect(reportCalls()).toEqual([`/admin/reports?${DEFAULT_QUERY}`]);
     expect(screen.getByRole("heading", { name: "Recruitment Reports", level: 1 })).toBeInTheDocument();
-    const tiles = screen.getByRole("region", { name: "Totals (sample)" });
-    for (const [label, value] of [["Total applications", "248"], ["Active vacancies", "5"], ["Endorsed", "22"], ["Deployed", "14"]]) {
-      expect(within(tiles).getByText(label).nextElementSibling).toHaveTextContent(value);
-    }
-    expect(within(tiles).queryByText("Hired")).not.toBeInTheDocument(); // decision 37C: hired = Deployed
-    // owner change Oct 20 (after the positive checks above on the same page): no banner and no "Coming soon"
-    expect(screen.queryByRole("note")).toBeNull();
-    expect(screen.queryByText(/Preview: sample data/i)).toBeNull();
-    expect(screen.queryByText(/not VERA's records/i)).toBeNull();
-    expect(screen.queryByText(/Coming soon/i)).toBeNull();
-    expect(document.body.textContent).not.toMatch(/Preview: sample data|Coming soon/i);
-    // decision 36: no page description
-    expect(screen.queryByText("Pipeline, hiring outcomes, and vacancy performance.")).not.toBeInTheDocument();
 
-    const pipeline = screen.getByRole("figure", { name: "Applicant progress" });
-    expect(screen.queryByRole("figure", { name: "Recruitment pipeline" })).not.toBeInTheDocument();
-    const bars = within(pipeline).getAllByRole("img");
-    expect(bars.map((b) => b.getAttribute("aria-label"))).toEqual([
-      "Applications: 248 applications, 100% of all applications",
-      "Qualified: 196 applications, 79% of all applications",
-      "Shortlisted: 64 applications, 26% of all applications",
-      "Interviewed: 48 applications, 19% of all applications",
-      "Passed: 31 applications, 13% of all applications",
-      "Endorsed: 22 applications, 9% of all applications",
-      "Deployed: 14 applications, 6% of all applications",
-    ]);
-    expect(bars[0].style.width).toBe("85%"); // the largest bar; the others scale from it
-    expect(bars[6].style.width).toBe(`${(14 / 248) * 85}%`);
+    expect(tile("Endorsed applicants")).toEqual({ value: "51", caption: "Dec 1 to Dec 5, 2026" });
+    expect(tile("Prospect pool")).toEqual({ value: "105", caption: "Active in talent pool" });
+    expect(tile("Deployed")).toEqual({ value: "23", caption: "45% of endorsed" });
+    expect(tile("Avg final score")).toEqual({ value: "79.40", caption: "Endorsed only" }); // 2 dp (A22), not the mockup's 79.4
 
-    const outcomes = screen.getByRole("figure", { name: "Hiring outcomes" });
-    expect(within(outcomes).getAllByRole("img").map((b) => b.getAttribute("aria-label"))).toEqual([
-      "Deployed: 14 of 22 (64%)",
-      "Not hired: 5 of 22 (23%)",
-      "Still with the client: 3 of 22 (14%)",
-    ]);
-    const legend = within(outcomes).getByRole("list", { name: "Legend" });
-    expect(within(legend).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
-      "Deployed14(64%)",
-      "Not hired5(23%)",
-      "Still with the client3(14%)",
-    ]);
-    // decision 36 (after the chart checks above): no "What happened to the 22 endorsed applicants." line
-    expect(within(outcomes).queryByText(/What happened to the/)).not.toBeInTheDocument();
+    const builder = screen.getByRole("form", { name: "Report builder" });
+    expect(within(builder).getByLabelText("Report type")).toHaveValue("endorsed");
+    expect(within(builder).getByLabelText("From")).toHaveValue("2026-12-01");
+    expect(within(builder).getByLabelText("To")).toHaveValue("2026-12-05");
+    expect(within(builder).getByLabelText("Group by")).toHaveValue("jobRole");
+    expect(within(builder).getByRole("button", { name: "This month" })).toHaveAttribute("aria-pressed", "true");
+  });
 
+  it("the table: the chosen columns, 'No job role', 2-dp averages or —, and a Total row under the rows", async () => {
+    renderPage();
+    await screen.findByText("Cashier", { selector: "td *" });
     const table = screen.getByRole("table");
-    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
-      "Vacancy", "Company", "Applications", "Shortlisted", "Endorsed", "Deployed", "Fill rate",
+    const [header, ...body] = within(table).getAllByRole("row");
+    expect(within(header).getAllByRole("columnheader").map((c) => c.textContent)).toEqual([
+      "Job role",
+      "Endorsed",
+      "Prospect pool",
+      "Deployed",
+      "Avg final score",
     ]);
-    const rows = within(table).getAllByRole("row").slice(1);
-    expect(rows).toHaveLength(5);
-    expect(within(rows[0]).getAllByRole("cell").map((c) => c.textContent)).toEqual([
-      "Store Crew", "Sample Food Corp.", "82", "20", "7", "5 of 6", "83%",
+    expect(body.map((r) => within(r).getAllByRole("cell").map((c) => c.textContent))).toEqual([
+      ["Cashier", "48", "104", "22", "79.38"],
+      ["No job role", "3", "1", "1", "—"],
+      ["Total", "51", "105", "23", "79.40"],
     ]);
-
-    expect(api.get).not.toHaveBeenCalled();
-    expect(api.post).not.toHaveBeenCalled();
-    expect(api.download).not.toHaveBeenCalled();
+    expect(body.at(-1).closest("tfoot")).not.toBeNull();
   });
 
-  it.each(["week", "month", "year"])(
-    "the %s sample numbers agree: the table adds up to the tiles, the pipeline, and the outcomes",
-    async (key) => {
-      const { SAMPLE_PERIODS } = await import("@/features/reports/sampleData");
-      const { tiles, pipeline, outcomes, vacancies } = SAMPLE_PERIODS[key];
-      const sum = (field) => vacancies.reduce((s, v) => s + v[field], 0);
-      const tile = (label) => tiles.find((t) => t.label === label).value;
-      const stage = (name) => pipeline.find((s) => s.stage === name).value;
-      expect(tiles.map((t) => t.label)).toEqual(["Total applications", "Active vacancies", "Endorsed", "Deployed"]);
-      expect(pipeline.map((s) => s.stage)).toEqual(["Applications", "Qualified", "Shortlisted", "Interviewed", "Passed", "Endorsed", "Deployed"]);
-      expect(sum("applications")).toBe(tile("Total applications"));
-      expect(sum("applications")).toBe(stage("Applications"));
-      expect(sum("shortlisted")).toBe(stage("Shortlisted"));
-      expect(sum("endorsed")).toBe(tile("Endorsed"));
-      expect(sum("endorsed")).toBe(stage("Endorsed"));
-      expect(sum("hired")).toBe(tile("Deployed"));
-      expect(sum("hired")).toBe(stage("Deployed"));
-      expect(outcomes.find((o) => o.key === "hired").value).toBe(tile("Deployed"));
-      expect(outcomes.reduce((s, o) => s + o.value, 0)).toBe(stage("Endorsed"));
-      expect(vacancies).toHaveLength(tile("Active vacancies"));
-      for (let i = 1; i < pipeline.length; i++) expect(pipeline[i].value).toBeLessThanOrEqual(pipeline[i - 1].value);
-      for (const v of vacancies) {
-        expect(v.hired).toBeLessThanOrEqual(Math.min(v.endorsed, v.slots)); // a fill rate never above 100%
-        expect(v.endorsed).toBeLessThanOrEqual(v.shortlisted);
-        expect(v.shortlisted).toBeLessThanOrEqual(v.applications);
-      }
-      expect(vacancies.every((v) => v.company.startsWith("Sample "))).toBe(true); // never a real client
-    },
-  );
-
-  it("decision 40-4: Week / Month / Year selector, Month by default; each period shows its own totals everywhere; still no API", async () => {
-    const user = userEvent.setup();
+  it("the chart: two bars per job role with their values, a legend, 'No job role', the filter caption; every bar focusable with a tooltip", async () => {
     renderPage();
-    const periods = screen.getByRole("tablist", { name: "Period" });
-    expect(within(periods).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Week", "Month", "Year"]);
-    expect(within(periods).getByRole("tab", { name: "Month" })).toHaveAttribute("aria-selected", "true");
-
-    const shows = (applications, vacancies, endorsed, deployed, firstRow) => {
-      const tiles = screen.getByRole("region", { name: "Totals (sample)" });
-      for (const [label, value] of [["Total applications", applications], ["Active vacancies", vacancies], ["Endorsed", endorsed], ["Deployed", deployed]]) {
-        expect(within(tiles).getByText(label).nextElementSibling).toHaveTextContent(String(value));
-      }
-      const bars = within(screen.getByRole("figure", { name: "Applicant progress" })).getAllByRole("img");
-      expect(bars[0]).toHaveAccessibleName(`Applications: ${applications} applications, 100% of all applications`);
-      expect(bars[6].getAttribute("aria-label")).toMatch(new RegExp(`^Deployed: ${deployed} applications`));
-      const ring = within(screen.getByRole("figure", { name: "Hiring outcomes" })).getAllByRole("img");
-      expect(ring[0].getAttribute("aria-label")).toMatch(new RegExp(`^Deployed: ${deployed} of ${endorsed} `));
-      const rows = within(screen.getByRole("table")).getAllByRole("row").slice(1);
-      expect(rows).toHaveLength(vacancies);
-      expect(within(rows[0]).getAllByRole("cell").map((c) => c.textContent)).toEqual(firstRow);
-    };
-
-    shows(248, 5, 22, 14, ["Store Crew", "Sample Food Corp.", "82", "20", "7", "5 of 6", "83%"]);
-    await user.click(within(periods).getByRole("tab", { name: "Week" }));
-    expect(within(periods).getByRole("tab", { name: "Week" })).toHaveAttribute("aria-selected", "true");
-    shows(46, 3, 4, 2, ["Store Crew", "Sample Food Corp.", "21", "6", "2", "1 of 6", "17%"]);
-    await user.click(within(periods).getByRole("tab", { name: "Year" }));
-    shows(2180, 8, 160, 110, ["Store Crew", "Sample Food Corp.", "610", "140", "42", "30 of 30", "100%"]);
-    await user.click(within(periods).getByRole("tab", { name: "Month" }));
-    shows(248, 5, 22, 14, ["Store Crew", "Sample Food Corp.", "82", "20", "7", "5 of 6", "83%"]);
-
-    expect(api.get).not.toHaveBeenCalled();
-    expect(api.post).not.toHaveBeenCalled();
-    expect(api.download).not.toHaveBeenCalled();
+    const chart = await screen.findByRole("figure", { name: "Endorsed and prospect pool by job role" });
+    expect(within(chart).getByText("All clients · all cities")).toBeInTheDocument();
+    expect(within(within(chart).getByRole("list", { name: "Legend" })).getAllByRole("listitem").map((i) => i.textContent)).toEqual([
+      "Endorsed",
+      "Prospect pool",
+    ]);
+    const bars = within(chart).getAllByRole("img");
+    expect(bars.map((b) => b.getAttribute("aria-label"))).toEqual([
+      "Cashier: 18 endorsed",
+      "Cashier: 32 prospect pool",
+      "No job role: 3 endorsed",
+      "No job role: 1 prospect pool",
+    ]);
+    for (const bar of bars) expect(bar).toHaveAttribute("tabindex", "0");
+    expect(within(chart).getAllByRole("tooltip", { hidden: true }).map((t) => t.textContent)).toEqual([
+      "18 endorsed · Cashier",
+      "32 prospect pool · Cashier",
+      "3 endorsed · No job role",
+      "1 prospect pool · No job role",
+    ]);
   });
 
-  it("owner change: Export PDF and Export Excel are enabled, and a click sends no request and changes nothing", async () => {
-    const user = userEvent.setup();
-    const fetchSpy = vi.spyOn(globalThis, "fetch");
-    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
-    URL.createObjectURL = vi.fn(() => "blob:x");
-    render(
-      <MemoryRouter initialEntries={["/admin/reports"]}>
-        <Routes>
-          <Route path="/admin/reports" element={<><Reports /><LocationProbe /></>} />
-        </Routes>
-      </MemoryRouter>,
+  it("URL params fill the builder and drive the call (the province stays in the page; only the city goes to the API)", async () => {
+    renderPage(
+      `/admin/reports?type=hires&from=2026-11-01&to=2026-11-30&companyId=${COMPANY}&jobRoleId=none&provinceCode=${PROVINCE}&cityCode=${CITY}&groupBy=client&columns=client,hired`,
     );
-    expect(screen.getByRole("heading", { name: "Recruitment Reports", level: 1 })).toBeInTheDocument();
-    for (const name of ["Export PDF", "Export Excel"]) {
-      const button = screen.getByRole("button", { name });
-      expect(button).toBeEnabled();
-      expect(button).not.toHaveAttribute("aria-disabled", "true");
-      expect(button).toHaveAttribute("type", "button");
-      expect(button).not.toHaveAttribute("aria-describedby");
-      const before = document.body.innerHTML;
-      await user.click(button);
-      expect(document.body.innerHTML).toBe(before); // nothing appears, moves, or changes (no toast, no dialog)
-      expect(screen.getByTestId("location")).toHaveTextContent("/admin/reports"); // no navigation
-    }
-    for (const call of [api.get, api.post, api.patch, api.download, fetchSpy, openSpy, URL.createObjectURL]) {
-      expect(call).not.toHaveBeenCalled();
-    }
-    expect(toast.success).not.toHaveBeenCalled();
-    expect(toast.error).not.toHaveBeenCalled();
-    fetchSpy.mockRestore();
-    openSpy.mockRestore();
+    await waitFor(() => expect(reportCalls()).toHaveLength(1));
+    expect(reportCalls()[0]).toBe(
+      `/admin/reports?type=hires&from=2026-11-01&to=2026-11-30&companyId=${COMPANY}&jobRoleId=none&cityCode=${CITY}&groupBy=client&columns=client%2Chired`,
+    );
+    const builder = screen.getByRole("form", { name: "Report builder" });
+    await waitFor(() => expect(within(builder).getByLabelText("City / Municipality")).toHaveValue(CITY));
+    expect(within(builder).getByLabelText("Report type")).toHaveValue("hires");
+    expect(within(builder).getByRole("combobox", { name: "Client" })).toHaveValue(COMPANY);
+    expect(within(builder).getByRole("combobox", { name: "Job role" })).toHaveValue("none");
+    expect(within(builder).getByLabelText("Province")).toHaveValue(PROVINCE);
+    // the report type's own column is ticked and locked
+    expect(within(builder).getByRole("checkbox", { name: "Deployed" })).toHaveAttribute("aria-disabled", "true");
+    expect(within(builder).getByRole("checkbox", { name: "Deployed" })).toBeChecked();
+    expect(await screen.findByText("Kabayan Mart · City of Baliwag")).toBeInTheDocument();
   });
 
-  it("every chart mark has a hover / focus tooltip with its value, and can be reached with the keyboard", () => {
+  it("decision 57 / Q4: the Client options are the companies' names (companyName), and the No job role / No city on profile options exist", async () => {
     renderPage();
-    const pipeline = screen.getByRole("figure", { name: "Applicant progress" });
-    const tips = within(pipeline).getAllByRole("tooltip", { hidden: true });
-    expect(tips).toHaveLength(7);
-    expect(tips[1]).toHaveTextContent("79% of all applications reached Qualified");
-    for (const bar of within(pipeline).getAllByRole("img")) expect(bar).toHaveAttribute("tabindex", "0");
+    const builder = screen.getByRole("form", { name: "Report builder" });
+    const client = within(builder).getByRole("combobox", { name: "Client" });
+    await waitFor(() => expect(within(client).getAllByRole("option").map((o) => o.textContent)).toEqual(["All clients", "Kabayan Mart"]));
+    expect(within(client).getByRole("option", { name: "Kabayan Mart" })).toHaveValue(COMPANY);
+    await waitFor(() =>
+      expect(within(within(builder).getByRole("combobox", { name: "Job role" })).getAllByRole("option").map((o) => o.textContent)).toEqual([
+        "All job roles",
+        "Cashier",
+        "No job role",
+      ]),
+    );
+    await waitFor(() =>
+      expect(within(within(builder).getByLabelText("Province")).getAllByRole("option").map((o) => o.textContent)).toEqual([
+        "All cities",
+        "Bulacan",
+        "No city on profile",
+      ]),
+    );
+  });
 
-    const outcomes = screen.getByRole("figure", { name: "Hiring outcomes" });
-    expect(within(outcomes).getAllByRole("tooltip", { hidden: true }).map((t) => t.textContent)).toEqual([
-      "14 (64%) Deployed",
-      "5 (23%) Not hired",
-      "3 (14%) Still with the client",
+  it("Run report writes the builder into the URL and runs that report; presets fill From / To (Week / Month / Year of 40-4)", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("Cashier", { selector: "td *" });
+    const builder = screen.getByRole("form", { name: "Report builder" });
+
+    await user.click(within(builder).getByRole("button", { name: "This week" }));
+    expect(within(builder).getByLabelText("From")).toHaveValue("2026-11-30"); // Monday
+    expect(within(builder).getByLabelText("To")).toHaveValue("2026-12-05");
+    expect(within(builder).getByRole("button", { name: "This week" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(builder).getByRole("button", { name: "This month" })).toHaveAttribute("aria-pressed", "false");
+    await user.click(within(builder).getByRole("button", { name: "This year" }));
+    expect(within(builder).getByLabelText("From")).toHaveValue("2026-01-01");
+
+    api.get.mockImplementation(async (path) => {
+      if (path.includes("groupBy=month")) return { ...EMPTY, rows: [{ month: "2026-11", endorsed: 0, prospectPool: 4, hired: 0, applications: 2, avgFinal: null }] };
+      if (path.startsWith("/admin/reports?")) return report;
+      return [];
+    });
+    await user.selectOptions(within(builder).getByLabelText("Report type"), "prospect_pool");
+    await user.selectOptions(within(builder).getByLabelText("Group by"), "month");
+    await user.selectOptions(within(builder).getByLabelText("Province"), "none"); // No city on profile
+    await user.click(within(builder).getByRole("checkbox", { name: "Applications" }));
+    expect(reportCalls()).toHaveLength(1); // a draft until Run report
+
+    await user.click(within(builder).getByRole("button", { name: "Run report" }));
+    await waitFor(() =>
+      expect(Object.fromEntries(searchOf())).toEqual({
+        type: "prospect_pool",
+        from: "2026-01-01",
+        to: "2026-12-05",
+        cityCode: "none",
+        groupBy: "month",
+        columns: "endorsed,prospectPool,hired,avgFinal,applications",
+      }),
+    ); // the submit (zod resolver) is asynchronous
+    await waitFor(() => expect(reportCalls()).toHaveLength(2));
+    expect(reportCalls()[1]).toBe(`/admin/reports?${searchOf().toString()}`);
+    expect(await screen.findByText("Nov 2026")).toBeInTheDocument(); // the new report's rows, with its own columns
+    expect(within(within(screen.getByRole("table")).getAllByRole("row")[0]).getAllByRole("columnheader").map((c) => c.textContent)).toEqual([
+      "Month",
+      "Endorsed",
+      "Prospect pool",
+      "Deployed",
+      "Avg final score",
+      "Applications",
     ]);
+  });
+
+  it("From after To is refused in the builder (nothing runs)", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("Cashier", { selector: "td *" });
+    const builder = screen.getByRole("form", { name: "Report builder" });
+    await user.clear(within(builder).getByLabelText("From"));
+    await user.type(within(builder).getByLabelText("From"), "2026-12-31");
+    await user.click(within(builder).getByRole("button", { name: "Run report" }));
+    expect(await within(builder).findByText("The end date is before the start date.")).toBeInTheDocument();
+    expect(reportCalls()).toHaveLength(1);
+  });
+
+  it("split rows, City and Month labels: 'No city on profile', 'Dec 2026', the Client column after the group", async () => {
+    report = {
+      ...REPORT,
+      rows: [
+        { cityCode: null, city: null, companyId: COMPANY, client: "Kabayan Mart", endorsed: 2, prospectPool: 0, hired: 0, applications: 0, avgFinal: 80 },
+        { cityCode: CITY, city: "City of Baliwag, Bulacan", companyId: null, client: null, endorsed: 1, prospectPool: 0, hired: 0, applications: 0, avgFinal: 70 },
+      ],
+      totals: { endorsed: 3, prospectPool: 0, hired: 0, applications: 0, avgFinal: 76.67 },
+    };
+    renderPage("/admin/reports?groupBy=city&columns=client,endorsed");
+    await screen.findByText("City of Baliwag, Bulacan");
+    const rows = within(screen.getByRole("table")).getAllByRole("row");
+    expect(within(rows[0]).getAllByRole("columnheader").map((c) => c.textContent)).toEqual(["City / Municipality", "Client", "Endorsed"]);
+    expect(rows.slice(1).map((r) => within(r).getAllByRole("cell").map((c) => c.textContent))).toEqual([
+      ["No city on profile", "Kabayan Mart", "2"],
+      ["City of Baliwag, Bulacan", "No client", "1"],
+      ["Total", "", "3"],
+    ]);
+  });
+
+  it("group by Month shows 'Dec 2026'", async () => {
+    report = { ...REPORT, rows: [{ month: "2026-12", endorsed: 4, prospectPool: 0, hired: 0, applications: 0, avgFinal: 75 }] };
+    renderPage("/admin/reports?groupBy=month&columns=endorsed");
+    expect(await screen.findByText("Dec 2026")).toBeInTheDocument();
+  });
+
+  it("'% of endorsed' above 100 is shown as is: '150% of endorsed'", async () => {
+    report = { ...REPORT, tiles: { endorsed: 2, prospectPool: 0, hired: 3, hiredPercent: 150, avgFinal: 80 } };
+    renderPage();
+    await waitFor(() => expect(tile("Deployed")).toEqual({ value: "3", caption: "150% of endorsed" }));
+  });
+
+  it("Export CSV downloads the same report and saves the file; no Export PDF / Export Excel (A24)", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("Cashier", { selector: "td *" });
+    expect(screen.queryByRole("button", { name: /Export PDF/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Export Excel/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Save report/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Export CSV" }));
+    expect(api.download).toHaveBeenCalledWith(`/admin/reports/export.csv?${DEFAULT_QUERY}`);
+    await waitFor(() => expect(saveFile).toHaveBeenCalledWith({ blob: expect.any(Blob), filename: "vera-report-endorsed-2026-12-01-to-2026-12-05.csv" }));
+  });
+
+  it("an export error shows its message", async () => {
+    const user = userEvent.setup();
+    api.download.mockRejectedValue(new ApiError(500, "INTERNAL", "Something went wrong. Please try again."));
+    renderPage();
+    await screen.findByText("Cashier", { selector: "td *" });
+    await user.click(screen.getByRole("button", { name: "Export CSV" }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Something went wrong. Please try again."));
+    expect(saveFile).not.toHaveBeenCalled();
+  });
+
+  it("empty result: the title-only empty state, tiles at 0 with —, the chart says nothing to chart, Export CSV disabled", async () => {
+    report = EMPTY;
+    renderPage();
+    expect(await screen.findByText("No results for these filters")).toBeInTheDocument();
+    expect(tile("Endorsed applicants").value).toBe("0");
+    expect(tile("Deployed")).toEqual({ value: "0", caption: "— of endorsed" });
+    expect(tile("Avg final score")).toEqual({ value: "—", caption: "Endorsed only" });
+    expect(screen.getByText("Nothing to chart for these filters.")).toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Export CSV" })).toBeDisabled();
+  });
+
+  it("an API error shows the error state with Try again", async () => {
+    const user = userEvent.setup();
+    api.get.mockImplementation(async (path) => {
+      if (path.startsWith("/admin/reports?")) throw new ApiError(500, "INTERNAL", "Something went wrong.");
+      return [];
+    });
+    renderPage();
+    expect(await screen.findByText("This list could not be loaded")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(reportCalls()).toHaveLength(2));
+  });
+
+  it("unknown URL values fall back to the defaults (no 400 from the page)", async () => {
+    renderPage("/admin/reports?type=everything&from=2026-02-30&to=x&groupBy=applicant&companyId=nope&cityCode=Baliuag&columns=endorsed,email");
+    await waitFor(() => expect(reportCalls()).toEqual(["/admin/reports?type=endorsed&from=2026-12-01&to=2026-12-05&groupBy=jobRole&columns=endorsed"]));
+  });
+
+  it("phone and xl layout: the builder first (one column), a right side panel from xl; Export CSV full width on phones", async () => {
+    renderPage();
+    await screen.findByText("Cashier", { selector: "td *" });
+    const builder = screen.getByRole("form", { name: "Report builder" });
+    const aside = builder.closest("aside");
+    const grid = aside.parentElement;
+    expect(grid).toHaveClass("grid", "grid-cols-1", "xl:grid-cols-[minmax(0,1fr)_22rem]");
+    expect(grid.firstElementChild).toBe(aside); // phones: the builder comes first
+    expect(aside).toHaveClass("xl:order-2");
+    expect(screen.getByRole("region", { name: "Totals" })).toHaveClass("grid-cols-1", "sm:grid-cols-2");
+    expect(screen.getByRole("button", { name: "Export CSV" })).toHaveClass("w-full", "sm:w-auto");
+    expect(within(builder).getByRole("button", { name: "Run report" })).toHaveClass("w-full");
+    expect(screen.getByRole("table").parentElement).toHaveClass("overflow-x-auto"); // the table scrolls in its card
   });
 });
