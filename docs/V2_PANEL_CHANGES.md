@@ -1,6 +1,6 @@
 # VERA v2 — Panel feedback changes (decisions 41–61)
 
-> Plan for the post-defense build. Status (Dec 6, 2026): **41–57, 60 and the 61 shell are built** (each decision's **Status** line; HANDOFF top section); 58, 59 and 61 remainder are open. The owner's answers A1–A35 are in §0 (Dec 2, 2026); new open questions Q29–Q36 are in §C. Repo `VERA-v2`, branch `master`; v1 = tag `v1-defense` in github.com/Aenyxxx/VERA (never changed).
+> Plan for the post-defense build. Status (Dec 6, 2026): **41–58, 60 and the 61 shell are built** (each decision's **Status** line; HANDOFF top section); 59 and 61 remainder are open. The owner's answers A1–A35 are in §0 (Dec 2, 2026); new open questions Q29–Q36 are in §C. Repo `VERA-v2`, branch `master`; v1 = tag `v1-defense` in github.com/Aenyxxx/VERA (never changed).
 > Sources: `docs/design/v2/panel-feedback-mockups.pdf` (pages p1–p15) and `docs/design/v2/schedule-interview.png`; current code read on Dec 2, 2026 (`master` = `5070e52`).
 > Rules: CLAUDE.md wins over older docs; ROADMAP §5 is superseded. Every DB change below is a **proposal**: nothing is written to `supabase/migrations/` until the owner answers yes to its exact table.column / bucket / setting list (session rule 4). FINAL_DESIGN_DECISIONS rows 41–61 are added **one by one, in the same task that builds each decision**, not ahead of the build (A35).
 > Baseline suites at the start (v1): svc **151**, web **377** (39 files), api **821** (49 files). Now (Dec 5, after `1d61cd8`): svc **245**, web **604** (58 files), api **1,396** (78 files).
@@ -819,6 +819,23 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 
 ### 58 — Application board (Kanban): drag to move stages, email on every move, undo; only moves the status rules allow (p13, p15)
 
+**Status: built (Dec 6, 2026), one stage; no migration, no status-machine change, no new write route** (core diffs reviewed in `private-notes/58-batch1.diff`, `58-batch2.diff`, then `58-fix.diff`: Drop was refused on a shortlisted card by the endorsement-item guard; the announcements moved to `features/board/announcements.js`).
+- **API** `modules/board/` (read-only; HR and admin, applicants 403): `GET /api/admin/board?vacancyId&companyId&cityCode` → `{ vacancy, vacancies, clients, cities, applicantCount, columns }`.
+  - **One vacancy at a time** (slots, the shortlist and Notify are per vacancy). Without `vacancyId`: the newest open vacancy (of the client when chosen), else the newest open / closed / endorsing / filled one, else `vacancy: null` ("No published vacancy yet"). A draft, archived or unknown vacancy → 404.
+  - Client narrows the vacancy list; City = **the applicant's city** (as in 57), choices from the vacancy's applicants (PSGC names).
+  - Card: photo, name, type, applied date, status, matching and final score, `nextStep`, the open interview attempt, the endorsement item, badges (Below threshold, Prescreen failed, New resume needs verification, Changed after interview scheduled, Docs verified, Docs requested, Invite sent, Awaiting client). **No email, phone, address, city, reasons, remarks or message bodies.**
+- **Columns (A18)** in `@vera/shared` `board.js`: Applied (waiting pool, below threshold, prescreen failed) · Shortlisted · Initial interview · Evaluated (passed, accepted job offer, old awaiting rows) · Endorsed / Final interview · For training · For requirements · For orientation (+ old For hiring) · Deployed · Closed (collapsed). Every status is in exactly one column (test).
+- **Moves** (`features/board/moves.js`, Q35): an **allowlist of 13 existing HR actions**, each with its existing route; the server still decides through `transition()`.
+  - **Simple, 6 s Undo (A4):** Proceed, Training passed, For orientation (`/endorsement-items/:id/advance`). Nothing is sent during the window; one pending move at a time (a second move, a filter change or leaving the page sends it at once; closing the tab sends nothing, said in the toast). Then "{Name} moved to {stage}. They were notified in VERA." (owner: the email depends on the active template).
+  - **Page:** Schedule interview, Compute final score (reused ratings) (the review sheet), Evaluate.
+  - **Dialog (A24, Cancel is the undo):** Notify and endorse, Mark as deployed, Not hired, Remove from endorsement, Training failed, Drop, Mark no-show: the existing dialogs, exported, unchanged. Dragged to Closed, the card's closing actions are separate drop zones.
+  - **Refused with the reason:** the automatic shortlist, backward, one stage at a time, the old rows, and the card guards (verify first, ratings on file, the interview time, the vacancy status, the endorsement item).
+  - A 409 / 422 after the commit: the server's message, the board refetched.
+- **Web:** `/admin/board`, nav item **Application Board** after Resume Screening (A13), phone tab **Board** (61); desktop drag (dnd-kit pointer + keyboard sensor: Space, arrows between stages, Space, Escape; screen-reader announcements) and **Move to…** on every movable card; phones (below `md`): stage chips + list, tap a card → **Move to…** with only the valid targets.
+- **Dependency:** `@dnd-kit/core` **6.3.1** (exact; with its own `@dnd-kit/accessibility` 3.1.1 and `@dnd-kit/utilities` 3.2.2).
+- **Tests:** api `board.test.js`, `board-columns.test.js` (every column of the sent SQL, the decision 44 fragments included), `shared-enums.test.js`; web `moves.test.js` (every action's route found in the API source, pages in `app/routes.jsx`, nothing the status machine forbids, the exact system-only list), `announcements.test.js`, `Board.test.jsx`, `BottomNav.test.jsx`.
+- **Skipped:** Board settings (A18); Undo after a move is sent; drag Applied → Shortlisted (the shortlist is automatic).
+
 **Current state**: no board; statuses move only through `apps/api/src/domain/statusMachine.js:24-69` (`MOVES`) and `transition()` :109; HR actions in screening (`screening.service.js:329-348` drop), interviews (`interviews.service.js:85-127`), evaluations (`evaluations.service.js:134-160`), ranking Notify (`ranking.service.js:80-143`), outcomes (`endorsements.service.js:119-257`). No drag-and-drop package.
 
 **Changes**
@@ -877,7 +894,7 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 
 **Status: Shell part built (Dec 2, 2026); the rest open.**
 - **Shell part (web only):**
-  - Bottom tab bar below `md` (`layouts/BottomNav.jsx`): applicant Profile · Jobs · Applications · Documents; HR / admin Home · Screening · Reports. **Board is added by decision 58**; until then the tab is left out (no page yet).
+  - Bottom tab bar below `md` (`layouts/BottomNav.jsx`): applicant Profile · Jobs · Applications · Documents; HR / admin Home · Screening · Reports. **Board is added by decision 58**; until then the tab is left out (no page yet). *(Built with 58, Dec 6, 2026: Home · Screening · Board · Reports.)*
   - Active tab highlighted with `aria-current`; tabs at least 56px; safe-area inset; content column padded so nothing hides behind the bar. The drawer keeps every item.
   - A12: "Applications" and a new sidebar item **My Applications** link to `/applicant#my-applications`, which scrolls My Profile to the existing card; My Profile and My Applications are never active together (`isNavItemActive`).
   - ConfirmDialog (and DeclarationDialog through it) opens as a **bottom sheet below `sm`** (`lib/useMediaQuery.js`), same props.
@@ -900,12 +917,12 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 | Google Calendar | **no SDK**: `fetch` (Node 24) to the Calendar REST API + OAuth token endpoint; own `lib/ics.js` | three calls (insert/patch/delete) and one token refresh; `googleapis` is very large for that; readable code for the panel | nothing new |
 | Email (app) | **Gmail SMTP with an App Password via `nodemailer`** (`lib/mailer.js`; A7) | the agency's own Gmail account, no second email provider; nodemailer is the standard Node SMTP client (STARTTLS, .ics attachments, message id) | **NEW**: `nodemailer` (api) |
 | Email (auth) | **Brevo SMTP relay set in Supabase Auth**, single sender = the agency Gmail (A7) | decision 41: Supabase custom SMTP + OTP template; Brevo is used for nothing else | nothing new (dashboard) |
-| Kanban drag and drop | **`@dnd-kit/core`** in apps/web | keyboard and touch sensors, screen-reader announcements (accessibility rule), small, no DOM reparenting; native HTML5 DnD has no touch/keyboard support; `react-beautiful-dnd` is archived | **NEW** (web) |
+| Kanban drag and drop | **`@dnd-kit/core`** in apps/web | keyboard and touch sensors, screen-reader announcements (accessibility rule), small, no DOM reparenting; native HTML5 DnD has no touch/keyboard support; `react-beautiful-dnd` is archived | **Installed** 6.3.1, exact (58; pointer + keyboard sensors used, no touch dragging: phones use Move to) |
 | PDF (score sheet; no report PDF, A24) | **`pdf-lib`** | already used for the packet | installed (api) |
 | CSV | hand-written escaping | trivial | nothing new |
 | PSGC / ZIP | data files from PSA and PHLPost converted by a script | reference data, no library | nothing new |
 
-New dependencies to approve: `pytesseract`, `Pillow`, `python-docx` (svc) · `@dnd-kit/core` (web) · `nodemailer` (api) · Tesseract binary (system). *(Installed so far: `pytesseract` 0.3.13, `Pillow` 13.0.0, `nodemailer` 10.6.2, Tesseract 5; python-docx not used; `@dnd-kit/core` comes with 58.)*
+New dependencies to approve: `pytesseract`, `Pillow`, `python-docx` (svc) · `@dnd-kit/core` (web) · `nodemailer` (api) · Tesseract binary (system). *(Installed so far: `pytesseract` 0.3.13, `Pillow` 13.0.0, `nodemailer` 10.6.2, Tesseract 5; python-docx not used; `@dnd-kit/core` 6.3.1 with 58, exact, plus its own `@dnd-kit/accessibility` 3.1.1 and `@dnd-kit/utilities` 3.2.2.)*
 
 ## 4. Risks (ranked)
 
@@ -916,7 +933,7 @@ New dependencies to approve: `pytesseract`, `Pillow`, `python-docx` (svc) · `@d
 5. **Rule 5 change (A1)**: recompute + shortlist refresh on edit touches the locked-slot logic and the resume-replacement race (HANDOFF §4); needs careful locking (vacancy row lock, svc before the transaction).
 6. **OCR quality and setup**: Tesseract on both Windows machines; slow scans hit the 60 s svc timeout; poor scans give low scores (the capture check must make this visible).
 7. **Editable competency profile**: removes the fixed-15 assumptions in shared, zod, tests and check scripts (s14 compares 15 ratings); WSM-03 reuse across item sets must stay explainable.
-8. **Status-machine safety on the board**: every drag must go through the existing endpoints; a client-side move table that drifts from `MOVES` would show wrong targets (test mirrors `MOVES`).
+8. **Status-machine safety on the board**: every drag must go through the existing endpoints; a client-side move table that drifts from `MOVES` would show wrong targets (test mirrors `MOVES`). *(58, Q35: an allowlist checked against `MOVES` and the API routes instead of a mirror.)*
 9. **Privacy**: photos, OCR text, consent evidence, email logs are PII; no PII in logs (rule 9), signed URLs only, `public-assets` must never hold applicant files. The Gmail App Password (`SMTP_PASS`) and the Google refresh token are secrets: `.env` and the encrypted column only.
 10. **Manuscript load**: new external entity (Google Calendar), Client as a user (59), new stores, many ERD entities; the redraw list grows (Day 10).
 
@@ -941,7 +958,7 @@ New dependencies to approve: `pytesseract`, `Pillow`, `python-docx` (svc) · `@d
 | 55 Applicant emails, templates, log — **built** (core Dec 2, remainder Dec 6, 2026; HTML email and Retry not built, owner) | L | yes (#18 written) | — |
 | 56 Score sheet PDF/print — **built (Dec 6, 2026)** | M | no | 44, 45, 48, 54 |
 | 57 Reports builder + CSV export (A24) — **built (Dec 6, 2026)** | L | no (`saved_report` cut, A24) | 47, 51 |
-| 58 Application board | L | no | 49, 53, 55 |
+| 58 Application board — **built (Dec 6, 2026)** | L | no | 49, 53, 55 |
 | 59 Client accounts (data only) | M | yes | — |
 | 60 Full width — **Built (Dec 2, 2026)** | S | no | — |
 | 61 Mobile — **shell part built (Dec 2, 2026)**; cards / filters open | M | no | 60, 58, 47 |
@@ -1030,5 +1047,5 @@ Day 8 is overfull and Days 1–7 are tight (≈ 27.5 developer-days of work in 8
 32. **54 default weights vs templates**: the competency profile's default section weights are "copied into new vacancies", but 51's templates and past-posting copies also carry weights. Order: template / past posting first, else the profile default? *Decide in 54's plan.* **→ Answered in 54 (Dec 5, 2026): yes; copied by the form from `/vacancies/defaults`; each vacancy keeps its own weights.**
 33. **54 who edits, and `audit_log` order**: A14 says HR and admin; PRD FR-ADM-04, TRD and APP_FLOW still say admin only (A14 is assumed to win). `audit_log` (#20e rest) is also needed by 55's templates tab: whichever of 54 / 55 remainder is built first adds it. *Confirm in 54's plan.* **→ Answered in 54 (Dec 5, 2026): HR and admin (A14 wins; PRD / TRD / APP_FLOW updated); `audit_log` added by 54's migration (area `competency_profile` written now).**
 34. **57 report definitions**: Prospect pool grouped by the job role of the **last** application's vacancy (A15) or the **source** application's vacancy (57 text)? Vacancies made before 51 have no job role: a "No job role" group? The City filter: the vacancy's deployment cities or the applicant's city? *Decide in 57's plan.* **→ Answered in 57 (Dec 6, 2026): the LAST application (latest `applied_at`, ties `application_id desc`, LEFT JOIN LATERAL); a "No job role" group; City = the applicant's city on the profile ("No city on profile"), for every report type (57 Status).**
-35. **58 board moves**: the status machine now has system-only moves (`waiting_pool` / `shortlisted` → `below_threshold`, recompute, decision 44). The board's move table must refuse them, so its test cannot simply mirror `MOVES`. *Confirm in 58's plan.*
+35. **58 board moves**: the status machine now has system-only moves (`waiting_pool` / `shortlisted` → `below_threshold`, recompute, decision 44). The board's move table must refuse them, so its test cannot simply mirror `MOVES`. *Confirm in 58's plan.* **→ Answered in 58 (Dec 6, 2026): the move table is an allowlist of 13 existing HR actions (each with its existing route), not a mirror of `MOVES`; every other status-machine move is system-only and refused on the board (the shortlist refresh, a recompute below the threshold, the close-out to not_selected / standby, account deactivation, reschedule approval, the final-interview time); `moves.test.js` checks the routes, that nothing forbidden is allowed, and the exact system-only list (a change to `MOVES` fails it).**
 36. **59 migration name and a client login**: #17 `20261204000000_v2_enum_values.sql` sorts before the written files and must be renamed (after `20261206012000`, before #22). And until the client UI exists, what does a `client` login see (`STAFF_ROLES` and the web redirect know only admin / hr / applicant)? *Decide in 59's plan.*

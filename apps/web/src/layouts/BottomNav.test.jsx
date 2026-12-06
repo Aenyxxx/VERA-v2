@@ -31,15 +31,19 @@ describe("BottomNav (decision 61)", () => {
     expect(current(nav)).toEqual(["Jobs"]);
   });
 
-  it("staff: Home · Screening · Reports (Board waits for decision 58); a sub-page keeps its tab active", () => {
+  it("staff: Home · Screening · Board · Reports (decision 58, p15); a sub-page keeps its tab active", () => {
     const nav = renderAt("/admin/screening/v1/a1", STAFF_BOTTOM_NAV);
     expect(linkInfo(nav)).toEqual([
       ["Home", "/admin"],
       ["Screening", "/admin/screening"],
+      ["Board", "/admin/board"],
       ["Reports", "/admin/reports"],
     ]);
-    expect(within(nav).queryByRole("link", { name: /Board/ })).not.toBeInTheDocument();
     expect(current(nav)).toEqual(["Screening"]);
+  });
+
+  it("on /admin/board only Board is active", () => {
+    expect(current(renderAt("/admin/board?vacancyId=v1", STAFF_BOTTOM_NAV))).toEqual(["Board"]);
   });
 
   it("Home is exact: /admin/reports marks only Reports", () => {

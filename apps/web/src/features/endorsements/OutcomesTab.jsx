@@ -113,8 +113,9 @@ function HireConsequence({ vacancy, preview, fills }) {
   );
 }
 
-/** Mark as deployed (only at For orientation) / not hired, with the consequence and optional remarks. */
-function OutcomeDialog({ item, outcome, vacancy, onClose }) {
+/** Mark as deployed (only at For orientation) / not hired, with the consequence and optional remarks. Also opened by the
+ * Application board (decision 58). */
+export function OutcomeDialog({ item, outcome, vacancy, onClose }) {
   const record = useRecordOutcome();
   const hiring = outcome === "hired";
   const fills = hiring && vacancy.hiredCount + 1 >= vacancy.slotsNeeded;
@@ -279,7 +280,7 @@ function AdvanceDialog({ item, onClose }) {
  * told the agency they will not continue. A reason is required (HR only, never shown to the applicant); the applicant
  * gets a neutral notice; no pool entry and no company block; the place counts again for Notify.
  */
-function RemoveDialog({ item, vacancy, onClose }) {
+export function RemoveDialog({ item, vacancy, onClose }) {
   const remove = useRemoveFromEndorsement();
   const [reason, setReason] = useState("");
   const [reasonError, setReasonError] = useState(null);
@@ -333,7 +334,7 @@ function RemoveDialog({ item, vacancy, onClose }) {
 }
 
 /** Decision 37C: Training failed only at For training (before Deployed). */
-function TrainingFailedDialog({ item, vacancy, onClose }) {
+export function TrainingFailedDialog({ item, vacancy, onClose }) {
   const trainingFailed = useTrainingFailed();
   return (
     <ConfirmDialog

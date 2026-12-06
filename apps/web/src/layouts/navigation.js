@@ -1,5 +1,5 @@
 // Sidebar destinations (UI_GUIDELINES §5). Competencies stay deferred (ROADMAP §6). User Management is back (Phase 4,
-// decision 19), admin only. Skills Bank (v2 decision 50, A13), then Recruitment Reports (decision 34; real data
+// decision 19), admin only. Application Board (v2 decision 58, A13) follows Resume Screening, as in mockup p13. Skills Bank (v2 decision 50, A13), then Recruitment Reports (decision 34; real data
 // since decision 57), then System Settings (v2 decision 51, p8; HR and admin, A14), always the last item.
 import { ROLES } from "@vera/shared";
 import {
@@ -11,6 +11,7 @@ import {
   FileText,
   Handshake,
   House,
+  Kanban,
   LayoutDashboard,
   Library,
   ListChecks,
@@ -27,6 +28,7 @@ export const ADMIN_NAV = [
   { label: "Job Vacancies", to: "/admin/vacancies", icon: BriefcaseBusiness },
   { label: "Applicant Management", to: "/admin/applicants", icon: Users },
   { label: "Resume Screening", to: "/admin/screening", icon: FileSearch },
+  { label: "Application Board", to: "/admin/board", icon: Kanban }, // decision 58 (A13; HR and admin)
   { label: "Interview Assessment", to: "/admin/interviews", icon: ClipboardCheck },
   { label: "Endorsement Management", to: "/admin/endorsements", icon: Handshake },
   { label: "Applicant Pool", to: "/admin/talent-pool", icon: UsersRound },
@@ -51,8 +53,8 @@ export const APPLICANT_NAV = [
   { label: "My Documents", to: "/applicant/documents", icon: FileText },
 ];
 
-// Decision 61 (mockup p15): the phone bottom tab bar, below md. The drawer keeps every item. Staff "Board" is added
-// with decision 58 (the Application Board page does not exist yet).
+// Decision 61 (mockup p15): the phone bottom tab bar, below md. The drawer keeps every item. Staff "Board" comes from
+// decision 58 (the Application Board, p15).
 export const APPLICANT_BOTTOM_NAV = [
   { label: "Profile", to: "/applicant", icon: UserRound, end: true },
   { label: "Jobs", to: "/applicant/jobs", icon: BriefcaseBusiness },
@@ -63,6 +65,7 @@ export const APPLICANT_BOTTOM_NAV = [
 export const STAFF_BOTTOM_NAV = [
   { label: "Home", to: "/admin", icon: House, end: true },
   { label: "Screening", to: "/admin/screening", icon: FileSearch },
+  { label: "Board", to: "/admin/board", icon: Kanban },
   { label: "Reports", to: "/admin/reports", icon: BarChart3 },
 ];
 

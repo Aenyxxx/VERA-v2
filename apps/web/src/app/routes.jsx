@@ -17,6 +17,7 @@ import Setup from "@/pages/applicant/Setup";
 import Applicants from "@/pages/admin/Applicants";
 import Companies from "@/pages/admin/Companies";
 import CompetencyProfile from "@/pages/admin/CompetencyProfile";
+import Board from "@/pages/admin/Board";
 import AdminDashboard from "@/pages/admin/Dashboard";
 import EndorsementPrint from "@/pages/admin/EndorsementPrint";
 import Endorsements from "@/pages/admin/Endorsements";
@@ -106,6 +107,7 @@ export const routes = [
               { path: "/admin/screening/:vacancyId", element: <ScreeningVacancy /> },
               { path: "/admin/screening/:vacancyId/:applicationId", element: <ScreeningVacancy /> },
               { path: "/admin/screening/:vacancyId/:applicationId/history", element: <ResumeHistory /> }, // decision 44 (p6)
+              { path: "/admin/board", element: <Board /> }, // decision 58 (p13 / p15): Application board, HR and admin
               // decision 53: the Schedule interview page (schedule / edit time / approve a reschedule)
               { path: "/admin/screening/:vacancyId/:applicationId/schedule", element: <ScheduleInterview mode="schedule" /> },
               { path: "/admin/interviews", element: <Interviews /> },

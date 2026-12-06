@@ -7,6 +7,7 @@ import { requireRole } from "./middleware/requireRole.js";
 import { applicantProfileRouter } from "./modules/applicant-profile/applicant-profile.routes.js";
 import { applicantsRouter } from "./modules/applicants/applicants.routes.js";
 import { applicationsRouter } from "./modules/applications/applications.routes.js";
+import { boardRouter } from "./modules/board/board.routes.js";
 import { calendarCallbackRouter, calendarRouter, interviewDefaultsRouter } from "./modules/calendar/calendar.routes.js";
 import { companiesRouter } from "./modules/companies/companies.routes.js";
 import { competenciesRouter, competencyProfileRouter } from "./modules/competencies/competencies.routes.js";
@@ -92,6 +93,7 @@ admin.use("/interview-defaults", interviewDefaultsRouter); // decision 53: Inter
 admin.use("/email-templates", emailTemplatesRouter); // decision 55 remainder: Email templates tab (HR and admin, A14)
 admin.use("/email-log", emailLogRouter); // decision 55 remainder: Email log tab + CSV export (HR and admin)
 admin.use("/reports", reportsRouter); // decision 57: Recruitment Reports + CSV export (HR and admin, read-only)
+admin.use("/board", boardRouter); // decision 58: Application board (HR and admin, read-only; moves use the existing routes)
 admin.use("/competencies", competenciesRouter);
 admin.use("/competency-profile", competencyProfileRouter); // decision 54 (p10): HR and admin edit the profile (A14)
 admin.use("/vacancies", vacanciesRouter);

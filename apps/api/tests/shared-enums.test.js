@@ -124,6 +124,34 @@ describe("@vera/shared mirrors the SQL enums", () => {
     }
   });
 
+  it("decision 58: every application status is in exactly one board column; the columns keep the stage order", () => {
+    const placed = shared.BOARD_COLUMNS.flatMap((column) => column.statuses);
+    expect([...placed].sort()).toEqual(Object.values(shared.APPLICATION_STATUS).sort());
+    expect(new Set(placed).size).toBe(placed.length);
+    expect(shared.BOARD_COLUMNS.map((c) => c.id)).toEqual([
+      "applied", "shortlisted", "interview", "evaluated", "endorsed", "training", "requirements", "orientation", "deployed", "closed",
+    ]);
+    expect(Object.values(shared.BOARD_COLUMN_LABELS)).toEqual([
+      "Applied", "Shortlisted", "Initial interview", "Evaluated", "Endorsed / Final interview", "For training", "For requirements",
+      "For orientation", "Deployed", "Closed",
+    ]);
+    for (const status of Object.values(shared.APPLICATION_STATUS)) {
+      expect(shared.BOARD_COLUMNS.find((c) => c.id === shared.boardColumnOf(status)).statuses).toContain(status);
+    }
+    expect(shared.boardColumnOf("unknown")).toBeNull();
+    // the stage columns hold exactly the 37C client stages, one each
+    expect(["training", "requirements", "orientation", "deployed"].map((id) => shared.BOARD_COLUMNS.find((c) => c.id === id).statuses[0])).toEqual(
+      shared.CLIENT_STAGES.slice(1),
+    );
+    // the Closed column = every final status but Deployed and the two not-shortlisted ends (shown under Applied)
+    const closed = shared.BOARD_COLUMNS.find((c) => c.id === "closed").statuses;
+    expect([...closed].sort()).toEqual(
+      [...shared.APPLICATION_OUTCOME.FAILED, ...shared.APPLICATION_OUTCOME.NEUTRAL]
+        .filter((s) => s !== "prescreen_failed" && s !== "below_threshold")
+        .sort(),
+    );
+  });
+
   it("every application status has exactly one outcome class (BR-17..BR-19)", () => {
     const classes = Object.values(shared.APPLICATION_OUTCOME).flat();
     expect([...classes].sort()).toEqual(Object.values(shared.APPLICATION_STATUS).sort());

@@ -38,6 +38,7 @@
 | `/admin/applicants` · `/admin/applicants/:id` | Applicant Management · applicant detail *(Sprint S18: the detail page is cut, so `/:id` stays a placeholder; §4.7)* | Applicant Management |
 | `/admin/screening` · `/admin/screening/:vacancyId` · `/admin/screening/:vacancyId/:applicationId` | Resume Screening | Resume Screening |
 | `/admin/screening/:vacancyId/:applicationId/history` | *(v2, decision 44)* Resume history (versions, What changed, Download v1 / latest) | Resume Screening |
+| `/admin/board` | *(v2, decision 58, p13 / p15)* **Application Board**: one vacancy's applications by stage (filters `vacancyId`, `companyId`, `cityCode` in the URL; a local name search); drag or **Move to…** (§4.9) | Application Board (after Resume Screening; phones: the **Board** tab) |
 | `/admin/interviews` · `/admin/interviews/:vacancyId` | Interview Assessment | Interview Assessment |
 | `/admin/screening/:vacancyId/:applicationId/schedule` · `/admin/interviews/:vacancyId/:interviewId/edit` · `…/approve` | *(v2, decision 53)* **Schedule interview** page (schedule, Edit time, Approve a reschedule; replaces the dialog) | Resume Screening / Interview Assessment |
 | `/admin/endorsements` · `/admin/endorsements/:vacancyId` | Endorsement Management: tabs Candidates · Outcomes · Post-hiring *(decision 39-3: Outcomes only)* | Endorsement Management |
@@ -358,6 +359,24 @@ Hired count = slots → vacancy `filled`.
   - The server pages the list, 20 per page: "Showing x–y of total", Previous / Next.
   - Empty, no-match and error states.
   - **No detail page** (cut, ROADMAP §6): rows do not link. HR sees an applicant's profile and documents in the Resume Screening review sheet (§4.2).
+
+### 4.9 Application board *(v2, decision 58; HR and admin)*
+- **One vacancy at a time** (`GET /api/admin/board`): the newest open vacancy unless HR picks another (Vacancy; Client narrows the list; City / municipality = the applicant's city), "N applicants · M slots", a local name search. Columns: Applied (waiting pool, below threshold, prescreen failed) · Shortlisted · Initial interview · Evaluated · Endorsed / Final interview · For training · For requirements · For orientation · Deployed · Closed (collapsed; **Show** lists its cards read-only).
+- **No new move and no new route:** a drop (or a **Move to…** choice) is resolved by `features/board/moves.js`, an allowlist of the HR actions below; the server still decides through `transition()` (§5.1).
+
+| From → to | What happens |
+|---|---|
+| Endorsed / Final interview → For training; For training → For requirements; For requirements → For orientation | **6 s Undo**, then `POST /endorsement-items/:id/advance` (the stage notice). Nothing is sent before the 6 s end; **Undo** = nothing happened. One pending move at a time: another move, a filter change or leaving the page sends it at once; closing the tab sends nothing. A 409 / 422 → the card returns, the server's message, the board reloads |
+| Shortlisted → Initial interview | the **Schedule interview** page (only when verified and no ratings on file) |
+| Shortlisted → Evaluated | the review sheet's **Compute final score (reused ratings)** (only with ratings on file) |
+| Initial interview → Evaluated | the evaluation page (after the interview time) |
+| Evaluated → Endorsed / Final interview | the **Notify and endorse** dialog for that applicant (open, closed or endorsing vacancy) |
+| For orientation → Deployed | the **Mark as deployed** dialog (may fill the vacancy and run the close-out) |
+| → Closed (one drop zone per action) | Not hired · Remove from endorsement (Final interview) · Training failed (For training) · Drop (Shortlisted) · Mark no-show (Initial interview, after the time): their existing dialogs |
+| anything else | **refused with the reason**: the shortlist is automatic (Applied → Shortlisted), cards return to Applied only through the shortlist or a new resume's matching, stages only move forward, one stage at a time, Deployed is final, a closed application does not move, and the system-only moves (§5.1: shortlist refresh, recompute below the threshold, close-out, account deactivation) |
+
+- **Desktop:** drag with the mouse or the keyboard (Space or Enter picks up, arrows choose a stage, Space or Enter drops, Escape cancels; screen-reader announcements), or **Move to…** on the card. **Phones** (below `md`): stage chips and the stage's list; tap a card → **Move to…** with only the valid targets (or the reason when there is none).
+- Not built: Board settings (A18), Undo after a move is sent (A4, A24).
 
 ---
 

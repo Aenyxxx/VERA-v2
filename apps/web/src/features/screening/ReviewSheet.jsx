@@ -262,7 +262,8 @@ function RequestDialog({ preset, documents, onClose, onConfirm, pending }) {
   );
 }
 
-function DropDialog({ companyName, applicantName, onClose, onConfirm, pending, error }) {
+/** Drop (FR-SCR-05): reason + remarks. Also opened by the Application board (decision 58). */
+export function DropDialog({ companyName, applicantName, onClose, onConfirm, pending, error }) {
   const [reason, setReason] = useState("failed_verification");
   const [remarks, setRemarks] = useState("");
   return (

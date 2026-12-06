@@ -27,6 +27,19 @@ export function noShowState(interview, now = new Date()) {
 }
 
 /**
+ * Consequence text for Mark no-show: closed, company blocked for this applicant (BR-19), slot refilled. Used by
+ * Interview Assessment and the Application board (decision 58), so both confirms say the same.
+ * @param {{ status: string, jobTitle: string, companyName: string }} interview
+ */
+export function noShowDescription(interview) {
+  const why =
+    interview.status === INTERVIEW_STATUS.CONFIRMED
+      ? "The applicant did not attend the interview." // decision 37: set at once, never confirmed by the applicant
+      : "The applicant did not confirm the interview by the deadline."; // old rows only
+  return `${why} Their application for ${interview.jobTitle} is closed, they can no longer apply to ${interview.companyName}'s jobs, and the next applicant in line moves up automatically.`;
+}
+
+/**
  * Evaluate (FR-INT-06, S14): only a confirmed interview whose start time has passed. Mirrors the API's check
  * (scheduled_at <= now() under the locks), which stays the real guard.
  * @returns {{ allowed: boolean, reason: string|null }}

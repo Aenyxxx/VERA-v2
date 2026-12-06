@@ -39,7 +39,16 @@ export function columnsOf(table) {
  * @param {string[]} aliases e.g. ["n", "u", "p"]
  */
 export function aliasColumnsIn(relativePath, aliases) {
-  const source = readFileSync(path.join(repoRoot, relativePath), "utf8");
+  return aliasColumnsInText(readFileSync(path.join(repoRoot, relativePath), "utf8"), aliases);
+}
+
+/**
+ * Every distinct alias.column a SQL text names, for the given aliases (decision 58: the SQL a repository really sends,
+ * with the fragments it embeds from other files).
+ * @param {string} text
+ * @param {string[]} aliases
+ */
+export function aliasColumnsInText(text, aliases) {
   const pattern = new RegExp(`\\b(${aliases.join("|")})\\.([a-z_]+)\\b`, "g");
-  return [...new Set([...source.matchAll(pattern)].map(([, alias, column]) => `${alias}.${column}`))];
+  return [...new Set([...text.matchAll(pattern)].map(([, alias, column]) => `${alias}.${column}`))];
 }

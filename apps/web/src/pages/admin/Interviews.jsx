@@ -15,7 +15,7 @@ import { StatusBadge } from "@/components/shared/StatusBadge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { useDeclineReschedule, useInterviews, useMarkNoShow } from "@/features/interviews/api";
-import { evaluateState, noShowState } from "@/features/interviews/rules";
+import { evaluateState, noShowDescription, noShowState } from "@/features/interviews/rules";
 import { formatDateTime } from "@/lib/format";
 import { manilaTimeRange } from "@/lib/manilaTime";
 
@@ -29,15 +29,6 @@ function useNow(intervalMs = 30_000) {
     return () => clearInterval(id);
   }, [intervalMs]);
   return now;
-}
-
-/** Consequence text for Mark no-show: closed, company blocked for this applicant (BR-19), slot refilled. */
-function noShowDescription(interview) {
-  const why =
-    interview.status === INTERVIEW_STATUS.CONFIRMED
-      ? "The applicant did not attend the interview." // decision 37: set at once, never confirmed by the applicant
-      : "The applicant did not confirm the interview by the deadline."; // old rows only
-  return `${why} Their application for ${interview.jobTitle} is closed, they can no longer apply to ${interview.companyName}'s jobs, and the next applicant in line moves up automatically.`;
 }
 
 /**

@@ -20,3 +20,4 @@ export * from "./calendar.js";
 export * from "./audit.js";
 export * from "./emailTemplates.js";
 export * from "./reports.js";
+export * from "./board.js";
