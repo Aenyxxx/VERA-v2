@@ -22,11 +22,8 @@ import { stageCoordinates } from "@/features/board/keyboard";
 import { closingActionsFor, pagePath, resolveMove } from "@/features/board/moves";
 import { MoveToSheet } from "@/features/board/MoveToSheet";
 import { usePendingMove } from "@/features/board/usePendingMove";
-import { useMediaQuery } from "@/lib/useMediaQuery";
+import { BELOW_MD_QUERY, useMediaQuery } from "@/lib/useMediaQuery";
 import { cn } from "@/lib/utils";
-
-/** Below md (768px): stage chips + list + "Move to…" (p15), no dragging. */
-const BELOW_MD_QUERY = "(max-width: 767.98px)";
 
 /**
  * Application board (decision 58, panel p13 / p15; A4, A18, A24): one vacancy's applications by stage. Desktop: drag a
@@ -42,7 +39,7 @@ export default function Board() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const pendingMove = usePendingMove();
-  const phone = useMediaQuery(BELOW_MD_QUERY);
+  const phone = useMediaQuery(BELOW_MD_QUERY); // below md: stage chips + list + "Move to…" (p15), no dragging
   const [search, setSearch] = useState("");
   const [moveTo, setMoveTo] = useState(null); // card
   const [dialog, setDialog] = useState(null); // { card, action }

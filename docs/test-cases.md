@@ -177,6 +177,15 @@
 | TC-213 | decision 59 (demo seed) | `seed:demo` guard | With Kabayan Mart requiring approval, run `pnpm --filter api seed:demo` | Kabayan Mart's demo vacancy is neither created nor published ("skipped: client approval required"); the other demo company is unchanged | | |
 | TC-214 | decision 59 (audit) | History is append-only | After TC-201 to TC-207 read the vacancy's history; look for an edit or delete action anywhere | Every round is listed newest first with date and actor; no screen or route changes or deletes a history line | | |
 
+## 6c. v2: Phone layout (decision 61 remainder)
+
+*Before running:* migrations 4–16 applied in filename order with their DATABASE_SCHEMA §7 checks (the API needs them). Widths in Chrome DevTools device mode: **360, 390 and 768 px** (768 = the desktop layout). Automated: `DataTable.test.jsx`, `Applicants.test.jsx` and `EmailLogTab.test.jsx` (card mode).
+
+| TC | FR | Scenario | Steps / data | Expected result | Actual | Status |
+|---|---|---|---|---|---|---|
+| TC-215 | FR-ADM-02 (decision 61) | Applicant Management cards on a phone | At 360, 390, then 768 px: open Applicant Management; search; Next; Deactivate (or Activate) and Early reapply from a card | 360 / 390: one card per applicant (photo or initials, name, email, Current application with job · client and the status, Last update, Account with the reason, full-width Deactivate or Activate and Early reapply, each at least 44 px tall); the buttons open the same dialogs (as bottom sheets); the pager is under the cards; no sideways scroll of the page. 768: the table, as before | | |
+| TC-216 | FR-NOTIF-02 (decision 61) | Email log cards on a phone | At 360, 390, then 768 px: System Settings → Email log; pick a Delivery filter; Next | 360 / 390: one card per email (applicant and email, the delivery badge with the error code, the update, Job, Attempts, Created, Sent or "—"); the filters and the pager work as on desktop; no sideways scroll of the page. 768: the table | | |
+
 ## 7. Ranking, endorsement, outcomes
 
 | TC | FR | Scenario | Steps / data | Expected result | Actual | Status |

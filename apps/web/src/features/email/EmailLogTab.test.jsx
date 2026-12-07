@@ -1,11 +1,14 @@
 // Decision 55 remainder: System Settings → Email log (A14 HR and admin). Filters in the URL and the request
 // (Philippine calendar days), the delivery badges with the error code, server paging, the application filter from the
-// review sheet / Schedule interview page, and Export CSV with the same filters.
+// review sheet / Schedule interview page, and Export CSV with the same filters. Decision 61: on phones every email is
+// a card with the same data.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { formatDateTime } from "@/lib/format";
 
 vi.mock("@/lib/apiClient", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -134,5 +137,53 @@ describe("Email log tab", () => {
     api.list.mockImplementation(async (path) => (path.startsWith("/admin/email-log?") ? { data: [], meta: { page: 1, pageSize: 20, total: 0 } } : { data: [], meta: {} }));
     renderAt();
     expect(await screen.findByText("No emails yet")).toBeInTheDocument();
+  });
+});
+
+describe("decision 61: Email log cards on phones", () => {
+  beforeEach(() => {
+    // a phone: every width query matches (below sm and below md)
+    window.matchMedia = vi.fn((query) => ({ matches: true, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+  });
+  afterEach(() => {
+    delete window.matchMedia;
+  });
+
+  const cardOf = async (name) => (await screen.findByText(name)).closest("li");
+  const valueOf = (card, term) => within(card).getByText(term, { selector: "dt" }).nextElementSibling;
+
+  it("each email is a card: applicant + email, delivery with the error code, update, job, attempts, created, sent; no table", async () => {
+    renderAt();
+    const ana = await cardOf("Ana Cruz");
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("listitem")).toHaveLength(4);
+    expect(ana).toHaveTextContent("Ana Cruzana@example.testSentInterview scheduled: Cashier");
+    expect(valueOf(ana, "Job")).toHaveTextContent(/^Cashier$/);
+    expect(valueOf(ana, "Attempts")).toHaveTextContent(/^1$/);
+    expect(valueOf(ana, "Created")).toHaveTextContent(formatDateTime(ROW.createdAt));
+    expect(valueOf(ana, "Sent")).toHaveTextContent(formatDateTime(ROW.sentAt));
+
+    const ben = await cardOf("Ben Reyes");
+    expect(within(ben).getByText("Failed")).toHaveAttribute("title", "EAUTH 535");
+    expect(ben).toHaveTextContent("EAUTH 535");
+    expect(valueOf(ben, "Sent")).toHaveTextContent(/^—$/); // not sent
+    expect(valueOf(ben, "Attempts")).toHaveTextContent(/^3$/);
+    expect(within(await cardOf("Cara Lim")).getByText("Expired")).toBeInTheDocument();
+    const dan = await cardOf("Dan Cruz");
+    expect(within(dan).getByText("Pending")).toBeInTheDocument();
+    expect(valueOf(dan, "Job")).toHaveTextContent(/^—$/); // no job
+    expect(screen.getByText("Showing 1–4 of 41")).toBeInTheDocument();
+  });
+
+  it("filters and paging work the same under the cards", async () => {
+    const { user } = renderAt("&page=2");
+    expect(await cardOf("Page Two")).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("Delivery"), "failed");
+    await waitFor(() => expect(lastQuery().get("status")).toBe("failed"));
+    expect(lastQuery().get("page")).toBe("1");
+    await cardOf("Ana Cruz");
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await cardOf("Page Two");
+    expect(lastQuery().get("page")).toBe("2");
   });
 });

@@ -112,11 +112,75 @@ function columnsFor(onAccount, onEarly) {
   ];
 }
 
+/** Decision 61: one applicant as a card on phones, with the same data and buttons as the table row. */
+function ApplicantCard({ applicant: r, onAccount, onEarly }) {
+  const inactive = r.accountStatus === "inactive";
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex items-center gap-3">
+        <PhotoDisc
+          as="span"
+          name={r.applicantName}
+          photoUrl={r.photoUrl}
+          className="flex size-10 shrink-0 items-center justify-center rounded-full bg-nav text-label-sm font-semibold text-white"
+        />
+        <div className="flex min-w-0 flex-col">
+          <span className="font-semibold text-heading">{r.applicantName}</span>
+          <span className="text-body-sm break-all text-muted-foreground">{r.email}</span>
+        </div>
+      </div>
+      <dl className="flex flex-col gap-2 text-body-sm">
+        <div>
+          <dt className="text-muted-foreground">Current application</dt>
+          <dd className="flex flex-wrap items-center gap-2">
+            {r.applicationId ? (
+              <>
+                <span className="text-heading">
+                  {r.jobTitle} · {r.companyName}
+                </span>
+                {r.status && <StatusBadge kind="application" value={r.status} />}
+              </>
+            ) : (
+              <span className="text-muted-foreground">No applications yet</span>
+            )}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-muted-foreground">Last update</dt>
+          <dd className="tabular">{formatDateTime(r.lastUpdate)}</dd>
+        </div>
+        <div>
+          <dt className="text-muted-foreground">Account</dt>
+          <dd className="flex flex-col items-start gap-1">
+            <Badge className={TONE_CLASSES[inactive ? "neutral" : "success"]}>{inactive ? "Inactive" : "Active"}</Badge>
+            {inactive && r.deactivationReason && <span className="break-words text-muted-foreground">Reason: {r.deactivationReason}</span>}
+          </dd>
+        </div>
+      </dl>
+      <div className="flex flex-col gap-2">
+        <Button
+          variant={inactive ? "secondary" : "destructive"}
+          className="min-h-11 w-full"
+          aria-label={`${inactive ? "Activate" : "Deactivate"} ${r.applicantName}'s account`}
+          onClick={() => onAccount(r)}
+        >
+          {inactive ? <UserCheck aria-hidden="true" /> : <UserX aria-hidden="true" />}
+          {inactive ? "Activate" : "Deactivate"}
+        </Button>
+        <Button variant="secondary" className="min-h-11 w-full" aria-label={`Early reapply for ${r.applicantName}`} onClick={() => onEarly(r)}>
+          <History aria-hidden="true" />
+          Early reapply
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 /**
  * Applicant Management (FR-ADM-02, S18): every applicant with their current application (ongoing or hired first,
  * else the latest). Search, status filter (the dashboard tiles), and page live in the URL, so a tile link opens
  * the same filtered list. The server pages the list. Decision 39-4: an Account column (Active / Inactive, HR's reason,
- * Deactivate / Activate for every applicant; HR and admin).
+ * Deactivate / Activate for every applicant; HR and admin). Decision 61: on phones each applicant is a card.
  */
 export default function Applicants() {
   const [params, setParams] = useSearchParams();
@@ -193,6 +257,7 @@ export default function Applicants() {
 
       <DataTable
         columns={columnsFor(setChanging, setEarly)}
+        mobileCard={(r) => <ApplicantCard applicant={r} onAccount={setChanging} onEarly={setEarly} />}
         data={rows}
         pageSize={PAGE_SIZE}
         isLoading={applicants.isPending}

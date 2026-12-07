@@ -1,6 +1,6 @@
 # VERA v2 — Panel feedback changes (decisions 41–61)
 
-> Plan for the post-defense build. Status (Dec 6, 2026): **41–60 and the 61 shell are built** (each decision's **Status** line; HANDOFF top section); the 61 remainder is open. The owner's answers A1–A35 are in §0 (Dec 2, 2026); new open questions Q29–Q36 are in §C. Repo `VERA-v2`, branch `master`; v1 = tag `v1-defense` in github.com/Aenyxxx/VERA (never changed).
+> Plan for the post-defense build. Status (Dec 7, 2026): **41–60 and the 61 shell are built** (each decision's **Status** line; HANDOFF top section); the 61 remainder: Stage A (table cards) built, Stages B and C open. The owner's answers A1–A35 are in §0 (Dec 2, 2026); new open questions Q29–Q36 are in §C. Repo `VERA-v2`, branch `master`; v1 = tag `v1-defense` in github.com/Aenyxxx/VERA (never changed).
 > Sources: `docs/design/v2/panel-feedback-mockups.pdf` (pages p1–p15) and `docs/design/v2/schedule-interview.png`; current code read on Dec 2, 2026 (`master` = `5070e52`).
 > Rules: CLAUDE.md wins over older docs; ROADMAP §5 is superseded. Every DB change below is a **proposal**: nothing is written to `supabase/migrations/` until the owner answers yes to its exact table.column / bucket / setting list (session rule 4). FINAL_DESIGN_DECISIONS rows 41–61 are added **one by one, in the same task that builds each decision**, not ahead of the build (A35).
 > Baseline suites at the start (v1): svc **151**, web **377** (39 files), api **821** (49 files). Now (Dec 5, after `1d61cd8`): svc **245**, web **604** (58 files), api **1,396** (78 files).
@@ -903,14 +903,17 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 
 ### 61 — Mobile view fixes (p15)
 
-**Status: Shell part built (Dec 2, 2026); the rest open.**
+**Status: Shell part built (Dec 2, 2026); remainder Stage A (DataTable cards) built Dec 7, 2026; Stages B and C open.**
 - **Shell part (web only):**
   - Bottom tab bar below `md` (`layouts/BottomNav.jsx`): applicant Profile · Jobs · Applications · Documents; HR / admin Home · Screening · Reports. **Board is added by decision 58**; until then the tab is left out (no page yet). *(Built with 58, Dec 6, 2026: Home · Screening · Board · Reports.)*
   - Active tab highlighted with `aria-current`; tabs at least 56px; safe-area inset; content column padded so nothing hides behind the bar. The drawer keeps every item.
   - A12: "Applications" and a new sidebar item **My Applications** link to `/applicant#my-applications`, which scrolls My Profile to the existing card; My Profile and My Applications are never active together (`isNavItemActive`).
   - ConfirmDialog (and DeclarationDialog through it) opens as a **bottom sheet below `sm`** (`lib/useMediaQuery.js`), same props.
   - Every dialog is sized with **100dvh** (base `DialogContent`; CompanyFormDialog, ScheduleInterviewDialog and ScoreBreakdownDialog no longer use `vh`).
-- **Still open (later 61 parts / their decisions):** `DataTable` card mode, filter chips + Filters sheet, per-page phone layouts, the manual 360 px check of the 5 p15 screens once those pages exist.
+- **Remainder, Stage A (web only, Dec 7, 2026; shared diff reviewed in `private-notes/61-stageA.diff`):**
+  - `DataTable` gets an optional `mobileCard` prop: below `md` (`BELOW_MD_QUERY`, now exported by `lib/useMediaQuery.js`; Board imports it) one card per row instead of the table, with the same loading / empty / no-match / error states, client pager and server `footer`; no sort buttons and no Total row in card mode. Without the prop a table is unchanged on every width.
+  - Of the five pages named below, only **Applicant Management** and **Email log** render `DataTable`; both pass `mobileCard` (Applicant Management: full-width Deactivate / Activate and Early reapply, 44 px, the table's aria-labels). Resume Screening (shortlist rows), the Board (58's phone view) and the HR Job list (vacancy cards) were already card layouts. Every other table keeps its sideways scroll.
+- **Still open:** Stage B (the Filters sheet on the applicant Job Vacancies page), Stage C (the p15 count line, the phone shortlist row, the manual 360 / 390 / 768 px check of the p15 screens).
 
 **Current state**: drawer below 1200 px (`AppShell.jsx:17-26`, `--breakpoint-desktop: 75rem`), hamburger `Header.jsx:39-41`; tables only scroll sideways (`components/shared/DataTable.jsx:71`); dialogs `max-h-[calc(100dvh-2rem)]` in some, `100vh` in `CompanyFormDialog` / `ScheduleInterviewDialog`; no bottom navigation; no card fallback for tables.
 
@@ -972,7 +975,7 @@ New dependencies to approve: `pytesseract`, `Pillow`, `python-docx` (svc) · `@d
 | 58 Application board — **built (Dec 6, 2026)** | L | no | 49, 53, 55 |
 | 59 Client accounts + client approval — **built (Dec 6, 2026)**, with the client page (A24's data-only cut lifted by the owner) | M | yes (15–16, not applied) | — |
 | 60 Full width — **Built (Dec 2, 2026)** | S | no | — |
-| 61 Mobile — **shell part built (Dec 2, 2026)**; cards / filters open | M | no | 60, 58, 47 |
+| 61 Mobile — **shell part built (Dec 2, 2026); table cards built (Dec 7, 2026, Stage A)**; filters sheet / p15 fixes open | M | no | 60, 58, 47 |
 
 Total ≈ 3 S + 10 M + 8 L ≈ **27.5 developer-days** against **8 build days** (§B): see §4 Risk 1. The estimate is from before the cut line (A24), which trims 57, 58 and 59.
 

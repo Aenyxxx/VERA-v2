@@ -1,12 +1,12 @@
 // Applicant Management list (S18; FR-ADM-02, TC-64): rows with the current application and HR status label,
 // search and status filter in the URL and in the API query, server pager, empty/no-match/error states. Decision 39-4:
 // the Account column (Active / Inactive, HR's reason) and Deactivate (reason required, the ongoing-application
-// warning) / Activate for every applicant.
+// warning) / Activate for every applicant. Decision 61: on phones every applicant is a card with the same data and buttons.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/apiClient", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -332,5 +332,118 @@ describe("decision 52: Early reapply on Applicant Management", () => {
     await waitFor(() =>
       expect(api.post).toHaveBeenCalledWith("/admin/applicants/p1/reapply-exceptions", { companyId: "c1", reason: "The client asked to see her again" }),
     );
+  });
+});
+
+describe("decision 61: phone cards on Applicant Management", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    // a phone: every width query matches (below sm and below md)
+    window.matchMedia = vi.fn((query) => ({ matches: true, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    rows = [ANA, BEN, CORA];
+    api.list.mockImplementation(async (path) => {
+      const query = new URL(path, "http://x").searchParams;
+      const page = Number(query.get("page"));
+      const pageSize = Number(query.get("pageSize"));
+      return { data: rows.slice((page - 1) * pageSize, page * pageSize), meta: { page, pageSize, total: rows.length } };
+    });
+  });
+  afterEach(() => {
+    delete window.matchMedia;
+  });
+
+  const cardOf = async (name) => (await screen.findByText(name)).closest("li");
+
+  it("each applicant is a card: name, email, job · client, HR status, last update, account; no table", async () => {
+    renderAt();
+    const ana = await cardOf("Ana Cruz");
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("listitem")).toHaveLength(3);
+    expect(ana).toHaveTextContent(
+      "ACAna Cruzana@vera.testCurrent applicationCashier · Kabayan MartEndorsedLast updateOct 12, 2030, 10:00 AMAccountActiveDeactivateEarly reapply",
+    );
+    expect(within(ana).getByText("AC")).toHaveAttribute("aria-hidden", "true");
+    expect(await cardOf("Ben Reyes")).toHaveTextContent(
+      "BRBen Reyesben@vera.testCurrent applicationNo applications yetLast updateOct 11, 2030, 2:30 PMAccountActiveDeactivateEarly reapply",
+    );
+    const cora = await cardOf("Cora Lim");
+    expect(cora).toHaveTextContent("AccountInactiveReason: Asked to be removed.ActivateEarly reapply");
+    expect(within(cora).queryByRole("button", { name: /Deactivate/ })).not.toBeInTheDocument();
+    expect(screen.getByText("Showing 1–3 of 3")).toBeInTheDocument();
+  });
+
+  it("every card button is at least 44 px and full width, with the table's aria-labels", async () => {
+    renderAt();
+    await cardOf("Ana Cruz");
+    const names = [
+      "Deactivate Ana Cruz's account",
+      "Early reapply for Ana Cruz",
+      "Deactivate Ben Reyes's account",
+      "Early reapply for Ben Reyes",
+      "Activate Cora Lim's account",
+      "Early reapply for Cora Lim",
+    ];
+    for (const name of names) expect(screen.getByRole("button", { name })).toHaveClass("min-h-11", "w-full");
+    const cardButtons = screen.getAllByRole("listitem").flatMap((li) => within(li).getAllByRole("button"));
+    expect(cardButtons).toHaveLength(names.length);
+  });
+
+  it("the card's Deactivate opens the dialog for that applicant and sends the same request", async () => {
+    const user = userEvent.setup();
+    api.patch.mockResolvedValueOnce({ applicantId: "p2", accountStatus: "inactive", closedApplication: null, expiredOffers: 0, signInBlocked: true });
+    renderAt();
+    const ben = await cardOf("Ben Reyes");
+    await user.click(within(ben).getByRole("button", { name: "Deactivate Ben Reyes's account" }));
+    const dialog = await screen.findByRole("dialog", { name: "Deactivate Ben Reyes's account?" });
+    await user.click(within(dialog).getByRole("button", { name: "Deactivate account" }));
+    expect(within(dialog).getByText("Write the reason (at least 5 characters).")).toBeInTheDocument();
+    expect(api.patch).not.toHaveBeenCalled();
+    await user.type(within(dialog).getByLabelText("Reason"), "Asked to be removed.");
+    await user.click(within(dialog).getByRole("button", { name: "Deactivate account" }));
+    expect(api.patch).toHaveBeenCalledWith("/admin/applicants/p2/account", { accountStatus: "inactive", reason: "Asked to be removed." });
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Ben Reyes's account is inactive."));
+  });
+
+  it("the card's Activate needs no reason and sends accountStatus active", async () => {
+    const user = userEvent.setup();
+    api.patch.mockResolvedValue({ applicantId: "p3", accountStatus: "active", signInBlocked: false });
+    renderAt();
+    await user.click(within(await cardOf("Cora Lim")).getByRole("button", { name: "Activate Cora Lim's account" }));
+    const dialog = await screen.findByRole("dialog", { name: "Activate Cora Lim's account?" });
+    expect(within(dialog).queryByLabelText("Reason")).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Activate account" }));
+    expect(api.patch).toHaveBeenCalledWith("/admin/applicants/p3/account", { accountStatus: "active" });
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Cora Lim's account is active again."));
+  });
+
+  it("the card's Early reapply opens its dialog; confirming posts for the chosen client", async () => {
+    const user = userEvent.setup();
+    api.get.mockResolvedValue({
+      companies: [{ companyId: "c1", companyName: "Kabayan Mart", allowEarly: true, opensOn: "2031-01-10T00:00:00.000Z", pending: null }],
+    });
+    api.post.mockResolvedValue({ exceptionId: "e1" });
+    renderAt();
+    await user.click(within(await cardOf("Ana Cruz")).getByRole("button", { name: "Early reapply for Ana Cruz" }));
+    const dialog = await screen.findByRole("dialog", { name: "Allow early reapply for Ana Cruz?" });
+    expect(api.get).toHaveBeenCalledWith("/admin/applicants/p1/reapply");
+    await user.click(await within(dialog).findByRole("radio", { name: /Kabayan Mart/ }));
+    await user.type(within(dialog).getByLabelText("Reason"), "The client asked to see her again");
+    await user.click(within(dialog).getByRole("button", { name: "Allow early reapply" }));
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith("/admin/applicants/p1/reapply-exceptions", { companyId: "c1", reason: "The client asked to see her again" }),
+    );
+  });
+
+  it("the server pager under the cards: Next asks for page 2", async () => {
+    rows = Array.from({ length: 45 }, (_, i) => person(i + 1));
+    const user = userEvent.setup();
+    renderAt();
+    expect(await screen.findByText("Showing 1–20 of 45")).toBeInTheDocument();
+    expect(screen.getAllByRole("listitem")).toHaveLength(20);
+    expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    expect(await screen.findByText("Showing 21–40 of 45")).toBeInTheDocument();
+    expect(await cardOf("Applicant 21")).toBeInTheDocument();
+    expect(api.list).toHaveBeenLastCalledWith("/admin/applicants?search=&page=2&pageSize=20");
   });
 });

@@ -291,3 +291,4 @@ Built Dec 2, 2026 (V2_PANEL_CHANGES decision 60). Replaces the 1440px content ru
     - The bar has 56px tabs, a blue active tab with a top indicator and `aria-current`, and the safe-area inset. The content column gets `pb-[calc(4rem+env(safe-area-inset-bottom))]` (none from `md`). The drawer still lists everything.
     - Below `sm`, confirmations (ConfirmDialog, DeclarationDialog) open as bottom sheets.
     - Every dialog and sheet uses `max-h-[calc(100dvh-2rem)]` with inner scrolling, never `vh`.
+11. **Phones (decision 61 remainder, Stage A):** a `DataTable` with a `mobileCard` render prop shows one card per row below `md` (`BELOW_MD_QUERY`, 768px): same states, pager and footer, no sort buttons, no Total row. Applicant Management and the Email log use it; the card stacks name / email, labelled values (`dt` muted, `dd` body) and full-width 44px buttons. Tables without the prop keep their sideways scroll inside the table container (rule 4).

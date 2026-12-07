@@ -3,6 +3,12 @@ import { useCallback, useSyncExternalStore } from "react";
 /** Below Tailwind's `sm` (640px): phones, where confirmations open as bottom sheets (decision 61). */
 export const PHONE_QUERY = "(max-width: 639.98px)";
 
+/**
+ * Below Tailwind's `md` (768px): phones, where the bottom tab bar shows (decision 61), the board lists one stage
+ * (decision 58), and a DataTable with a `mobileCard` shows cards instead of the table (decision 61).
+ */
+export const BELOW_MD_QUERY = "(max-width: 767.98px)";
+
 const hasMatchMedia = () => typeof window !== "undefined" && typeof window.matchMedia === "function";
 
 /**

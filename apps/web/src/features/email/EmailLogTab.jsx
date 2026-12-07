@@ -63,11 +63,48 @@ const columns = [
   { accessorKey: "attempts", header: "Attempts", cell: ({ row }) => <span className="tabular">{row.original.attempts}</span> },
 ];
 
+/** Decision 61: one email as a card on phones, with the same data as the table row. */
+function EmailCard({ email: r }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-col">
+          <span className="font-semibold text-heading">{r.applicantName || "—"}</span>
+          <span className="text-body-sm break-all text-muted-foreground">{r.email}</span>
+        </div>
+        <div className="shrink-0">
+          <DeliveryCell {...r} />
+        </div>
+      </div>
+      <p className="text-body-sm text-heading">{r.title}</p>
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-body-sm">
+        <div>
+          <dt className="text-muted-foreground">Job</dt>
+          <dd>{r.jobTitle ?? "—"}</dd>
+        </div>
+        <div>
+          <dt className="text-muted-foreground">Attempts</dt>
+          <dd className="tabular">{r.attempts}</dd>
+        </div>
+        <div>
+          <dt className="text-muted-foreground">Created</dt>
+          <dd className="tabular">{formatDateTime(r.createdAt)}</dd>
+        </div>
+        <div>
+          <dt className="text-muted-foreground">Sent</dt>
+          <dd className="tabular">{r.sentAt ? formatDateTime(r.sentAt) : "—"}</dd>
+        </div>
+      </dl>
+    </div>
+  );
+}
+
 /**
  * System Settings → Email log (decision 55 remainder; A14 HR and admin). The applicant emails VERA queued: Pending,
  * Sent, Failed (error code shown) or Expired (not sent within 24 hours). Filters live in the URL (dates are Philippine
  * calendar days); the server pages the list; Export CSV downloads the filtered rows (no email address, no message).
  * `applicationId` (from the review sheet or the Schedule interview page) narrows it to one application.
+ * Decision 61: on phones each email is a card.
  */
 export function EmailLogTab() {
   const [params, setParams] = useSearchParams();
@@ -184,6 +221,7 @@ export function EmailLogTab() {
 
       <DataTable
         columns={columns}
+        mobileCard={(r) => <EmailCard email={r} />}
         data={rows}
         pageSize={LOG_PAGE_SIZE}
         isLoading={log.isPending}
