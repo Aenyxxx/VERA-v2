@@ -6,13 +6,14 @@ import { toast } from "sonner";
 
 import { Chip } from "@/components/shared/Chip";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
+import { DetailDialog } from "@/components/shared/DetailDialog";
 import { SELECT_CLASS } from "@/components/shared/fieldClasses";
 import { FieldError } from "@/components/shared/FieldError";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/apiClient";
 import { formatDate } from "@/lib/format";
@@ -321,7 +322,7 @@ function SkillApplicants({ skillId }) {
 }
 
 /**
- * Decision 50 Part A (p7): the skill side panel: name, category (or a new one), "Also read as" wording, the
+ * Decision 50 Part A (p7): the skill panel (decision 62: a centered dialog, full screen on phones): name, category (or a new one), "Also read as" wording, the
  * vacancies that use it; Save asks first; Delete only when unused, else Deactivate / Activate (each asks first).
  * `skillId` null = add a new skill. `onSaved(skill)` gets the saved skill (the vacancy form adds it as a chip).
  */
@@ -331,8 +332,11 @@ export function SkillPanel({ open, skillId, onClose, onSaved }) {
   const loading = categories.isPending || (skillId && skill.isPending);
 
   return (
-    <Sheet open={open} onOpenChange={(next) => !next && onClose()}>
-      <SheetContent side="right" className="w-full gap-0 overflow-y-auto bg-background sm:max-w-[480px]">
+    <DetailDialog
+      open={open}
+      onOpenChange={(next) => !next && onClose()}
+      className="bg-background"
+      header={
         <SheetHeader className="px-4 pt-6 sm:px-6">
           <SheetTitle>{skillId ? (skill.data?.name ?? "Skill") : "Add skill"}</SheetTitle>
           <SheetDescription>
@@ -341,6 +345,8 @@ export function SkillPanel({ open, skillId, onClose, onSaved }) {
               : "A skill vacancies can require."}
           </SheetDescription>
         </SheetHeader>
+      }
+    >
         {loading ? (
           <div className="flex flex-col gap-4 px-4 sm:px-6" aria-busy="true">
             <Skeleton className="h-11 w-full" />
@@ -360,7 +366,6 @@ export function SkillPanel({ open, skillId, onClose, onSaved }) {
             onClose={onClose}
           />
         )}
-      </SheetContent>
-    </Sheet>
+    </DetailDialog>
   );
 }

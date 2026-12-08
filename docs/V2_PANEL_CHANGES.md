@@ -903,7 +903,7 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 
 ### 61 — Mobile view fixes (p15)
 
-**Status: Built.** Shell part Dec 2, 2026; remainder Stage A (DataTable cards) Dec 7, 2026, Stage B (Filters sheet) and Stage C (p15 fixes) Dec 8, 2026. No migration. The manual 360 / 390 / 768 px check (TC-215 to TC-222) runs after migrations 4–16.
+**Status: Built.** Shell part Dec 2, 2026; remainder Stage A (DataTable cards) Dec 7, 2026, Stage B (Filters sheet) and Stage C (p15 fixes) Dec 8, 2026. No migration. The manual 360 / 390 / 768 px check (TC-215 to TC-222) is runnable now (migrations applied Dec 8, 2026).
 - **Shell part (web only):**
   - Bottom tab bar below `md` (`layouts/BottomNav.jsx`): applicant Profile · Jobs · Applications · Documents; HR / admin Home · Screening · Reports. **Board is added by decision 58**; until then the tab is left out (no page yet). *(Built with 58, Dec 6, 2026: Home · Screening · Board · Reports.)*
   - Active tab highlighted with `aria-current`; tabs at least 56px; safe-area inset; content column padded so nothing hides behind the bar. The drawer keeps every item.
@@ -927,6 +927,45 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 
 **Changes** (p15): **bottom tab bar** below `md` — applicant: Profile · Jobs · Applications (= **My Applications**) · Documents; HR: Home · Screening · Board · Reports (the drawer keeps every item); navigation (A12, A13): the applicant's new nav item **My Applications** opens the existing My applications card on My Profile (no new page); "Company Management" → **"Company List"**; new staff items **Application Board**, **Skills Bank**, **System Settings**; Competency profile is reached from Interview Assessment; `DataTable` gets a `mobileCard` render prop used by Resume Screening, Applicant Management, Board, Job list, Email log; filters become chips + a **Filters** sheet; dialogs become bottom sheets on phones (declaration, confirms); all dialogs `100dvh`; 44 px targets; no horizontal page scroll at 360 px (manual check on the 5 p15 screens + DevTools widths 360/390/768).
 **DB / ERD / DFD / Algorithm**: none. **Tests**: web `BottomNav.test.jsx` (items per role, active item), DataTable card mode, sheet variant of ConfirmDialog. **Size** M · **Depends on** 60, 58 (board phone view), 47 (filters). **Answers**: A12 (Q8), A13 (Q9).
+
+---
+
+### 62 — Detail panels open as a large centered dialog (owner change after 61)
+
+**Status: Built (Dec 8, 2026).** Web only; no API, migration or algorithm change. Shared diff reviewed in `private-notes/62-batch1.diff`.
+- **Owner request (Dec 8, 2026):**
+  1. The right-side drawers no longer open at the side. On desktop they open as a large dialog in the middle of the screen: wide, at most about 90dvh tall, with a fixed header (title and close) and only the content scrolling. On phones they open full screen.
+  2. No wide grey scrollbar next to the panel.
+- **Where the scrollbar came from:**
+  - Each drawer scrolled as a whole (`overflow-y-auto` on the Sheet popup), so Windows drew a ~17px native bar along the panel's full height, beside the header.
+  - base-ui's scroll lock (`@base-ui/utils` `useScrollLock`) keeps a gutter at the window's right edge on Windows. The overlay does not cover it, so with a right drawer it sat right beside the panel.
+- **Built:**
+  - New shared `components/shared/DetailDialog.jsx` (base-ui Dialog). From `sm` it is centered: `max-w-4xl`, `max-h-[90dvh]`, rounded. Below `sm` (`PHONE_QUERY`) it is full screen (`h-dvh`). The header (the panel's own `SheetHeader`) and the close button sit outside the scrolling body. Only the body scrolls, with a thin muted scrollbar.
+  - Escape, the overlay, the focus trap and focus return are base-ui's, as before.
+  - Page scrollbar: owner answer "dialog only". The page's own scrollbar and the lock's gutter stay at the window edge, away from the centered dialog. There is no global CSS change.
+- **Owner correction (Dec 8, 2026): the sidebar scrollbar.** The grey bar the owner meant was in the **left navigation sidebar**: a wide native scrollbar beside the nav items, above Log out. The nav list (`layouts/Sidebar.jsx`, the `ul` with `overflow-y-auto`) scrolls when the items do not fit.
+  - The list keeps scrolling (mouse wheel, touch, and keyboard focus moving to an item) but shows no scrollbar.
+  - This uses a new `scrollbar-none` utility, defined once in `index.css` (`scrollbar-width: none` + `::-webkit-scrollbar { display: none }`) and used only on that list.
+  - One Sidebar serves the desktop sidebar and the phone menu drawer, so both are fixed.
+  - Log out stays outside the list, always in view. Nothing else in the app changes.
+- **Converted (all four right-side Sheets):**
+  - the company detail (`CompanyDetailSheet`, Company List);
+  - the applicant review (`ReviewSheet`, Resume Screening);
+  - the skill panel (`SkillPanel`, Skills Bank and the vacancy form's "add skill");
+  - Review terms (`ReviewTermsSheet`, Skills Bank).
+
+  The content, titles, accessible names, URLs (the company and the review follow the URL) and Escape / close behaviour are unchanged. Confirms opened from inside a dialog open on top of it and return focus to their button inside it.
+- **Unchanged:**
+  - the phone navigation drawer (left `sheet`);
+  - the decision 61 bottom sheets (FiltersSheet, MoveToSheet, ConfirmDialog / DeclarationDialog on phones, the Email template preview on phones);
+  - `components/ui/sheet.jsx`.
+- **Tests:**
+  - new `DetailDialog.test.jsx` (6);
+  - `Companies.test.jsx`: layout assertions and a new test, the confirm on top with focus return;
+  - `ScreeningVacancy.test.jsx`: the 480px drawer test replaced by the centered-dialog test, plus a new test, the confirm on top with focus return.
+  - `AppShell.test.jsx` +3 (the sidebar correction): desktop sidebar and phone menu drawer (the list keeps `overflow-y-auto`, has `scrollbar-none`, Log out outside it); only the nav list uses the utility.
+- **Docs:** UI_REDESIGN §6 rules 8 and 14; FINAL_DESIGN_DECISIONS row 62; USER_GUIDE; test-cases TC-223 to TC-227; a superseded note in DESIGN.md and UI_GUIDELINES.
+- **Manuscript (owner):** retake the screenshots of the four panels.
 
 ---
 

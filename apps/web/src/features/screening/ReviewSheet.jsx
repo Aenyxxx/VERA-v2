@@ -14,6 +14,7 @@ import { Link } from "react-router-dom";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
+import { DetailDialog } from "@/components/shared/DetailDialog";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { SELECT_CLASS } from "@/components/shared/fieldClasses";
 import { FieldError } from "@/components/shared/FieldError";
@@ -25,7 +26,7 @@ import { TONE_CLASSES } from "@/components/shared/tones";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { useApplicantPhotoUrl } from "@/features/applicants/api";
@@ -378,7 +379,7 @@ function NextStep({ data, onComputeReused }) {
 /**
  * Applicant review sheet (FR-SCR-02..06, UI_GUIDELINES §6 HR pp.16–17): profile, matching details, resume and
  * documents with verification actions, document requests, the gated next step, and Drop.
- * Full width on phones, 480px drawer from the sm breakpoint.
+ * Decision 62: a large centered dialog from the sm breakpoint, full screen on phones (was a 480px right drawer).
  */
 export function ReviewSheet({ applicationId, onClose }) {
   const review = useReviewApplication(applicationId);
@@ -414,9 +415,12 @@ export function ReviewSheet({ applicationId, onClose }) {
   }
 
   return (
-    <Sheet open={Boolean(applicationId)} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-[480px]">
-        <SheetHeader className="flex-row items-center gap-3 px-4 pt-6 sm:px-6">
+    <DetailDialog
+      open={Boolean(applicationId)}
+      onOpenChange={(open) => !open && onClose()}
+      header={
+        // pb-8 = the header's 1rem plus the drawer's former 1rem gap before the body
+        <SheetHeader className="flex-row items-center gap-3 px-4 pt-6 pb-8 sm:px-6">
           {data && (
             // decorative photo / initials disc (designs 16/17, decision 48); the name is the title next to it
             <PhotoDisc
@@ -432,6 +436,8 @@ export function ReviewSheet({ applicationId, onClose }) {
             <SheetDescription>{data ? `${data.vacancy.jobTitle} · ${data.vacancy.companyName}` : "Loading the application"}</SheetDescription>
           </div>
         </SheetHeader>
+      }
+    >
 
         {review.isPending && applicationId && (
           <div className="flex flex-col gap-3 px-4 sm:px-6" aria-busy="true">
@@ -764,7 +770,6 @@ export function ReviewSheet({ applicationId, onClose }) {
             }
           />
         )}
-      </SheetContent>
-    </Sheet>
+    </DetailDialog>
   );
 }

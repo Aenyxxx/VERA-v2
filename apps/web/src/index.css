@@ -157,3 +157,12 @@
     }
   }
 }
+
+/* Decision 62: no native scrollbar on a scroll area that stays scrollable (wheel, touch, keyboard focus). Used only by
+   the sidebar nav list (layouts/Sidebar.jsx), on desktop and in the phone menu drawer. */
+@utility scrollbar-none {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}

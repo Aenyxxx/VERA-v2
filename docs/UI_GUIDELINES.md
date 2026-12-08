@@ -164,7 +164,7 @@ Add with `pnpm dlx shadcn@latest add <name>`; theme once, then reuse.
 | table | `table` (+ TanStack Table in `DataTable`) | header `bg-surface-subtle text-label-sm h-10`, rows `h-12`, hover `bg-surface-blue`, actions in last column |
 | card / metric tile | `card` | `rounded-md border p-6`, no shadow |
 | dialog (560–640px; 720–880px for endorsement table) | `dialog`, `alert-dialog` (destructive confirm) | `rounded-lg p-6`, shadow `0 16px 48px rgba(17,43,73,.24)`, overlay `#112B4980` |
-| right drawer (420–480px) | `sheet` (`side="right"`) | company detail, schedule interview, applicant review |
+| right drawer (420–480px) | `sheet` (`side="right"`) | company detail, schedule interview, applicant review *(superseded by decision 62: `components/shared/DetailDialog.jsx`, a centered `max-w-4xl` dialog, full screen on phones; UI_REDESIGN §6 rule 14)* |
 | tooltip | `tooltip` | `bg-nav text-white text-caption rounded-sm` |
 | toast | `sonner` | white, semantic icon; errors persist; success ~6 s |
 | badge | `badge` | `rounded-sm px-1 text-label-sm` + tone classes (§4.1) |

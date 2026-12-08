@@ -570,7 +570,7 @@ Use the same label and tone for the same state across relevant views. Do not con
 
 ### Dialogs and right drawers
 
-Center short focused tasks in a 560–640px dialog: matching explanation, availability notification, application document selection, applicant history, or final-interview outcome. Use a 720–880px dialog for the endorsement candidate table. Use a 420–480px right drawer for company detail and interview scheduling, following the source patterns.
+Center short focused tasks in a 560–640px dialog: matching explanation, availability notification, application document selection, applicant history, or final-interview outcome. Use a 720–880px dialog for the endorsement candidate table. Use a 420–480px right drawer for company detail and interview scheduling, following the source patterns. *(Superseded in v2 by decision 62: detail panels open as a large centered dialog, full screen on phones; UI_REDESIGN §6 rule 14.)*
 
 Each overlay has a title, contextual applicant/job identity when relevant, an accessible close button, and a clear action area. Keep padding at 24px. Constrain height to the viewport with a scrollable body. Trap keyboard focus, make the background inert, allow Escape where safe, and return focus to the opening control. Closing a changed form prompts about discarding unsaved changes; a simple read-only detail can close immediately.
 

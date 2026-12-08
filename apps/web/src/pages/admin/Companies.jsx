@@ -15,8 +15,8 @@ import { CompanyFormDialog } from "@/features/companies/CompanyFormDialog";
 import { useDebounce } from "@/hooks/useDebounce";
 
 /**
- * Company Management (FR-COMP-01..03): searchable table, add/edit dialog, detail drawer.
- * The drawer follows the URL (/admin/companies/:id), so a company link can be shared and Back closes it.
+ * Company Management (FR-COMP-01..03): searchable table, add/edit dialog, company detail dialog (decision 62).
+ * The detail dialog follows the URL (/admin/companies/:id), so a company link can be shared and Back closes it.
  */
 export default function Companies() {
   const { id } = useParams();

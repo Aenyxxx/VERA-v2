@@ -2,6 +2,7 @@
 // (UI_REDESIGN §6). Page padding stays 16px / 24px.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -90,5 +91,36 @@ describe("decision 61: phone bottom bar in the shell", () => {
     expect(within(main).getAllByRole("link").filter((a) => a.getAttribute("aria-current") === "page").map((a) => a.textContent)).toEqual([
       "My Profile",
     ]);
+  });
+});
+
+describe("decision 62: the sidebar nav list scrolls without a native scrollbar", () => {
+  function expectHiddenScrollbar(nav) {
+    const list = nav.querySelector('[data-slot="sidebar-nav-list"]');
+    expect(list.tagName).toBe("UL");
+    expect(list).toHaveClass("overflow-y-auto", "scrollbar-none", "flex-1");
+    expect(within(list).getAllByRole("link").map((a) => a.textContent)).toEqual(APPLICANT_NAV.map((i) => i.label));
+    // Log out sits outside the scrolling list, so it is always in view
+    const logOut = within(nav).getByRole("button", { name: "Log out" });
+    expect(list).not.toContainElement(logOut);
+    expect(nav).not.toHaveClass("scrollbar-none");
+  }
+
+  it("desktop sidebar: the list scrolls, the scrollbar is hidden, Log out stays outside it", () => {
+    renderShell({ items: APPLICANT_NAV }, "/applicant");
+    expectHiddenScrollbar(screen.getAllByRole("navigation", { name: "Main" })[0]);
+  });
+
+  it("phone menu drawer: the same list and Log out", async () => {
+    const user = userEvent.setup();
+    renderShell({ items: APPLICANT_NAV }, "/applicant");
+    await user.click(screen.getByRole("button", { name: "Open navigation" }));
+    const drawer = await screen.findByRole("dialog", { name: "Navigation" });
+    expectHiddenScrollbar(within(drawer).getByRole("navigation", { name: "Main" }));
+  });
+
+  it("only the nav list uses the scrollbar-none utility (the page and main keep their scrollbars)", () => {
+    renderShell({ items: APPLICANT_NAV }, "/applicant");
+    expect([...document.querySelectorAll(".scrollbar-none")].map((el) => el.dataset.slot)).toEqual(["sidebar-nav-list"]);
   });
 });

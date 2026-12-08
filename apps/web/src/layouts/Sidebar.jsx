@@ -42,7 +42,8 @@ export function Sidebar({ items, disabled = false, onNavigate }) {
         <span aria-hidden="true" className="h-1 w-8 rounded-full bg-brand-yellow" />
       </div>
 
-      <ul className="relative flex-1 space-y-1 overflow-y-auto px-3 py-2">
+      {/* decision 62: the list still scrolls (wheel, touch, focus) but shows no native scrollbar; Log out stays outside it */}
+      <ul data-slot="sidebar-nav-list" className="relative flex-1 space-y-1 overflow-y-auto scrollbar-none px-3 py-2">
         {items.map((item) => {
           const { label, to, icon: Icon } = item;
           const active = isNavItemActive(item, location, items);

@@ -2,12 +2,13 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
+import { DetailDialog } from "@/components/shared/DetailDialog";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { SELECT_CLASS } from "@/components/shared/fieldClasses";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatDate } from "@/lib/format";
 
@@ -118,12 +119,17 @@ export function ReviewTermsSheet({ open, status, onStatusChange, onClose }) {
   }
 
   return (
-    <Sheet open={open} onOpenChange={(next) => !next && onClose()}>
-      <SheetContent side="right" className="w-full gap-0 overflow-y-auto bg-background sm:max-w-[560px]">
+    <DetailDialog
+      open={open}
+      onOpenChange={(next) => !next && onClose()}
+      className="bg-background"
+      header={
         <SheetHeader>
           <SheetTitle>Review terms</SheetTitle>
           <SheetDescription>Resume skill wording that is not in the bank yet.</SheetDescription>
         </SheetHeader>
+      }
+    >
         <div className="flex flex-col gap-4 p-4">
           <div role="tablist" aria-label="Term status" className="flex gap-2">
             {Object.entries(TERM_TABS).map(([value, label]) => (
@@ -212,7 +218,6 @@ export function ReviewTermsSheet({ open, status, onStatusChange, onClose }) {
           error={asking ? mutations[asking.action].error?.message : undefined}
           onConfirm={run}
         />
-      </SheetContent>
-    </Sheet>
+    </DetailDialog>
   );
 }

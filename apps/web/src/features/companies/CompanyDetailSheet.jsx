@@ -20,11 +20,12 @@ import { Link } from "react-router-dom";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
+import { DetailDialog } from "@/components/shared/DetailDialog";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { TONE_CLASSES } from "@/components/shared/tones";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 
 import { useCompany, useSetClientApproval } from "./api";
@@ -203,13 +204,16 @@ function Details({ company, onEdit }) {
   );
 }
 
-/** Company detail right drawer (FR-COMP-03; DESIGN.md: 420–480px drawer). */
+/** Company detail dialog (FR-COMP-03): a large centered dialog, full screen on phones (decision 62; was a right drawer). */
 export function CompanyDetailSheet({ companyId, onClose, onEdit }) {
   const company = useCompany(companyId);
 
   return (
-    <Sheet open={Boolean(companyId)} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent side="right" className="w-full gap-0 overflow-y-auto bg-background sm:max-w-[440px]">
+    <DetailDialog
+      open={Boolean(companyId)}
+      onOpenChange={(open) => !open && onClose()}
+      className="bg-background"
+      header={
         <SheetHeader className="border-b border-border/70 bg-card px-4 py-4 pr-14 sm:px-6">
           <div className="flex items-center gap-3">
             {company.data && <CompanyAvatar name={company.data.companyName} className="size-12 text-body" />}
@@ -218,7 +222,8 @@ export function CompanyDetailSheet({ companyId, onClose, onEdit }) {
             </SheetTitle>
           </div>
         </SheetHeader>
-
+      }
+    >
         <div className="flex flex-col gap-4 p-4 sm:p-6">
           {company.isPending && (
             <div className="flex flex-col gap-3" aria-busy="true">
@@ -236,7 +241,6 @@ export function CompanyDetailSheet({ companyId, onClose, onEdit }) {
           )}
           {company.data && <Details company={company.data} onEdit={onEdit} />}
         </div>
-      </SheetContent>
-    </Sheet>
+    </DetailDialog>
   );
 }

@@ -238,6 +238,14 @@ describe("Company Management", () => {
     expect(within(drawer).getByRole("heading", { name: "Kabayan Mart" }).nextElementSibling).toBeNull();
     expect(within(drawer).queryByText("Company details and recruitment summary")).not.toBeInTheDocument();
     expect(drawer).not.toHaveAttribute("aria-describedby");
+    // decision 62: a large centered dialog named by the company, not a right drawer; the header stays out of the scroll
+    expect(drawer).toHaveAccessibleName("Kabayan Mart");
+    expect(drawer).toHaveAttribute("data-layout", "centered");
+    expect(drawer).not.toHaveAttribute("data-side");
+    expect(drawer).toHaveClass("max-w-4xl", "max-h-[90dvh]");
+    expect(drawer.querySelector('[data-slot="detail-dialog-body"]')).not.toContainElement(
+      within(drawer).getByRole("heading", { name: "Kabayan Mart" }),
+    );
   });
 
   it("edits a company from the table with the full record pre-filled", async () => {
@@ -304,6 +312,22 @@ describe("Client approval (decision 59)", () => {
     expect(within(drawer).getByRole("button", { name: "Turn on" })).toBeInTheDocument();
     expect(within(drawer).getByText("1 active client account")).toBeInTheDocument();
     expect(within(drawer).getByRole("link", { name: "Manage client accounts" })).toHaveAttribute("href", "/admin/users?tab=clients");
+  });
+
+  it("decision 62: Turn on's confirm opens on top of the company dialog; Escape closes only the confirm and returns focus to Turn on", async () => {
+    const user = userEvent.setup();
+    const drawer = await openDrawer(user);
+    const turnOn = within(drawer).getByRole("button", { name: "Turn on" });
+    await user.click(turnOn);
+    const confirm = await screen.findByRole("dialog", { name: "Turn on client approval for Kabayan Mart?" });
+    expect(drawer.compareDocumentPosition(confirm) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(confirm).toContainElement(document.activeElement);
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: /Turn on client approval/ })).not.toBeInTheDocument());
+    expect(screen.getByRole("dialog", { name: "Kabayan Mart" })).toBe(drawer);
+    await waitFor(() => expect(turnOn).toHaveFocus());
+    expect(api.patch).not.toHaveBeenCalled();
   });
 
   it("Turn on asks first with the owner text; Cancel sends nothing; confirming updates the badge and the table without a reload", async () => {

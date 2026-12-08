@@ -284,7 +284,7 @@ Built Dec 2, 2026 (V2_PANEL_CHANGES decision 60). Replaces the 1440px content ru
 8. **Widths that stay:**
    - the auth cards (Login and Sign up 440px, AuthCallback 420px);
    - print pages (EndorsementPrint `max-w-4xl`; the score sheet print page of decision 56 follows the same rule);
-   - dialogs and sheets (dialog 560px default, review sheet 480px, company drawer 440px, the phone drawer); *Schedule interview is a page since decision 53*;
+   - dialogs and sheets (dialog 560px default, the phone drawer); *Schedule interview is a page since decision 53*; *the review sheet (480px) and the company drawer (440px) are detail dialogs, `max-w-4xl`, since decision 62 (rule 14)*;
    - search inputs (`max-w-md` / `max-w-sm`: a control width, not a page cap);
    - cell truncation (`max-w-56`) and tooltips.
 9. **Setup** (`pages/applicant/Setup.jsx`) keeps its `max-w-4xl` for now. Decisions 42, 43 (capture check), 46 and 48 rebuild Setup and the profile form, and they apply rules 1–7 there. *(Done Dec 5, 2026, audit L1, `1d61cd8`: Setup has no width cap any more, like My Profile.)*
@@ -296,3 +296,12 @@ Built Dec 2, 2026 (V2_PANEL_CHANGES decision 60). Replaces the 1440px content ru
 11. **Phones (decision 61 remainder, Stage A):** a `DataTable` with a `mobileCard` render prop shows one card per row below `md` (`BELOW_MD_QUERY`, 768px): same states, pager and footer, no sort buttons, no Total row. Applicant Management and the Email log use it; the card stacks name / email, labelled values (`dt` muted, `dd` body) and full-width 44px buttons. Tables without the prop keep their sideways scroll inside the table container (rule 4).
 12. **Phones (decision 61 remainder, Stage B):** a page whose filters sit in a card shows, below `md`, its active filters as chips and a **Filters** button (`components/shared/FiltersSheet.jsx`, 44px, "Filters, N active") at the end of the chips row. The button opens a bottom sheet titled Filters: the fields scroll, **Clear all** and the main "Show N …" button stay in view; filters apply at once and the main button only closes the sheet. Used by the applicant Job Vacancies page only; the page renders its fields once per layout (card or sheet).
 13. **Phones (decision 61 remainder, Stage C):** the Job Vacancies count line names only the cities the applicant chose (`vacancyCountLine`: "5 vacancies in Baliuag, Marilao", three or more "… and N more"; never the default province or a company). Below `sm` a Resume Screening row shows **Uploaded** and **Last change** as a two-column `dl` (muted `dt`, semibold `dd`; the change in `text-warning`), instead of the one-line text it keeps from `sm`. Decision 61 is complete; the manual check of the p15 screens at 360 / 390 / 768px is TC-215 to TC-222.
+14. **Detail panels (decision 62, owner change after 61):** no right-side drawers. A detail panel uses `components/shared/DetailDialog.jsx`:
+    - **Desktop (from `sm`):** a centered dialog, `max-w-4xl`, `max-h-[90dvh]`, rounded.
+    - **Phones (below `sm`):** full screen.
+    - **Header:** the panel's `SheetHeader` and the close button, never scrolling.
+    - **Body:** `overflow-y-auto` with a thin muted scrollbar (`scrollbar-width: thin`). No wide native bar beside the panel.
+    - **Users:** the company detail, the applicant review, the skill panel and Review terms.
+    - **Left alone:** the page's own scrollbar and base-ui's scroll-lock gutter, at the window edge (owner: "dialog only").
+    - **Still sheets:** the phone menu drawer (left) and rule 10–12's bottom sheets.
+    - **Sidebar nav (owner correction):** the nav list in `layouts/Sidebar.jsx` (desktop sidebar and phone menu drawer) keeps `overflow-y-auto` but hides its native scrollbar with `scrollbar-none`, the one `@utility` in `index.css` (`scrollbar-width: none` + `::-webkit-scrollbar { display: none }`). It still scrolls with the wheel, touch and keyboard focus. Log out sits outside the list, always visible. Use `scrollbar-none` nowhere else.

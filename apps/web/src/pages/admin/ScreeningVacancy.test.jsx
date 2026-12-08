@@ -455,12 +455,35 @@ describe("Review sheet (FR-SCR-02..06)", () => {
     expect(within(dialog).queryByRole("button", { name: "Drop application" })).not.toBeInTheDocument();
   });
 
-  it("phone width: full-width sheet with small gutters, 480px drawer from sm; tab list scrolls inside itself", async () => {
+  it("decision 62: a large centered dialog named by the applicant, not a side drawer; only its body scrolls; tab list scrolls inside itself", async () => {
     renderAt(`/admin/screening/${V}/a1`);
     const dialog = await openSheet();
-    const classes = dialog.className.split(/\s+/);
-    expect(classes).toEqual(expect.arrayContaining(["w-full", "sm:max-w-[480px]", "overflow-y-auto"]));
+    expect(dialog).toHaveAccessibleName("Juan Dela Cruz");
+    expect(dialog).toHaveAttribute("data-layout", "centered");
+    expect(dialog).not.toHaveAttribute("data-side");
+    expect(dialog).toHaveClass("max-w-4xl", "max-h-[90dvh]", "overflow-hidden");
+    expect(dialog.className).not.toMatch(/sm:max-w-\[480px\]|right-0/);
+    expect(dialog.querySelector('[data-slot="detail-dialog-body"]')).toHaveClass("overflow-y-auto", "[scrollbar-width:thin]");
     expect(screen.getByRole("tablist", { hidden: true }).className).toContain("overflow-x-auto");
+  });
+
+  it("decision 62: a confirm opened from the dialog opens on top of it; Cancel keeps the dialog open and returns focus into it", async () => {
+    const user = userEvent.setup();
+    renderAt(`/admin/screening/${V}/a1`);
+    const dialog = await openSheet();
+    const verifyDiploma = within(dialog).getAllByRole("button", { name: "Mark as verified" })[1];
+    await user.click(verifyDiploma);
+    const confirm = await screen.findByRole("dialog", { name: "Mark Diploma as verified?" });
+    // portalled after the review dialog, so it paints above it (same z-50)
+    expect(dialog.compareDocumentPosition(confirm) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(dialog).not.toContainElement(confirm);
+    expect(confirm).toContainElement(document.activeElement);
+
+    await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog", { name: "Mark Diploma as verified?" })).not.toBeInTheDocument());
+    expect(screen.getByRole("dialog", { name: "Juan Dela Cruz" })).toBe(dialog);
+    await vi.waitFor(() => expect(verifyDiploma).toHaveFocus());
+    expect(api.patch).not.toHaveBeenCalled();
   });
 });
 
