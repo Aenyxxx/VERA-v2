@@ -179,12 +179,13 @@
 
 ## 6c. v2: Phone layout (decision 61 remainder)
 
-*Before running:* migrations 4–16 applied in filename order with their DATABASE_SCHEMA §7 checks (the API needs them). Widths in Chrome DevTools device mode: **360, 390 and 768 px** (768 = the desktop layout). Automated: `DataTable.test.jsx`, `Applicants.test.jsx` and `EmailLogTab.test.jsx` (card mode).
+*Before running:* migrations 4–16 applied in filename order with their DATABASE_SCHEMA §7 checks (the API needs them). Widths in Chrome DevTools device mode: **360, 390 and 768 px** (768 = the desktop layout). Automated: `DataTable.test.jsx`, `Applicants.test.jsx` and `EmailLogTab.test.jsx` (card mode); `FiltersSheet.test.jsx` and `Jobs.test.jsx` (the Filters sheet).
 
 | TC | FR | Scenario | Steps / data | Expected result | Actual | Status |
 |---|---|---|---|---|---|---|
 | TC-215 | FR-ADM-02 (decision 61) | Applicant Management cards on a phone | At 360, 390, then 768 px: open Applicant Management; search; Next; Deactivate (or Activate) and Early reapply from a card | 360 / 390: one card per applicant (photo or initials, name, email, Current application with job · client and the status, Last update, Account with the reason, full-width Deactivate or Activate and Early reapply, each at least 44 px tall); the buttons open the same dialogs (as bottom sheets); the pager is under the cards; no sideways scroll of the page. 768: the table, as before | | |
 | TC-216 | FR-NOTIF-02 (decision 61) | Email log cards on a phone | At 360, 390, then 768 px: System Settings → Email log; pick a Delivery filter; Next | 360 / 390: one card per email (applicant and email, the delivery badge with the error code, the update, Job, Attempts, Created, Sent or "—"); the filters and the pager work as on desktop; no sideways scroll of the page. 768: the table | | |
+| TC-217 | FR-VAC-04 (decisions 47, 61) | Job Vacancies Filters sheet on a phone | At 360, 390, then 768 px: open Job Vacancies (a profile with a province); tap **Filters**; tick a city; pick a job role; **Show N vacancies**; open it again; **Clear all**; Escape | 360 / 390: no Filters card on the page; the chips row shows the province chip and **Filters** with the count; the sheet opens from the bottom with Province, City / Municipality (search, counts, "+ N open to any location"), Job role, Employment type; each choice adds a chip and changes the list at once; the main button names the result count and closes the sheet; Clear all leaves every province and no chip; the buttons stay visible while the fields scroll; no sideways scroll; never a company name. 768: the Filters card on the left, Clear all next to the chips, no Filters button | | |
 
 ## 7. Ranking, endorsement, outcomes
 

@@ -1,10 +1,10 @@
 // Applicant Job Vacancies list + detail (FR-VAC-04, BR-16; TC-26); decision 47 (p5): filters, counts, chips, the
-// default province, the outside-your-city warning.
+// default province, the outside-your-city warning. Decision 61 (p15): on phones the filters move into a bottom sheet.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/apiClient", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -346,5 +346,90 @@ describe("decision 47: job filters (p5)", () => {
     renderAt("/applicant/jobs/v1");
     await screen.findByRole("heading", { name: "Cashier", level: 1 });
     expect(screen.queryByText("This job is outside your city")).not.toBeInTheDocument();
+  });
+
+  describe("decision 61: phone Filters sheet (p15)", () => {
+    // isPhone: every width query matches (below md); otherwise none does (desktop)
+    const stubWidth = (isPhone) => {
+      window.matchMedia = vi.fn((query) => ({ matches: isPhone, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    };
+    const provinceFields = () => document.querySelectorAll("#filter-province");
+    afterEach(() => {
+      delete window.matchMedia;
+    });
+
+    it("phone: no Filters card; the default-province chip and 'Filters, 1 active'; one Province field, only in the sheet", async () => {
+      stubWidth(true);
+      const user = userEvent.setup();
+      renderAt("/applicant/jobs");
+      await screen.findByRole("heading", { name: "Cashier" });
+      expect(lastQuery().get("provinceCode")).toBe(BULACAN);
+      expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: "Filters" })).not.toBeInTheDocument();
+      expect(within(screen.getByRole("list", { name: "Active filters" })).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Bulacan"]);
+      expect(screen.queryByRole("button", { name: "Clear all" })).not.toBeInTheDocument(); // Clear all is in the sheet
+      expect(provinceFields()).toHaveLength(0);
+      expect(screen.getByRole("status")).toHaveTextContent("1 vacancy");
+
+      await user.click(screen.getByRole("button", { name: "Filters, 1 active" }));
+      const sheet = await screen.findByRole("dialog", { name: "Filters" });
+      expect(provinceFields()).toHaveLength(1);
+      expect(sheet).toContainElement(provinceFields()[0]);
+    });
+
+    it("the sheet holds the four fields; a city sends cityCodes and adds a chip; 'Show N vacancies' (meta.total) closes it", async () => {
+      stubWidth(true);
+      api.list.mockImplementation(async () => ({ data: rows, meta: { total: 7, facets: FACETS } }));
+      const user = userEvent.setup();
+      renderAt("/applicant/jobs");
+      await screen.findByRole("heading", { name: "Cashier" });
+      await user.click(screen.getByRole("button", { name: "Filters, 1 active" }));
+      const sheet = await screen.findByRole("dialog", { name: "Filters" });
+      expect(within(sheet).getByLabelText("Province")).toHaveValue(BULACAN);
+      expect(within(sheet).getByRole("group", { name: "City / Municipality" })).toBeInTheDocument();
+      expect(within(sheet).getByLabelText("Job role")).toBeInTheDocument();
+      expect(within(sheet).getByLabelText("Employment type")).toBeInTheDocument();
+
+      await user.click(await within(sheet).findByRole("checkbox", { name: /City of Baliwag/ }));
+      await waitFor(() => expect(lastQuery().get("cityCodes")).toBe(BALIWAG));
+      // the page behind the open sheet is hidden from assistive technology
+      const chips = screen.getByRole("list", { name: "Active filters", hidden: true });
+      expect(within(chips).getAllByRole("listitem", { hidden: true }).map((li) => li.textContent)).toEqual(["Bulacan", "City of Baliwag"]);
+
+      await user.click(within(sheet).getByRole("button", { name: "Show 7 vacancies" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      expect(screen.getByRole("button", { name: "Filters, 2 active" })).toBeInTheDocument();
+      expect(screen.getByRole("status")).toHaveTextContent("7 vacancies");
+    });
+
+    it("Clear all in the sheet: province=any and no city, role or type; the sheet stays open with nothing to clear", async () => {
+      stubWidth(true);
+      const user = userEvent.setup();
+      const router = renderAt(`/applicant/jobs?city=${BALIWAG}&role=r1&type=Full-time`);
+      await screen.findByRole("heading", { name: "Cashier" });
+      await user.click(screen.getByRole("button", { name: "Filters, 4 active" }));
+      const sheet = await screen.findByRole("dialog", { name: "Filters" });
+      await user.click(within(sheet).getByRole("button", { name: "Clear all" }));
+      await waitFor(() => {
+        const q = lastQuery();
+        expect([q.get("provinceCode"), q.get("cityCodes"), q.get("jobRoleId"), q.get("employmentType")]).toEqual([null, null, null, null]);
+      });
+      expect(Object.fromEntries(new URLSearchParams(router.state.location.search))).toEqual({ province: "any" });
+      expect(screen.getByRole("dialog", { name: "Filters" })).toBeInTheDocument();
+      expect(within(sheet).getByRole("button", { name: "Clear all" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Filters, 0 active", hidden: true })).toBeInTheDocument();
+      expect(within(sheet).getByLabelText("Province")).toHaveValue("");
+    });
+
+    it("desktop: the Filters card and its Clear all, no Filters button; one Province field", async () => {
+      stubWidth(false);
+      renderAt("/applicant/jobs");
+      await screen.findByRole("heading", { name: "Cashier" });
+      expect(screen.getByRole("complementary", { name: "Filters" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /^Filters, \d+ active$/ })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Clear all" })).toBeInTheDocument();
+      expect(provinceFields()).toHaveLength(1);
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
   });
 });

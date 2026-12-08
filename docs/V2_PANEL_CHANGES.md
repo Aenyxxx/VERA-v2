@@ -1,6 +1,6 @@
 # VERA v2 — Panel feedback changes (decisions 41–61)
 
-> Plan for the post-defense build. Status (Dec 7, 2026): **41–60 and the 61 shell are built** (each decision's **Status** line; HANDOFF top section); the 61 remainder: Stage A (table cards) built, Stages B and C open. The owner's answers A1–A35 are in §0 (Dec 2, 2026); new open questions Q29–Q36 are in §C. Repo `VERA-v2`, branch `master`; v1 = tag `v1-defense` in github.com/Aenyxxx/VERA (never changed).
+> Plan for the post-defense build. Status (Dec 7, 2026): **41–60 and the 61 shell are built** (each decision's **Status** line; HANDOFF top section); the 61 remainder: Stages A (table cards) and B (Filters sheet) built, Stage C open. The owner's answers A1–A35 are in §0 (Dec 2, 2026); new open questions Q29–Q36 are in §C. Repo `VERA-v2`, branch `master`; v1 = tag `v1-defense` in github.com/Aenyxxx/VERA (never changed).
 > Sources: `docs/design/v2/panel-feedback-mockups.pdf` (pages p1–p15) and `docs/design/v2/schedule-interview.png`; current code read on Dec 2, 2026 (`master` = `5070e52`).
 > Rules: CLAUDE.md wins over older docs; ROADMAP §5 is superseded. Every DB change below is a **proposal**: nothing is written to `supabase/migrations/` until the owner answers yes to its exact table.column / bucket / setting list (session rule 4). FINAL_DESIGN_DECISIONS rows 41–61 are added **one by one, in the same task that builds each decision**, not ahead of the build (A35).
 > Baseline suites at the start (v1): svc **151**, web **377** (39 files), api **821** (49 files). Now (Dec 5, after `1d61cd8`): svc **245**, web **604** (58 files), api **1,396** (78 files).
@@ -362,7 +362,7 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 - **API:**
   - The vacancy body gains `cityCodes` (≤ 50, unique, known PSGC codes, else 400); the city rows are written in the vacancy's transaction. GET and `/:id/copy` return `cities`.
   - `GET /api/applicant/vacancies` gains `provinceCode`, `cityCodes`, `jobRoleId`, `employmentType` and `sort`; rows add `slotsNeeded` and `anyLocation`; `meta.facets` holds the counts. The detail adds `anyLocation` and `outsideYourCity`.
-- **Not built (61 / cosmetic):** the phone filter sheet with "Show N vacancies", and the "Want jobs closer to home?" tile.
+- **Phone filter sheet: built (61, Stage B, Dec 8, 2026; "Show N vacancies"). The "Want jobs closer to home?" tile: not built (cosmetic).**
 
 **Current state (before 47)**: `job_vacancy.deployment_location text` free text (`initial_schema.sql:299`), form field `VacancyForm.jsx:129`; prescreen `apps/api/src/domain/prescreen.js:14-39` (age, gender, education, height; RANK-01); applicant list API `public-vacancies.repository.js:20-23` (search on title only, `features/jobs/api.js:9`, `pages/applicant/Jobs.jsx`).
 
@@ -903,7 +903,7 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 
 ### 61 — Mobile view fixes (p15)
 
-**Status: Shell part built (Dec 2, 2026); remainder Stage A (DataTable cards) built Dec 7, 2026; Stages B and C open.**
+**Status: Shell part built (Dec 2, 2026); remainder Stage A (DataTable cards) built Dec 7, 2026; Stage B (Filters sheet) built Dec 8, 2026; Stage C open.**
 - **Shell part (web only):**
   - Bottom tab bar below `md` (`layouts/BottomNav.jsx`): applicant Profile · Jobs · Applications · Documents; HR / admin Home · Screening · Reports. **Board is added by decision 58**; until then the tab is left out (no page yet). *(Built with 58, Dec 6, 2026: Home · Screening · Board · Reports.)*
   - Active tab highlighted with `aria-current`; tabs at least 56px; safe-area inset; content column padded so nothing hides behind the bar. The drawer keeps every item.
@@ -913,7 +913,11 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 - **Remainder, Stage A (web only, Dec 7, 2026; shared diff reviewed in `private-notes/61-stageA.diff`):**
   - `DataTable` gets an optional `mobileCard` prop: below `md` (`BELOW_MD_QUERY`, now exported by `lib/useMediaQuery.js`; Board imports it) one card per row instead of the table, with the same loading / empty / no-match / error states, client pager and server `footer`; no sort buttons and no Total row in card mode. Without the prop a table is unchanged on every width.
   - Of the five pages named below, only **Applicant Management** and **Email log** render `DataTable`; both pass `mobileCard` (Applicant Management: full-width Deactivate / Activate and Early reapply, 44 px, the table's aria-labels). Resume Screening (shortlist rows), the Board (58's phone view) and the HR Job list (vacancy cards) were already card layouts. Every other table keeps its sideways scroll.
-- **Still open:** Stage B (the Filters sheet on the applicant Job Vacancies page), Stage C (the p15 count line, the phone shortlist row, the manual 360 / 390 / 768 px check of the p15 screens).
+- **Remainder, Stage B (web only, Dec 8, 2026; shared diff reviewed in `private-notes/61-stageB.diff`):**
+  - New shared `components/shared/FiltersSheet.jsx`: a 44 px **Filters** button (accessible name "Filters, N active", a count pill) that opens a bottom sheet titled Filters (`100dvh`, the fields scroll, the buttons stay in view): **Clear all** (disabled with nothing active; the sheet stays open) and the main button ("Show N vacancies") that only closes it. No Apply step: the fields change the filters at once, as on desktop.
+  - Used only by the applicant **Job Vacancies** page (owner answer): below `md` the left Filters card is gone; the chips row always shows and ends with the Filters button; the sheet holds `JobFilters` (new `inSheet` option: the same fields without the card and its heading). One `JobFilters` per layout, so its ids stay unique. Desktop unchanged.
+  - Board and Email log keep their fields on phones: **phone filters sheet possible later (not in 61)**.
+- **Still open:** Stage C (the p15 count line, the phone shortlist row, the manual 360 / 390 / 768 px check of the p15 screens).
 
 **Current state**: drawer below 1200 px (`AppShell.jsx:17-26`, `--breakpoint-desktop: 75rem`), hamburger `Header.jsx:39-41`; tables only scroll sideways (`components/shared/DataTable.jsx:71`); dialogs `max-h-[calc(100dvh-2rem)]` in some, `100vh` in `CompanyFormDialog` / `ScheduleInterviewDialog`; no bottom navigation; no card fallback for tables.
 
@@ -975,7 +979,7 @@ New dependencies to approve: `pytesseract`, `Pillow`, `python-docx` (svc) · `@d
 | 58 Application board — **built (Dec 6, 2026)** | L | no | 49, 53, 55 |
 | 59 Client accounts + client approval — **built (Dec 6, 2026)**, with the client page (A24's data-only cut lifted by the owner) | M | yes (15–16, not applied) | — |
 | 60 Full width — **Built (Dec 2, 2026)** | S | no | — |
-| 61 Mobile — **shell part built (Dec 2, 2026); table cards built (Dec 7, 2026, Stage A)**; filters sheet / p15 fixes open | M | no | 60, 58, 47 |
+| 61 Mobile — **shell part built (Dec 2, 2026); table cards built (Dec 7, 2026, Stage A); Filters sheet built (Dec 8, 2026, Stage B)**; p15 fixes open | M | no | 60, 58, 47 |
 
 Total ≈ 3 S + 10 M + 8 L ≈ **27.5 developer-days** against **8 build days** (§B): see §4 Risk 1. The estimate is from before the cut line (A24), which trims 57, 58 and 59.
 

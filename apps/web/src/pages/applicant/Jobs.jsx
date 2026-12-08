@@ -4,6 +4,7 @@ import { useSearchParams } from "react-router-dom";
 
 import { Chip } from "@/components/shared/Chip";
 import { EmptyState } from "@/components/shared/EmptyState";
+import { FiltersSheet } from "@/components/shared/FiltersSheet";
 import { SELECT_CLASS } from "@/components/shared/fieldClasses";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Button } from "@/components/ui/button";
@@ -17,6 +18,7 @@ import { JobCard } from "@/features/jobs/JobCard";
 import { JobFilters } from "@/features/jobs/JobFilters";
 import { useProfile } from "@/features/profile/api";
 import { useDebounce } from "@/hooks/useDebounce";
+import { BELOW_MD_QUERY, useMediaQuery } from "@/lib/useMediaQuery";
 
 const ANY = "any";
 const SORTS = { newest: "Newest first", title: "Job title (A–Z)" };
@@ -29,10 +31,13 @@ const vacancies = (n) => `${n} ${n === 1 ? "vacancy" : "vacancies"}`;
  * Decision 47 (p5): a Filters card (province, city / municipality with counts, job role, employment type), filter
  * chips with Clear all, and Sort; the filters live in the URL. With no province in the URL the applicant's own
  * province is the default (`province=any` = all provinces). Jobs open to any location match every location filter.
+ * Decision 61 (p15): on phones (below md) the Filters card moves into a bottom sheet behind a Filters button at the end
+ * of the chips row; its main button ("Show N vacancies") closes it. The filters apply at once, as on desktop.
  */
 export default function Jobs() {
   const [params, setParams] = useSearchParams();
   const [search, setSearch] = useState("");
+  const phone = useMediaQuery(BELOW_MD_QUERY);
   const debouncedSearch = useDebounce(search.trim());
   const profile = useProfile();
   const provinces = useProvinces();
@@ -50,6 +55,7 @@ export default function Jobs() {
   const cities = useCities(filters.provinceCode);
   const rows = jobs.data?.data ?? [];
   const facets = jobs.data?.meta?.facets;
+  const total = jobs.data ? (jobs.data.meta?.total ?? rows.length) : null;
   const { blocking } = useBlockingApplication();
 
   function update(changes) {
@@ -129,7 +135,7 @@ export default function Jobs() {
       {blocking && <OngoingApplicationNotice blocking={blocking} className="mb-6" />}
 
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[280px_minmax(0,1fr)]">
-        <JobFilters filters={filters} facets={facets} provinces={provinces.data ?? []} onChange={update} />
+        {!phone && <JobFilters filters={filters} facets={facets} provinces={provinces.data ?? []} onChange={update} />}
 
         <div className="flex min-w-0 flex-col gap-4">
           <div className="relative">
@@ -146,7 +152,7 @@ export default function Jobs() {
 
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-body font-semibold text-heading tabular" role="status">
-              {jobs.data ? vacancies(jobs.data.meta?.total ?? rows.length) : " "}
+              {total !== null ? vacancies(total) :" "}
             </p>
             <select
               aria-label="Sort by"
@@ -162,20 +168,29 @@ export default function Jobs() {
             </select>
           </div>
 
-          {chips.length > 0 && (
+          {/* on phones the row is always there: it ends with the Filters button (decision 61) */}
+          {(chips.length > 0 || phone) && (
             <div className="flex flex-wrap items-center gap-2">
-              <ul aria-label="Active filters" className="flex flex-wrap gap-2">
-                {chips.map((chip) => (
-                  <li key={chip.key}>
-                    <Chip label={chip.label} onRemove={chip.remove}>
-                      {chip.label}
-                    </Chip>
-                  </li>
-                ))}
-              </ul>
-              <Button variant="ghost" size="sm" onClick={clearAll}>
-                Clear all
-              </Button>
+              {chips.length > 0 && (
+                <ul aria-label="Active filters" className="flex flex-wrap gap-2">
+                  {chips.map((chip) => (
+                    <li key={chip.key}>
+                      <Chip label={chip.label} onRemove={chip.remove}>
+                        {chip.label}
+                      </Chip>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {phone ? (
+                <FiltersSheet activeCount={chips.length} onClear={clearAll} resultLabel={total !== null ? `Show ${vacancies(total)}` : "Show vacancies"}>
+                  <JobFilters filters={filters} facets={facets} provinces={provinces.data ?? []} onChange={update} inSheet />
+                </FiltersSheet>
+              ) : (
+                <Button variant="ghost" size="sm" onClick={clearAll}>
+                  Clear all
+                </Button>
+              )}
             </div>
           )}
 

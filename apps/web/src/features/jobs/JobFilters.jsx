@@ -15,8 +15,10 @@ const withCount = (name, count) => (count ? `${name} (${count})` : name);
  * checkboxes with counts, plus how many jobs are open to any location), Job role, Employment type. Counts come from
  * meta.facets (every open job the applicant may see). `filters` = { provinceCode, cityCodes, jobRoleId,
  * employmentType }; `onChange(changes)` updates them (the page keeps them in the URL).
+ * Decision 61: `inSheet` renders the same fields without the card and its heading, for the phone Filters sheet (which
+ * has its own "Filters" title).
  */
-export function JobFilters({ filters, facets, provinces, onChange }) {
+export function JobFilters({ filters, facets, provinces, onChange, inSheet = false }) {
   const [citySearch, setCitySearch] = useState("");
   const cities = useCities(filters.provinceCode);
   const countOf = (list, key, value) => list?.find((item) => item[key] === value)?.count ?? 0;
@@ -27,12 +29,18 @@ export function JobFilters({ filters, facets, provinces, onChange }) {
     onChange({ cityCodes: on ? [...filters.cityCodes, code] : filters.cityCodes.filter((c) => c !== code) });
   }
 
+  const Wrapper = inSheet ? "div" : "aside";
   return (
-    <aside aria-labelledby="job-filters-title" className="flex min-w-0 flex-col gap-5 rounded-xl bg-card p-4 shadow-card ring-1 ring-border/80 sm:p-5">
-      <h2 id="job-filters-title" className="flex items-center gap-2 font-heading text-card-title font-bold text-heading">
-        <SlidersHorizontal className="size-5 text-primary" aria-hidden="true" />
-        Filters
-      </h2>
+    <Wrapper
+      aria-labelledby={inSheet ? undefined : "job-filters-title"}
+      className={inSheet ? "flex min-w-0 flex-col gap-5" : "flex min-w-0 flex-col gap-5 rounded-xl bg-card p-4 shadow-card ring-1 ring-border/80 sm:p-5"}
+    >
+      {!inSheet && (
+        <h2 id="job-filters-title" className="flex items-center gap-2 font-heading text-card-title font-bold text-heading">
+          <SlidersHorizontal className="size-5 text-primary" aria-hidden="true" />
+          Filters
+        </h2>
+      )}
 
       <div className="flex flex-col gap-1.5">
         <Label htmlFor="filter-province">Province</Label>
@@ -130,6 +138,6 @@ export function JobFilters({ filters, facets, provinces, onChange }) {
           ))}
         </select>
       </div>
-    </aside>
+    </Wrapper>
   );
 }
