@@ -16,6 +16,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 v1, the defense build, is the tag **`v1-defense`** in github.com/Aenyxxx/VERA (`f119a32` in this repository's history, Oct 27, 2026). Everything from **[Unreleased]** below downward is v1; v2 changes go in this section.
 
 ### Database
+- Dec 8, 2026 (owner): v1 moved to its own Supabase project "Vera-v1" (the former shared project is v2's only); v2 migrations 4–16 (`20261205006000` … `20261206016000`) applied in filename order on the v2 project and verified (every DATABASE_SCHEMA §7 result matched; data counts 0). The "Not yet applied" notes below are superseded.
 - Decision 59 (v2, Dec 6, 2026; owner yes 2026-12-06): migrations `20261206015000_v2_client_role.sql` (#17 renamed, Q36: `user_role` + `client`, alone) and `20261206016000_v2_client_accounts.sql` (#22 changed for the client screen).
   - `company_user` (one company per client account; RLS on, no policies); `company.requires_client_approval` (default false).
   - Enum `client_approval_status` = `not_sent | pending | approved | changes_requested`; `job_vacancy.client_approval_status` (default `not_sent`), `client_approval_requested_at`, `client_approval_decided_at`, `client_approval_decided_by` + a state CHECK and a partial index.

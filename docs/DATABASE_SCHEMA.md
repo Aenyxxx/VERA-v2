@@ -690,28 +690,28 @@ select <group>, count(*)::int as "count"
 
 ## 7. Applying this schema to your existing Supabase project
 
-**v2 migrations: apply in filename order** (audit H1, Dec 5, 2026). Each one is written and approved by the owner. **Applied status (owner verified Dec 5, 2026): files 1–3 are applied; files 4–12 (`20261205006000` … `20261206012000`, 9 files) are NOT applied.** The API code needs all 12 (13 with decision 53, 14 with decision 54; 13 and 14 are not applied either). Run the remaining ones in this order in the SQL Editor, each followed by its verification block below (the blocks are in the same order):
+**v2 migrations: apply in filename order** (audit H1, Dec 5, 2026). Each one is written and approved by the owner. **Applied status: all 16 files are applied on the v2 project. Files 1–3: owner verified Dec 5, 2026. Files 4–16 (`20261205006000` … `20261206016000`, 13 files): applied and verified by the owner on Dec 8, 2026, in filename order; every verification result below matched its expected line (data counts 0).** The API code needs all 16. Order in the SQL Editor, each followed by its verification block below (the blocks are in the same order):
 
 | # | File | Decision | Needs first | Applied |
 |---|---|---|---|---|
 | 1 | `20261204010000_v2_foundation.sql` (#18) | 55 core | — | **yes** (Dec 5, 2026) |
 | 2 | `20261205000000_v2_applicant_consent.sql` (#19a) | 42, 49 Part B | — | **yes** (Dec 5, 2026) |
 | 3 | `20261205005000_v2_applicant_photo.sql` (#19b) | 48 | — | **yes** (Dec 5, 2026) |
-| 4 | `20261205006000_v2_applicant_address.sql` (#19c) | 46 | — | **no** |
-| 5 | `20261206000000_v2_skills_bank.sql` (#20a) | 50 Part A | — | **no** |
-| 6 | `20261206005000_v2_job_roles_templates.sql` (#20b) | 51 | 5 (`vacancy_template_skill` → `skill`) | **no** |
-| 7 | `20261206007000_v2_vacancy_cities.sql` (#20c) | 47 | — | **no** |
-| 8 | `20261206009000_v2_reapply_rules.sql` (#20d) | 52 | 6 (alters `vacancy_template`) | **no** |
-| 9 | `20261206009500_v2_resume_formats.sql` (#19d, 43) | 43 | — | **no** |
-| 10 | `20261206010000_v2_employment_history.sql` (#19d, 45) | 45 | — | **no** |
-| 11 | `20261206011000_v2_applicant_data_versions.sql` (#19d, 44) | 44 | — | **no** |
-| 12 | `20261206012000_v2_applicant_skills.sql` (#20e, 50 Part B) | 50 Part B | 5 and 11 (`applicant_data_version`) | **no** |
-| 13 | `20261206013000_v2_interviews.sql` (#21, 53's part) | 53 | — | **no** (written Dec 5, 2026; owner yes) |
-| 14 | `20261206014000_v2_competency_profile.sql` (#20e rest, 54) | 54 | — | **no** (written Dec 5, 2026; owner yes 2026-12-05) |
-| 15 | `20261206015000_v2_client_role.sql` (#17, renamed: V2 Q36) | 59 | — | **no** (written Dec 6, 2026; owner yes 2026-12-06) |
-| 16 | `20261206016000_v2_client_accounts.sql` (#22, changed for the client screen) | 59 | 15 committed first (uses `'client'`) | **no** (written Dec 6, 2026; owner yes 2026-12-06) |
+| 4 | `20261205006000_v2_applicant_address.sql` (#19c) | 46 | — | **yes** (Dec 8, 2026) |
+| 5 | `20261206000000_v2_skills_bank.sql` (#20a) | 50 Part A | — | **yes** (Dec 8, 2026) |
+| 6 | `20261206005000_v2_job_roles_templates.sql` (#20b) | 51 | 5 (`vacancy_template_skill` → `skill`) | **yes** (Dec 8, 2026) |
+| 7 | `20261206007000_v2_vacancy_cities.sql` (#20c) | 47 | — | **yes** (Dec 8, 2026) |
+| 8 | `20261206009000_v2_reapply_rules.sql` (#20d) | 52 | 6 (alters `vacancy_template`) | **yes** (Dec 8, 2026) |
+| 9 | `20261206009500_v2_resume_formats.sql` (#19d, 43) | 43 | — | **yes** (Dec 8, 2026) |
+| 10 | `20261206010000_v2_employment_history.sql` (#19d, 45) | 45 | — | **yes** (Dec 8, 2026) |
+| 11 | `20261206011000_v2_applicant_data_versions.sql` (#19d, 44) | 44 | — | **yes** (Dec 8, 2026) |
+| 12 | `20261206012000_v2_applicant_skills.sql` (#20e, 50 Part B) | 50 Part B | 5 and 11 (`applicant_data_version`) | **yes** (Dec 8, 2026) |
+| 13 | `20261206013000_v2_interviews.sql` (#21, 53's part) | 53 | — | **yes** (Dec 8, 2026; written Dec 5, 2026; owner yes) |
+| 14 | `20261206014000_v2_competency_profile.sql` (#20e rest, 54) | 54 | — | **yes** (Dec 8, 2026; written Dec 5, 2026; owner yes 2026-12-05) |
+| 15 | `20261206015000_v2_client_role.sql` (#17, renamed: V2 Q36) | 59 | — | **yes** (Dec 8, 2026; written Dec 6, 2026; owner yes 2026-12-06) |
+| 16 | `20261206016000_v2_client_accounts.sql` (#22, changed for the client screen) | 59 | 15 committed first (uses `'client'`) | **yes** (Dec 8, 2026; written Dec 6, 2026; owner yes 2026-12-06) |
 
-**Before file 4:** v2 still shares v1's Supabase project (HANDOFF), and files 1–3 are already applied there. **Move v1 to its own Supabase project before the 9 remaining files are applied.**
+**Before file 4 (done, owner, Dec 8, 2026):** v1 moved to its own Supabase project "Vera-v1"; the former shared project, where files 1–3 were already applied, now belongs to v2 only.
 
 
 Your current project already has `user_account` and `applicant` (old columns). It only holds test data, so the simplest path is:
