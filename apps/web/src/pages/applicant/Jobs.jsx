@@ -16,6 +16,7 @@ import { useCities, useProvinces } from "@/features/geo/api";
 import { useJobs } from "@/features/jobs/api";
 import { JobCard } from "@/features/jobs/JobCard";
 import { JobFilters } from "@/features/jobs/JobFilters";
+import { vacancyCountLine } from "@/features/jobs/text";
 import { useProfile } from "@/features/profile/api";
 import { useDebounce } from "@/hooks/useDebounce";
 import { BELOW_MD_QUERY, useMediaQuery } from "@/lib/useMediaQuery";
@@ -33,6 +34,7 @@ const vacancies = (n) => `${n} ${n === 1 ? "vacancy" : "vacancies"}`;
  * province is the default (`province=any` = all provinces). Jobs open to any location match every location filter.
  * Decision 61 (p15): on phones (below md) the Filters card moves into a bottom sheet behind a Filters button at the end
  * of the chips row; its main button ("Show N vacancies") closes it. The filters apply at once, as on desktop.
+ * The count line names the chosen cities only ("5 vacancies in Baliuag, Marilao"), never the default province.
  */
 export default function Jobs() {
   const [params, setParams] = useSearchParams();
@@ -152,7 +154,7 @@ export default function Jobs() {
 
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-body font-semibold text-heading tabular" role="status">
-              {total !== null ? vacancies(total) :" "}
+              {total !== null ? vacancyCountLine(total, filters.cityCodes.map(cityName)) : " "}
             </p>
             <select
               aria-label="Sort by"

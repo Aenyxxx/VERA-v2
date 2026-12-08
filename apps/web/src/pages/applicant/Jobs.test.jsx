@@ -432,4 +432,43 @@ describe("decision 47: job filters (p5)", () => {
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     });
   });
+
+  describe("decision 61: the count line names the chosen cities (p15)", () => {
+    const PULILAN = "0301418000";
+
+    it("the default province alone: the plain count, never the province", async () => {
+      renderAt("/applicant/jobs");
+      await screen.findByRole("heading", { name: "Cashier" });
+      expect(lastQuery().get("provinceCode")).toBe(BULACAN);
+      expect(within(screen.getByRole("list", { name: "Active filters" })).getByText("Bulacan")).toBeInTheDocument();
+      expect(screen.getByRole("status")).toHaveTextContent(/^1 vacancy$/);
+    });
+
+    it("a province the applicant chose, no city: still the plain count, never the province", async () => {
+      renderAt(`/applicant/jobs?province=${PAMPANGA}`);
+      await screen.findByRole("heading", { name: "Cashier" });
+      expect(lastQuery().get("provinceCode")).toBe(PAMPANGA);
+      expect(screen.getByRole("status")).toHaveTextContent(/^1 vacancy$/);
+    });
+
+    it("chosen cities in the chosen order; a third → 'and 1 more'; never a company, even when the API row has one", async () => {
+      rows = [{ ...ROW, companyName: "Kabayan Mart" }, { ...ROW, vacancyId: "v2", jobTitle: "Store Crew", companyName: "ClayGo" }];
+      const base = api.get.getMockImplementation();
+      api.get.mockImplementation(async (path) =>
+        path === `/geo/provinces/${BULACAN}/cities`
+          ? [{ code: BALIWAG, name: "City of Baliwag" }, { code: MALOLOS, name: "City of Malolos" }, { code: PULILAN, name: "Pulilan" }]
+          : base(path),
+      );
+      const user = userEvent.setup();
+      renderAt(`/applicant/jobs?city=${MALOLOS}&city=${BALIWAG}`);
+      await screen.findByRole("heading", { name: "Cashier" });
+      await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/^2 vacancies in City of Malolos, City of Baliwag$/));
+
+      await user.click(await screen.findByRole("checkbox", { name: /Pulilan/ }));
+      await waitFor(() => expect(lastQuery().getAll("cityCodes").join(",")).toContain(PULILAN));
+      await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/^2 vacancies in City of Malolos, City of Baliwag and 1 more$/));
+      expect(screen.getByRole("status")).not.toHaveTextContent(/Kabayan|ClayGo|Bulacan/);
+      expect(document.body.textContent).not.toMatch(/Kabayan Mart|ClayGo/);
+    });
+  });
 });

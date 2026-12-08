@@ -144,6 +144,17 @@ Pop-ups on **My Profile**:
 |---|---|---|
 | **User Management** → **Staff accounts** tab (v2, decision 59: the admin also has the **Client accounts** tab, as HR) | Staff accounts: name and email (your row says "(you)"), role, **Active** / **Inactive**, last sign-in | **Add HR account** (Email, Full name, **Password**, **Confirm password** → **Create HR account**); **Edit** on every row (Full name, **New password**, **Confirm new password**; blank keeps the password; the email is shown, never editable → **Save changes**); **Deactivate** / **Activate** (not on your own row) |
 
+
+### 2.4 On a phone (v2, decision 61)
+Below 768 px wide (a phone; from 768 px, e.g. a tablet held upright, the desktop layout shows):
+- A **bottom tab bar**: applicant **Profile · Jobs · Applications · Documents**; HR and Admin **Home · Screening · Board · Reports**. The menu (☰) still lists every page.
+- Confirmations, including the declaration, open from the bottom of the screen (**Confirm and save** / **Go back**).
+- **Job Vacancies** (applicant): your active filters are chips (× removes one). **Filters** (with the number of active filters) opens Province, City / Municipality, Job role and Employment type from the bottom; each choice applies at once; **Show N vacancies** closes it; **Clear all** shows every province. The count names the cities you chose, e.g. "5 vacancies in Baliuag, Marilao" (more than two: "… and 2 more"); never a province or a company.
+- **Applicant Management** and **System Settings → Email log**: one card per applicant or email, with the same information and buttons (**Deactivate** / **Activate**, **Early reapply**).
+- **Resume Screening** (a vacancy): each applicant shows **Uploaded** and **Last change** as two labelled values (a change in amber).
+- **Application Board**: stage chips and **Move to…** (§4.23).
+- Other tables keep their columns and scroll sideways inside their card; the page itself never scrolls sideways.
+
 ---
 
 ## 3. The end-to-end workflow

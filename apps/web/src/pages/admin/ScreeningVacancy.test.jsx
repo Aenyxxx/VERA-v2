@@ -1,10 +1,13 @@
 // Resume Screening web (FR-SCR-01..06; TC-37, TC-38, TC-39, TC-42, TC-99): vacancy list, groups, markers,
-// review sheet actions, disabled next steps, and the Drop consequence.
+// review sheet actions, disabled next steps, and the Drop consequence. Decision 61 (p15): on phones the rows show
+// Uploaded / Last change as labelled values.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { PHONE_QUERY } from "@/lib/useMediaQuery";
 
 vi.mock("@/lib/apiClient", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -545,5 +548,74 @@ describe("decision 44: Resume uploaded, Last changed and the HR flags", () => {
     const dialog = await openSheet();
     expect(within(dialog).queryByText(/^New resume, needs verification/)).not.toBeInTheDocument();
     expect(within(dialog).queryByText(/^Changed after interview scheduled/)).not.toBeInTheDocument();
+  });
+});
+
+describe("decision 61: phone shortlist rows (p15)", () => {
+  // isPhone: every width query matches (below sm); otherwise none does (sm and up)
+  const stubWidth = (isPhone) => {
+    window.matchMedia = vi.fn((query) => ({ matches: isPhone, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+  };
+  const valueOf = (row, term) => within(row).getByText(term, { selector: "dt" }).nextElementSibling;
+  afterEach(() => {
+    delete window.matchMedia;
+  });
+
+  /** The decision 44 rows (Juan edited, Ana new file, Ben no changes) plus Cora without an upload date. */
+  function renderRows() {
+    const view = structuredClone(VIEW);
+    view.groups.experienced.shortlisted = [
+      entry({ applicationId: "a1", applicantName: "Juan Dela Cruz", resumeUploadedAt: "2026-11-01T02:00:00Z", lastChange: { at: "2026-12-01T03:00:00Z", kind: "edit" } }),
+      entry({ applicationId: "a2", applicantName: "Ana Cruz", resumeUploadedAt: "2026-12-02T02:00:00Z", lastChange: { at: "2026-12-02T02:00:00Z", kind: "upload" }, newResumeToVerify: true }),
+      entry({ applicationId: "a4", applicantName: "Cora Lim", lastChange: null }),
+    ];
+    view.groups.experienced.waitingPool = [
+      entry({ applicationId: "a3", applicantName: "Ben Reyes", resumeUploadedAt: "2026-10-01T02:00:00Z", lastChange: null, changedAfterInterview: true }),
+    ];
+    api.get.mockImplementation(async (path) => (path === `/admin/screening/${V}` ? view : null));
+    renderAt(`/admin/screening/${V}`);
+  }
+
+  it("phone: Uploaded and Last change as labelled values, the change in warning text; the one-line text is gone", async () => {
+    stubWidth(true);
+    renderRows();
+    const juan = await screen.findByRole("link", { name: "Review Juan Dela Cruz" });
+    expect(window.matchMedia).toHaveBeenCalledWith(PHONE_QUERY);
+    expect(valueOf(juan, "Uploaded")).toHaveTextContent(/^Nov 1, 2026$/);
+    expect(valueOf(juan, "Last change")).toHaveTextContent(/^Dec 1, 2026 · edited$/);
+    expect(valueOf(juan, "Last change")).toHaveClass("text-warning");
+
+    const ana = screen.getByRole("link", { name: "Review Ana Cruz" });
+    expect(valueOf(ana, "Uploaded")).toHaveTextContent(/^Dec 2, 2026$/);
+    expect(valueOf(ana, "Last change")).toHaveTextContent(/^Dec 2, 2026 · new file$/);
+    expect(valueOf(ana, "Last change")).toHaveClass("text-warning");
+    expect(within(ana).getByText("New resume, needs verification")).toBeInTheDocument();
+
+    const ben = screen.getByRole("link", { name: "Review Ben Reyes" });
+    expect(valueOf(ben, "Uploaded")).toHaveTextContent(/^Oct 1, 2026$/);
+    expect(valueOf(ben, "Last change")).toHaveTextContent(/^No changes$/);
+    expect(valueOf(ben, "Last change")).not.toHaveClass("text-warning");
+    expect(within(ben).getByText("Changed after interview scheduled")).toBeInTheDocument();
+
+    const cora = screen.getByRole("link", { name: "Review Cora Lim" });
+    expect(valueOf(cora, "Uploaded")).toHaveTextContent(/^—$/); // no upload date on the row
+
+    for (const row of [juan, ana, ben, cora]) {
+      expect(row).not.toHaveTextContent(/Resume uploaded|Last changed/);
+      expect(row).toHaveTextContent("Resume: Verified · Documents 1 of 1 verified"); // the rest of the row stays
+    }
+  });
+
+  it("desktop (sm and up): the one-line text as before, no labelled values", async () => {
+    stubWidth(false);
+    renderRows();
+    const juan = await screen.findByRole("link", { name: "Review Juan Dela Cruz" });
+    expect(juan).toHaveTextContent("Resume uploaded Nov 1, 2026 · Last changed Dec 1, 2026 · edited");
+    expect(screen.getByRole("link", { name: "Review Cora Lim" })).toHaveTextContent("Resume uploaded — · Last changed No changes");
+    for (const name of ["Juan Dela Cruz", "Ana Cruz", "Ben Reyes", "Cora Lim"]) {
+      const row = screen.getByRole("link", { name: `Review ${name}` });
+      expect(row.querySelector("dl")).toBeNull();
+      expect(within(row).queryByText("Uploaded", { selector: "dt" })).not.toBeInTheDocument();
+    }
   });
 });

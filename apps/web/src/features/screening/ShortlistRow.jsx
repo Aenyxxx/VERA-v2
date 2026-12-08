@@ -8,6 +8,7 @@ import { ScoreChip } from "@/components/shared/ScoreChip";
 import { TONE_CLASSES } from "@/components/shared/tones";
 import { Badge } from "@/components/ui/badge";
 import { formatDate } from "@/lib/format";
+import { PHONE_QUERY, useMediaQuery } from "@/lib/useMediaQuery";
 import { cn } from "@/lib/utils";
 
 /** Small labelled marker on a shortlist row (icon + text, never color alone). */
@@ -30,8 +31,11 @@ function lastChangeText(lastChange) {
  * One applicant in a group's shortlist or waiting pool (FR-SCR-01). Shows the matching score, whether the slot is
  * locked (BR-12), verification progress, "New upload to verify", pending requests, and earlier ratings (BR-21).
  * Design 15: the matching score is the row's centrepiece (chip + bar); from sm the row reads as table columns.
+ * Decision 61 (p15): on phones (below sm) "Uploaded" and "Last change" are two labelled values instead of one line;
+ * the same data, with the last change in warning text when there is one.
  */
 export function ShortlistRow({ entry, to }) {
+  const phone = useMediaQuery(PHONE_QUERY);
   return (
     <li>
       <Link
@@ -63,9 +67,22 @@ export function ShortlistRow({ entry, to }) {
             {entry.documentsVerified} of {entry.documentsTotal} verified
           </span>
           {/* decision 44: when the resume was uploaded and when the applicant last changed their data */}
-          <span className="text-body-sm text-muted-foreground">
-            Resume uploaded {formatDate(entry.resumeUploadedAt) || "—"} · Last changed {lastChangeText(entry.lastChange)}
-          </span>
+          {phone ? (
+            <dl className="grid grid-cols-2 gap-x-4 text-body-sm">
+              <div>
+                <dt className="text-muted-foreground">Uploaded</dt>
+                <dd className="font-semibold text-heading">{formatDate(entry.resumeUploadedAt) || "—"}</dd>
+              </div>
+              <div>
+                <dt className="text-muted-foreground">Last change</dt>
+                <dd className={cn("font-semibold", entry.lastChange ? "text-warning" : "text-heading")}>{lastChangeText(entry.lastChange)}</dd>
+              </div>
+            </dl>
+          ) : (
+            <span className="text-body-sm text-muted-foreground">
+              Resume uploaded {formatDate(entry.resumeUploadedAt) || "—"} · Last changed {lastChangeText(entry.lastChange)}
+            </span>
+          )}
           <div className="flex flex-wrap gap-1.5 empty:hidden">
             {entry.fullyVerified && (
               <Marker icon={CheckCircle2} tone="success">
