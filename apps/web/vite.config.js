@@ -21,7 +21,8 @@ export default defineConfig({
 
   // Dev only: teammates open the app through a VS Code dev tunnel that forwards port 5173 alone.
   server: {
-    allowedHosts: [".devtunnels.ms"],
+    // Cloudflare quick tunnels for remote tests (vite preview inherits this list).
+    allowedHosts: [".devtunnels.ms", ".trycloudflare.com"],
     // Same origin for the browser (no CORS); the API port 5000 stays private. Needs VITE_API_URL=/api.
     proxy: { "/api": "http://localhost:5000" },
     fs: {

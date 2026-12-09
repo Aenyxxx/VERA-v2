@@ -372,7 +372,7 @@ In this order:
 
 **Machine note:** the **laptop is the current server**. Run `pnpm dev` and the dev tunnel from **one machine at a time** (both use the same Supabase project); **push before switching** machines (see §6).
 
-**Tunnel tests:** `pnpm demo` = built web app for tunnel tests (stop `pnpm dev` first; same port 5173); `pnpm dev` for development.
+**Tunnel tests:** `pnpm demo` = built web app for tunnel tests (stop `pnpm dev` first; same port 5173); `pnpm dev` for development. Remote: `pnpm demo`, then in another terminal: `cloudflared tunnel --url http://localhost:5173` (the link changes every run).
 
 ## 6. How to resume (working rules used in this build)
 
