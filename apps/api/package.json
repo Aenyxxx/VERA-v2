@@ -5,6 +5,7 @@
   "main": "index.js",
   "scripts": {
     "dev": "node --watch --watch-path=src src/server.js",
+    "demo": "pnpm run dev",
     "start": "node src/server.js",
     "test": "vitest run",
     "seed:admin": "node scripts/seed-admin.js",

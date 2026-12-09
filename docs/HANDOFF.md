@@ -372,6 +372,8 @@ In this order:
 
 **Machine note:** the **laptop is the current server**. Run `pnpm dev` and the dev tunnel from **one machine at a time** (both use the same Supabase project); **push before switching** machines (see §6).
 
+**Tunnel tests:** `pnpm demo` = built web app for tunnel tests (stop `pnpm dev` first; same port 5173); `pnpm dev` for development.
+
 ## 6. How to resume (working rules used in this build)
 
 - **Manual approval, file by file (show the diff first)** for any change to rematch, endorsement, status machine, close-out, eligibility, or scoring code (and VERA-ALGO blocks). Plan first for each part; keep it lean.

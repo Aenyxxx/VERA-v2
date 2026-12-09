@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "pnpm -r --parallel --if-present run dev",
     "dev:turbo": "turbo run dev",
+    "demo": "pnpm --filter web build && pnpm -r --parallel --if-present run demo",
     "build": "pnpm -r --if-present run build",
     "lint": "pnpm -r --if-present run lint",
     "test": "pnpm -r --if-present run test",

@@ -21,6 +21,7 @@ pnpm dev                          # web :5173 · api :5000 · svc :8000 (127.0.0
 ## Commands
 ```bash
 pnpm dev            # all apps in parallel (pnpm -r)
+pnpm demo           # built web app for tunnel tests (preview :5173, /api proxied); pnpm dev for development
 pnpm test           # tests in every app (pnpm -r)
 pnpm lint
 pnpm algo:check     # VERA-ALGO markers vs docs/ALGORITHM.md registry
