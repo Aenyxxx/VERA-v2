@@ -4,11 +4,15 @@
 // so a later failure or rollback can never re-send an email that was already delivered, and no connection is held
 // across many SMTP calls. Up to 20 emails per run, one run every 15 s, only when JOBS_ENABLED=true and SMTP is set.
 // Logs never hold addresses, names or text: only counts, notification ids and short error codes (rule 9).
+// A database failure (e.g. the pooler's EAUTHTIMEOUT / 08006) is logged and the run ends; the row's transaction rolls
+// back, so no attempt is counted, and the next run (15 s later) tries again. One window stays: if the email went out
+// but the mark / COMMIT then failed, the row is still pending and is sent again (at-least-once delivery).
 // Decision 53: an interview email carries the calendar invite (.ics, METHOD:REQUEST) and a close-out email the CANCEL,
 // looked up at send time by the row's application_id + notification_type (Q30; no column on notification).
 import { applicantInviteText, EMAIL_EXPIRED_ERROR, INTERVIEW_STATUS as I, NOTIFICATION_TYPE as N } from "@vera/shared";
 
 import { LIVE_INTERVIEW_STATUSES } from "../domain/interview.js";
+import { dbErrorInfo } from "../lib/dbErrorInfo.js";
 import { addressOf, buildInvite, ICS_METHOD } from "../lib/ics.js";
 import { createMailer, missingSmtpKeys, renderEmail } from "../lib/mailer.js";
 
@@ -138,10 +142,26 @@ async function mark(client, id, fields) {
 
 /**
  * Sends at most one email in its own transaction. Returns "sent" | "retry" | "failed" | "expired" | "skipped",
- * null when nothing is pending, or "error" when the database step failed (that row's transaction is rolled back).
+ * null when nothing is pending, or "error" when the database step failed (that row's transaction is rolled back, or
+ * no connection was made). It never throws.
  */
 export async function processOne({ pool, mailer, origin, now, tried, logger, organizer = null }) {
-  const client = await pool.connect();
+  let client;
+  try {
+    client = await pool.connect();
+  } catch (error) {
+    logger?.error(dbErrorInfo(error), "email worker: database error"); // no row was read: the outbox is unchanged
+    return "error";
+  }
+  // pg-pool removes its own 'error' listener while a client is checked out; without this one, a connection lost during
+  // the SMTP send would be an uncaught 'error' event and stop the whole API.
+  let failed;
+  let broken = false; // the connection itself is lost: it is closed at release instead of going back to the pool
+  const onClientError = (error) => {
+    broken = true;
+    logger?.error(dbErrorInfo(error), "email worker: connection lost");
+  };
+  client.on("error", onClientError);
   try {
     await client.query("BEGIN");
     const { rows } = await client.query(NEXT_PENDING_SQL, [tried]);
@@ -180,11 +200,16 @@ export async function processOne({ pool, mailer, origin, now, tried, logger, org
     await client.query("COMMIT");
     return outcome;
   } catch (error) {
-    await client.query("ROLLBACK").catch(() => {});
-    logger?.error({ code: error?.code }, "email worker: database error");
+    failed = error;
+    await client.query("ROLLBACK").catch(() => {
+      broken = true; // a ROLLBACK that fails means the connection is gone
+    });
+    logger?.error(dbErrorInfo(error), "email worker: database error");
     return "error";
   } finally {
-    client.release();
+    client.removeListener("error", onClientError);
+    // A healthy connection (the ROLLBACK worked) is reused; a broken one is closed (release with an error).
+    client.release(broken ? (failed ?? new Error("connection lost")) : undefined);
   }
 }
 
@@ -203,7 +228,8 @@ export async function runEmailBatch({ pool, mailer, origin, now = new Date(), lo
 
 /**
  * Starts the worker: off (null) unless JOBS_ENABLED is true and every SMTP key is set (the warning names the missing
- * keys, never values). Runs never overlap. Returns { stop, tick } for tests and shutdown.
+ * keys, never values). Runs never overlap. A run that fails is logged and never rejects (setInterval would drop the
+ * promise and Node would stop the API); the next run starts as usual. Returns { stop, tick } for tests and shutdown.
  */
 export function startEmailWorker({ env, pool, logger, mailer = null, setIntervalFn = setInterval, clearIntervalFn = clearInterval }) {
   if (!env.JOBS_ENABLED) return null;
@@ -221,6 +247,8 @@ export function startEmailWorker({ env, pool, logger, mailer = null, setInterval
     try {
       const counts = await runEmailBatch({ pool, mailer: sender, origin: env.WEB_ORIGIN, logger, organizer: addressOf(env.MAIL_FROM) });
       if (Object.values(counts).some((n) => n > 0)) logger.info(counts, "email worker run");
+    } catch (error) {
+      logger.error(dbErrorInfo(error), "email worker run failed; trying again on the next run");
     } finally {
       running = false;
     }

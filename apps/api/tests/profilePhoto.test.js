@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { account, USER_ID } from "./helpers.js";
 
 const events = [];
-const client = { query: vi.fn(), release: vi.fn() };
+const client = { query: vi.fn(), release: vi.fn(), on: vi.fn(), removeListener: vi.fn() }; // withTransaction's 'error' guard
 vi.mock("../src/db/pool.js", () => ({ pool: { query: vi.fn(), connect: vi.fn() } }));
 vi.mock("../src/lib/supabaseAdmin.js", () => ({ supabaseAdmin: { auth: { getUser: vi.fn() } } }));
 vi.mock("../src/lib/storage.js", () => ({

@@ -1,6 +1,8 @@
 // Decision 55 core: the email outbox worker. Each email is its own short transaction (begin → lock one pending row
 // with "for update of n skip locked" → send → mark → commit); a database error rolls back only that row. Staff notices
 // are never emailed (they are never 'pending'); the worker is off unless JOBS_ENABLED is true and SMTP is set.
+import { EventEmitter } from "node:events";
+
 import { describe, expect, it, vi } from "vitest";
 
 import { NOTIFICATION_TYPE as N } from "@vera/shared";
@@ -36,14 +38,15 @@ const pendingRow = (over = {}) => ({
 
 /**
  * A pool whose clients serve the queued pending rows one per transaction. `failOn` makes an update throw (a DB error).
- * Every client's queries are kept, so each test can check its own transaction.
+ * Every client's queries are kept, so each test can check its own transaction. A client is an EventEmitter like a real
+ * pg client: an 'error' event with no listener throws.
  */
 function fakePool(queue, { failOn = null } = {}) {
   const clients = [];
   const pool = {
     connect: vi.fn(async () => {
       const queries = [];
-      const client = {
+      const client = Object.assign(new EventEmitter(), {
         queries,
         release: vi.fn(),
         query: vi.fn(async (sql, params) => {
@@ -55,7 +58,7 @@ function fakePool(queue, { failOn = null } = {}) {
           if (failOn && sql.startsWith("update") && failOn(sql, params)) throw Object.assign(new Error("db down"), { code: "57P01" });
           return { rows: [] };
         }),
-      };
+      });
       clients.push(client);
       return client;
     }),
@@ -170,7 +173,82 @@ describe("processOne / runEmailBatch", () => {
     expect(sqlOf(clients[1])).not.toContain("COMMIT");
     expect(clients).toHaveLength(2); // n3 waits for the next run
     expect(clients.every((c) => c.release.mock.calls.length === 1)).toBe(true);
-    expect(logger.error).toHaveBeenCalledWith({ code: "57P01" }, "email worker: database error");
+    expect(clients[0].release).toHaveBeenCalledWith(undefined); // healthy: back to the pool
+    expect(clients[1].release).toHaveBeenCalledWith(undefined); // the DB error's ROLLBACK worked: reused, not closed
+    expect(logger.error).toHaveBeenCalledWith({ code: "57P01", message: "db down" }, "email worker: database error");
+  });
+
+  it("team-test bug: pool.connect rejects (pooler EAUTHTIMEOUT) → 'error' logged with code + message, nothing read, no throw", async () => {
+    const pool = { connect: vi.fn().mockRejectedValue(Object.assign(new Error("authentication timeout"), { code: "EAUTHTIMEOUT" })) };
+    const mailer = { send: vi.fn() };
+    const logger = { error: vi.fn(), warn: vi.fn() };
+    const counts = await runEmailBatch({ pool, mailer, origin: "https://vera.example", now: NOW, logger });
+
+    expect(counts).toMatchObject({ sent: 0, error: 1 });
+    expect(pool.connect).toHaveBeenCalledOnce(); // the run stops at the first DB error
+    expect(mailer.send).not.toHaveBeenCalled();
+    expect(logger.error).toHaveBeenCalledWith({ code: "EAUTHTIMEOUT", message: "authentication timeout" }, "email worker: database error");
+  });
+
+  it("the connection drops before the send (08006 on the select; the ROLLBACK fails too) → the connection is closed, no attempt counted", async () => {
+    const { pool, clients } = fakePool([pendingRow()]);
+    const lost = Object.assign(new Error("Connection terminated unexpectedly"), { code: "08006" });
+    const connect = pool.connect;
+    pool.connect = vi.fn(async () => {
+      const client = await connect();
+      client.query.mockImplementation(async (sql, params) => {
+        client.queries.push([sql.trim(), params]);
+        if (sql === NEXT_PENDING_SQL) throw lost;
+        if (sql === "ROLLBACK") throw new Error("Client was closed and is not queryable");
+        return { rows: [] };
+      });
+      return client;
+    });
+    const mailer = { send: vi.fn() };
+    const outcome = await processOne({ pool, mailer, origin: "https://vera.example", now: NOW, tried: [], logger: { error: vi.fn() } });
+
+    expect(outcome).toBe("error");
+    expect(mailer.send).not.toHaveBeenCalled();
+    expect(sqlOf(clients[0])).toEqual(["BEGIN", "select", "ROLLBACK"]);
+    expect(updatesOf(clients[0])).toHaveLength(0); // email_attempts untouched, the row stays pending
+    expect(clients[0].release).toHaveBeenCalledWith(lost); // the ROLLBACK failed: broken, closed with the first error
+  });
+
+  it("SMTP fails and then the DB dies while marking the retry → rolled back: the attempt is not counted", async () => {
+    const { pool, clients } = fakePool([pendingRow({ email_attempts: 1 })], { failOn: () => true });
+    const mailer = { send: vi.fn().mockRejectedValue(Object.assign(new Error("timeout"), { code: "ETIMEDOUT" })) };
+    const outcome = await processOne({ pool, mailer, origin: "https://vera.example", now: NOW, tried: [], logger: { error: vi.fn(), warn: vi.fn() } });
+
+    expect(outcome).toBe("error");
+    expect(sqlOf(clients[0]).at(-1)).toBe("ROLLBACK");
+    expect(sqlOf(clients[0])).not.toContain("COMMIT"); // the update to attempts 2 never committed
+  });
+
+  it("a client 'error' event while checked out (the connection drops during the SMTP send) is logged, never thrown; the listener is removed at release", async () => {
+    const { pool, clients } = fakePool([pendingRow()]);
+    const logger = { error: vi.fn(), warn: vi.fn() };
+    const lost = Object.assign(new Error("Connection terminated unexpectedly"), { code: "08006" });
+    let listenersDuringSend;
+    let thrown = null;
+    const mailer = {
+      send: vi.fn(async () => {
+        listenersDuringSend = clients[0].listenerCount("error");
+        try {
+          clients[0].emit("error", lost); // pg emits 'error' on the checked-out client
+        } catch (error) {
+          thrown = error; // kept here: the worker's SMTP catch would otherwise swallow it
+        }
+        return {};
+      }),
+    };
+    await processOne({ pool, mailer, origin: "https://vera.example", now: NOW, tried: [], logger });
+
+    expect(listenersDuringSend).toBe(1);
+    expect(thrown).toBeNull();
+    expect(logger.error).toHaveBeenCalledWith({ code: "08006", message: "Connection terminated unexpectedly" }, "email worker: connection lost");
+    expect(clients[0].listenerCount("error")).toBe(0); // pg-pool's own listener takes over after release
+    expect(clients[0].release).toHaveBeenCalledOnce();
+    expect(clients[0].release).toHaveBeenCalledWith(expect.objectContaining({ message: "connection lost" })); // broken: closed
   });
 
   it(`stops after ${BATCH_SIZE} emails per run`, async () => {
@@ -232,6 +310,53 @@ describe("startEmailWorker", () => {
     expect(mailer.send).toHaveBeenCalledOnce();
     expect(log.info).toHaveBeenCalledWith(expect.objectContaining({ sent: 1 }), "email worker run");
     expect(JSON.stringify(log.info.mock.calls)).not.toMatch(/ana@example\.com|Ana|Cashier/);
+  });
+
+  it("team-test bug: a rejected DB call in a tick is logged, the tick resolves, and the next tick still runs and sends", async () => {
+    const setIntervalFn = vi.fn(() => ({ unref: vi.fn() }));
+    const log = logger();
+    const { pool } = fakePool([pendingRow({ created_at: new Date().toISOString() })]);
+    const connect = pool.connect;
+    pool.connect = vi
+      .fn()
+      .mockRejectedValueOnce(Object.assign(new Error("Connection terminated due to connection timeout"), { code: "08006" }))
+      .mockImplementation(connect);
+    const mailer = { send: vi.fn().mockResolvedValue({}) };
+    const worker = startEmailWorker({ env, pool, logger: log, mailer, setIntervalFn });
+
+    await expect(worker.tick()).resolves.toBeUndefined(); // first tick: the pooler is down
+    expect(log.error).toHaveBeenCalledWith({ code: "08006", message: "Connection terminated due to connection timeout" }, "email worker: database error");
+    expect(mailer.send).not.toHaveBeenCalled();
+
+    await worker.tick(); // next tick: the database is back
+    expect(mailer.send).toHaveBeenCalledOnce();
+    expect(log.info).toHaveBeenCalledWith(expect.objectContaining({ sent: 1 }), "email worker run");
+    expect(JSON.stringify(log.error.mock.calls)).not.toMatch(/ana@example\.com|Ana|Cashier/);
+  });
+
+  it("last-resort guard: anything else that throws in a run (e.g. pg's double-release error) is logged and the next tick runs", async () => {
+    const setIntervalFn = vi.fn(() => ({ unref: vi.fn() }));
+    const log = logger();
+    const { pool } = fakePool([pendingRow({ created_at: new Date().toISOString() })]);
+    const connect = pool.connect;
+    pool.connect = vi.fn(async () => {
+      const client = await connect();
+      client.release.mockImplementationOnce(() => {
+        throw new Error("Release called on client which has already been released to the pool.");
+      });
+      return client;
+    });
+    const mailer = { send: vi.fn().mockResolvedValue({}) };
+    const worker = startEmailWorker({ env, pool, logger: log, mailer, setIntervalFn });
+
+    await expect(worker.tick()).resolves.toBeUndefined();
+    expect(log.error).toHaveBeenCalledWith(
+      { code: "DB_ERROR", message: "Release called on client which has already been released to the pool." },
+      "email worker run failed; trying again on the next run",
+    );
+    const runsBefore = pool.connect.mock.calls.length;
+    await worker.tick(); // `running` was reset: the next tick is not skipped
+    expect(pool.connect.mock.calls.length).toBeGreaterThan(runsBefore);
   });
 });
 
