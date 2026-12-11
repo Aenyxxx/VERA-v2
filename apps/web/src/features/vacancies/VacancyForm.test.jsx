@@ -86,6 +86,7 @@ async function fillCashier(user, { c = "40" } = {}) {
   await user.selectOptions(screen.getByLabelText("Company"), "co-1");
   await user.selectOptions(screen.getByLabelText("Job role"), "r1"); // decision 51
   await set(user, "Job title", "Cashier");
+  await user.selectOptions(screen.getByLabelText("Employment type"), "Full-time"); // decision 67
   await set(user, "Description", "Handles payments at the counter.");
   await set(user, "Key responsibilities", "Process payments");
   // decision 50 Part A: click the skills in the bank (browse list, grouped by category)
@@ -298,6 +299,9 @@ describe("VacancyForm", () => {
     expect(screen.getByLabelText(A)).toBeDisabled();
     expect(screen.getByLabelText("Company")).toBeDisabled();
     expect(screen.getByLabelText("Job title")).toBeEnabled();
+    expect(screen.getByLabelText("Employment type")).toBeEnabled(); // decision 67: posting text, from the list
+    expect(screen.getByLabelText("Employment type")).toHaveValue("Full-time");
+    expect(screen.queryByLabelText("Deployment location")).not.toBeInTheDocument(); // decision 67: follows the cities
     expect(screen.getByLabelText("Application cap")).toBeEnabled();
 
     await set(user, "Application cap", "12");
@@ -321,8 +325,7 @@ describe("VacancyForm", () => {
       jobTitle: "Cashier (Baliuag)",
       jobDescription: "Handles payments.",
       keyResponsibilities: "Process payments",
-      deploymentLocation: "Baliuag",
-      employmentType: "Full-time",
+      employmentType: "Full-time", // decision 67: no deploymentLocation (locked with the cities)
       applicationCap: 20,
     });
   });
@@ -381,7 +384,7 @@ describe("VacancyForm", () => {
     it("a draft made before the bank shows 'Not linked to the bank' with its typed text and must pick from the bank", async () => {
       const vacancy = {
         companyId: "co-1", jobTitle: "Cashier", jobDescription: "x", keyResponsibilities: "x", deploymentLocation: "",
-        employmentType: "", requiredSkills: "Cash handling\nCounting money", skills: [], skillsLinked: false,
+        employmentType: "Full-time", requiredSkills: "Cash handling\nCounting money", skills: [], skillsLinked: false,
         experienceRequirement: null, minAge: null, maxAge: null, genderRequirement: "any", minEducationLevel: null,
         minHeightCm: null, slotsNeeded: 2, applicationCap: 16, endorsementCount: 3, matchingThreshold: 40, passingScore: 75,
         sectionWeights: [],
@@ -399,7 +402,7 @@ describe("VacancyForm", () => {
     it("a linked draft starts with its skills chosen, in order (an inactive one is kept and marked)", async () => {
       const vacancy = {
         companyId: "co-1", jobTitle: "Cashier", jobDescription: "x", keyResponsibilities: "x", deploymentLocation: "",
-        employmentType: "", requiredSkills: "POS system operation\nOld skill", skillsLinked: true, jobRoleId: "r1", jobRoleName: "Cashier",
+        employmentType: "Full-time", requiredSkills: "POS system operation\nOld skill", skillsLinked: true, jobRoleId: "r1", jobRoleName: "Cashier",
         skills: [{ skillId: "s2", name: "POS system operation", isActive: true }, { skillId: "s9", name: "Old skill", isActive: false }],
         experienceRequirement: null, minAge: null, maxAge: null, genderRequirement: "any", minEducationLevel: null,
         minHeightCm: null, slotsNeeded: 2, applicationCap: 16, endorsementCount: 3, matchingThreshold: 40, passingScore: 75,
@@ -434,7 +437,7 @@ describe("VacancyForm", () => {
 describe("decision 51: job role and Save as a new template", () => {
   const DRAFT = {
     companyId: "co-1", jobRoleId: "r9", jobRoleName: "Bagger", jobTitle: "Bagger", jobDescription: "x", keyResponsibilities: "x",
-    deploymentLocation: "", employmentType: "", requiredSkills: "Cash handling", skillsLinked: true,
+    deploymentLocation: "", employmentType: "Full-time", requiredSkills: "Cash handling", skillsLinked: true,
     skills: [{ skillId: "s1", name: "Cash handling", isActive: true }], experienceRequirement: null, minAge: null, maxAge: null,
     genderRequirement: "any", minEducationLevel: null, minHeightCm: null, slotsNeeded: 2, applicationCap: 16, endorsementCount: 3,
     matchingThreshold: 40, passingScore: 75, sectionWeights: [],
@@ -535,39 +538,42 @@ describe("decision 47: deployment cities", () => {
     for (const name of names) await user.click(await screen.findByRole("checkbox", { name }));
   }
 
-  it("province → cities: chips, the Deployment location follows, and the payload sends the codes", async () => {
+  it("province → cities: chips, the location preview follows (decision 67: no input), and the payload sends the codes", async () => {
     const { user, onSubmit } = renderForm();
     await fillCashier(user);
+    expect(screen.queryByLabelText("Deployment location")).not.toBeInTheDocument();
     expect(screen.getByText("Any location: applicants from anywhere can pass the prescreen.")).toBeInTheDocument();
     await pickCities(user, "City of Baliwag");
     expect(within(screen.getByRole("list", { name: "Deployment cities" })).getByText("City of Baliwag, Bulacan")).toBeInTheDocument();
-    expect(screen.getByLabelText("Deployment location")).toHaveValue("City of Baliwag, Bulacan");
+    expect(screen.getByText("Applicants see the location as: City of Baliwag, Bulacan")).toBeInTheDocument();
     await user.click(screen.getByRole("checkbox", { name: "City of Malolos" }));
-    expect(screen.getByLabelText("Deployment location")).toHaveValue("City of Baliwag, City of Malolos, Bulacan");
+    expect(screen.getByText("Applicants see the location as: City of Baliwag, City of Malolos, Bulacan")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Save draft" }));
     await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
     expect(onSubmit.mock.calls[0][0].cityCodes).toEqual([BALIWAG, MALOLOS]);
     expect(onSubmit.mock.calls[0][0]).not.toHaveProperty("cities");
+    expect(onSubmit.mock.calls[0][0]).not.toHaveProperty("deploymentLocation"); // decision 67: the API writes it
   });
 
-  it("a Deployment location HR typed is kept; a chip × removes the city", async () => {
+  it("a chip × removes the city: back to Any location, no preview, and nothing typed is ever sent", async () => {
     const { user, onSubmit } = renderForm();
     await fillCashier(user);
-    await set(user, "Deployment location", "Baliuag town proper");
     await pickCities(user, "City of Baliwag");
-    expect(screen.getByLabelText("Deployment location")).toHaveValue("Baliuag town proper");
     await user.click(screen.getByRole("button", { name: "Remove City of Baliwag, Bulacan" }));
     expect(screen.queryByRole("list", { name: "Deployment cities" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Applicants see the location as/)).not.toBeInTheDocument();
+    expect(screen.getByText("Any location: applicants from anywhere can pass the prescreen.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Save draft" }));
     await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
-    expect(onSubmit.mock.calls[0][0]).toMatchObject({ cityCodes: [], deploymentLocation: "Baliuag town proper" });
+    expect(onSubmit.mock.calls[0][0].cityCodes).toEqual([]);
+    expect(onSubmit.mock.calls[0][0]).not.toHaveProperty("deploymentLocation");
   });
 
   it("a draft starts with its cities; an API error on a code shows at the picker", async () => {
     const vacancy = {
       companyId: "co-1", jobRoleId: "r1", jobRoleName: "Cashier", jobTitle: "Cashier", jobDescription: "x", keyResponsibilities: "x",
-      deploymentLocation: "City of Baliwag, Bulacan", employmentType: "", requiredSkills: "Cash handling", skillsLinked: true,
+      deploymentLocation: "City of Baliwag, Bulacan", employmentType: "Full-time", requiredSkills: "Cash handling", skillsLinked: true,
       skills: [{ skillId: "s1", name: "Cash handling", isActive: true }],
       cities: [{ cityCode: BALIWAG, cityName: "City of Baliwag", provinceCode: BULACAN, provinceName: "Bulacan" }],
       experienceRequirement: null, minAge: null, maxAge: null, genderRequirement: "any", minEducationLevel: null, minHeightCm: null,
@@ -592,7 +598,7 @@ describe("decision 47: deployment cities", () => {
   it("published: the cities are shown, not editable, and never sent", async () => {
     const vacancy = {
       companyId: "co-1", jobTitle: "Cashier", jobDescription: "x", keyResponsibilities: "x", deploymentLocation: "Baliwag",
-      employmentType: "", requiredSkills: "Cash handling", skills: [], skillsLinked: false, experienceRequirement: null,
+      employmentType: "Full-time", requiredSkills: "Cash handling", skills: [], skillsLinked: false, experienceRequirement: null,
       cities: [{ cityCode: BALIWAG, cityName: "City of Baliwag", provinceCode: BULACAN, provinceName: "Bulacan" }],
       minAge: null, maxAge: null, genderRequirement: "any", minEducationLevel: null, minHeightCm: null, slotsNeeded: 2,
       applicationCap: 16, endorsementCount: 3, matchingThreshold: 40, passingScore: 75,
@@ -679,7 +685,7 @@ describe("decision 52: the vacancy's reapply rule", () => {
   it("published: the stored rule as text (overridden or copied), never sent", async () => {
     const vacancy = {
       companyId: "co-1", jobTitle: "Cashier", jobDescription: "x", keyResponsibilities: "x", deploymentLocation: "",
-      employmentType: "", requiredSkills: "Cash handling", skills: [], skillsLinked: false, experienceRequirement: null,
+      employmentType: "Full-time", requiredSkills: "Cash handling", skills: [], skillsLinked: false, experienceRequirement: null,
       reapply: { ...OWN, overridden: true },
       minAge: null, maxAge: null, genderRequirement: "any", minEducationLevel: null, minHeightCm: null, slotsNeeded: 2,
       applicationCap: 16, endorsementCount: 3, matchingThreshold: 40, passingScore: 75,
@@ -719,7 +725,7 @@ describe("decision 59: client approval in the form", () => {
   const WARNING = "Changing what the client sees takes this vacancy back; send it again for approval.";
   const draft = (companyId, clientApproval) => ({
     vacancyId: "v1", companyId, jobRoleId: "r1", jobRoleName: "Cashier", jobTitle: "Cashier", jobDescription: "x", keyResponsibilities: "x",
-    deploymentLocation: "Baliuag", employmentType: "", requiredSkills: "Cash handling", skillsLinked: true,
+    deploymentLocation: "Baliuag", employmentType: "Full-time", requiredSkills: "Cash handling", skillsLinked: true,
     skills: [{ skillId: "s1", name: "Cash handling", isActive: true }], cities: [],
     experienceRequirement: null, minAge: null, maxAge: null, genderRequirement: "any", minEducationLevel: null, minHeightCm: null,
     slotsNeeded: 2, applicationCap: 16, endorsementCount: 3, matchingThreshold: 40, passingScore: 75,
@@ -797,5 +803,77 @@ describe("decision 59: client approval in the form", () => {
     expect(screen.queryByText(WARNING)).not.toBeInTheDocument();
     expectBlocked();
     expect(screen.getByLabelText("Company")).toBeDisabled();
+  });
+});
+
+// Decision 67: Employment type is a required choice from EMPLOYMENT_TYPES; Job role explains what it is for.
+describe("decision 67: employment type and job role", () => {
+  const saved = (employmentType) => ({
+    companyId: "co-1", jobRoleId: "r1", jobRoleName: "Cashier", jobTitle: "Cashier", jobDescription: "x", keyResponsibilities: "x",
+    deploymentLocation: null, employmentType, requiredSkills: "Cash handling", skillsLinked: true,
+    skills: [{ skillId: "s1", name: "Cash handling", isActive: true }], cities: [], experienceRequirement: null,
+    minAge: null, maxAge: null, genderRequirement: "any", minEducationLevel: null, minHeightCm: null, slotsNeeded: 2,
+    applicationCap: 16, endorsementCount: 3, matchingThreshold: 40, passingScore: 75,
+    sectionWeights: RUBRIC.map((s, i) => ({ sectionCode: s.sectionCode, sectionName: s.sectionName, weight: [30, 30, 40][i], items: [] })),
+  });
+  const OLD_NOTE = 'Saved as "Contract", which is not on the list. Choose an employment type.';
+
+  it("Employment type lists a placeholder and the five types in order; Job role has its helper text", () => {
+    renderForm();
+    expect(within(screen.getByLabelText("Employment type")).getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Select an employment type",
+      "Full-time",
+      "Part-time",
+      "Contractual",
+      "Project-based",
+      "Seasonal",
+    ]);
+    expect(screen.getByLabelText("Employment type")).toHaveValue("");
+    expect(
+      screen.getByText("Groups this job for templates, the applicants' Job role filter and reports. The job posting shows the Job title."),
+    ).toBeInTheDocument();
+  });
+
+  it("the employment type is required: the error shows at the select and nothing is sent", async () => {
+    const { user, onSubmit } = renderForm();
+    await fillCashier(user);
+    await user.selectOptions(screen.getByLabelText("Employment type"), "");
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    expect(await screen.findByText("Choose an employment type")).toBeInTheDocument();
+    expect(screen.getByLabelText("Employment type")).toHaveAttribute("aria-invalid", "true");
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["draft", "Save draft"],
+    ["published", "Save changes"],
+  ])("a %s whose type is not on the list starts empty, names the old value and saves only after a choice", async (mode, button) => {
+    const { user, onSubmit } = renderForm({ mode, vacancy: saved("Contract") });
+    expect(screen.getByLabelText("Employment type")).toHaveValue("");
+    expect(screen.getByText(OLD_NOTE)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: button }));
+    expect(await screen.findByText("Choose an employment type")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    await user.selectOptions(screen.getByLabelText("Employment type"), "Contractual");
+    await user.click(screen.getByRole("button", { name: button }));
+    if (mode === "published") await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+    expect(onSubmit.mock.calls[0][0].employmentType).toBe("Contractual");
+    expect(onSubmit.mock.calls[0][0]).not.toHaveProperty("deploymentLocation");
+  });
+
+  it("a listed type starts chosen, without the old-value note", () => {
+    renderForm({ mode: "draft", vacancy: saved("Seasonal") });
+    expect(screen.getByLabelText("Employment type")).toHaveValue("Seasonal");
+    expect(screen.queryByText(/Saved as/)).not.toBeInTheDocument();
+  });
+
+  it("no stored type starts empty, without the old-value note", () => {
+    renderForm({ mode: "draft", vacancy: saved(null) });
+    expect(screen.getByLabelText("Employment type")).toHaveValue("");
+    expect(screen.queryByText(/Saved as/)).not.toBeInTheDocument();
   });
 });

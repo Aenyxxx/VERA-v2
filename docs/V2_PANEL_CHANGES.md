@@ -343,7 +343,7 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
   - No backfill: older vacancies have no rows, which means **any location**.
 - **Vacancy form:** **Deployment cities (optional)** in Qualifications (prescreen).
   - Choose a province, then tick cities / municipalities (with search). They show as chips "City of Baliwag, Bulacan", from any number of provinces. None means "Any location".
-  - **Deployment location** follows the chosen cities ("Baliuag, Bulacan"; "A, B, Bulacan"; "A, Bulacan and N more") until HR types their own line.
+  - **Deployment location** follows the chosen cities ("Baliuag, Bulacan"; "A, B, Bulacan"; "A, Bulacan and N more") until HR types their own line. *(Decision 67, Dec 12, 2026: no input any more. The API writes the line from the cities with `@vera/shared` `deploymentLocationLine` on create and every draft save (the form previews it under the chips); no cities = empty (null; the applicant card shows "Any location"); a published vacancy keeps its line, since its cities are locked. Diff `private-notes/67.diff`.)*
   - Locked after publishing like every requirement. Vacancy detail shows the cities, or "Any location".
   - **Past postings carry their cities. Templates do not** (a template is per job role; cities depend on the client).
 - **RANK-01 location condition:**
@@ -528,7 +528,7 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
   - The step-1 buttons: **Start blank**, **Use this template** (or **Use this posting**) and **Continue to vacancy form**.
   - **Step 2:** the existing vacancy form, filled. The company and slots are never filled. "Back to templates" returns to step 1. Save draft / Save and publish stay in step 2 (no Save draft on step 1).
 - **Job role on every vacancy:**
-  - The form has a required **Job role** select. A draft keeps a role deactivated later, shown as "(inactive)". It is locked after publishing, like the other requirements.
+  - The form has a required **Job role** select. A draft keeps a role deactivated later, shown as "(inactive)". It is locked after publishing, like the other requirements. *(Decision 67, Dec 12, 2026: helper text "Groups this job for templates, the applicants' Job role filter and reports. The job posting shows the Job title." Employment type became a required select of `EMPLOYMENT_TYPES`.)*
   - Vacancy detail shows Job role ("—" for older vacancies).
   - A template fills the job title with the role name (editable).
 - **"Save as a new template"** (form, new and draft) saves the form's role, description, responsibilities, experience, education, weights and skills under a name. It never saves the company, slots or screening settings.

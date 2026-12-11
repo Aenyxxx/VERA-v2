@@ -542,6 +542,19 @@ describe("decision 47: deployment cities on the Details tab", () => {
     renderAt("/admin/vacancies/v1");
     expect(await item("Deployment cities")).toHaveTextContent("Any location");
   });
+
+  it("decision 67: the Deployment location row shows the stored line", async () => {
+    api.get.mockResolvedValue({ ...DETAIL, deploymentLocation: "City of Baliwag, Bulacan" });
+    renderAt("/admin/vacancies/v1");
+    expect(await item("Deployment location")).toHaveTextContent("City of Baliwag, Bulacan");
+  });
+
+  it("decision 67: no location line (no cities) = no Deployment location row; Deployment cities says Any location", async () => {
+    api.get.mockResolvedValue({ ...DETAIL, deploymentLocation: null, cities: [] });
+    renderAt("/admin/vacancies/v1");
+    expect(await item("Deployment cities")).toHaveTextContent("Any location");
+    expect(screen.queryByText("Deployment location")).not.toBeInTheDocument();
+  });
 });
 
 describe("decision 52: the reapply rule on the Details tab", () => {

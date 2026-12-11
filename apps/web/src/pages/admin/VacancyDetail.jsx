@@ -58,7 +58,8 @@ function Details({ v }) {
         <Panel title="Position" icon={BriefcaseBusiness}>
           <Item label="Company">{v.companyName}</Item>
           <Item label="Job role">{v.jobRoleName}</Item>
-          <Item label="Deployment location">{v.deploymentLocation}</Item>
+          {/* decision 67: written from the cities; none = no row (Deployment cities below says "Any location") */}
+          {v.deploymentLocation && <Item label="Deployment location">{v.deploymentLocation}</Item>}
           <Item label="Reapply rule">
             {/* decision 52: copied from the client's rule when saved, or HR's override */}
             {v.reapply && `${ruleSummary(v.reapply)} (${v.reapply.overridden ? "overridden for this vacancy" : "client rule"})`}

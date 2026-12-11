@@ -53,8 +53,7 @@ const CASHIER = {
   genderRequirement: "any",
   minEducationLevel: "senior_high",
   minHeightCm: null,
-  deploymentLocation: "Baliuag, Bulacan",
-  employmentType: "Full-time",
+  employmentType: "Full-time", // decision 67: one of EMPLOYMENT_TYPES; no deploymentLocation (written from the cities)
   slotsNeeded: 2,
   applicationCap: 16,
   endorsementCount: 3,
@@ -308,7 +307,7 @@ describe("POST /api/admin/vacancies", () => {
     expect(insert.sql).not.toMatch(/min_years/);
     expect(insert.params).toEqual([
       COMPANY_ID, "Cashier", CASHIER.jobDescription, CASHIER.keyResponsibilities, REQUIRED_TEXT, // decision 50: from the bank
-      CASHIER.experienceRequirement, 18, 35, "any", "senior_high", null, "Baliuag, Bulacan", "Full-time",
+      CASHIER.experienceRequirement, 18, 35, "any", "senior_high", null, null, "Full-time", // decision 67: no cities → no location line
       2, 16, 3, 40, 75, ROLE_ID, null, USER_ID, // decision 51: job role, no template
     ]);
   });
@@ -576,7 +575,6 @@ describe("PATCH /api/admin/vacancies/:id", () => {
     jobTitle: "Cashier (Baliuag branch)",
     jobDescription: "Handles payments.",
     keyResponsibilities: "Process payments",
-    deploymentLocation: "Baliuag",
     employmentType: "Full-time",
     applicationCap: 16,
   };
@@ -926,6 +924,95 @@ describe("decision 47: deployment cities", () => {
     expect((await as("get", `/api/admin/vacancies/${VACANCY_ID}/copy`)).body.data.cities).toEqual(storedCities);
     const read = poolQueries.find((q) => q.sql.includes("from public.job_vacancy_city"));
     expect(read.sql).toContain("order by province_name, city_name");
+  });
+});
+
+describe("decision 67: the location line is written from the cities; the employment type comes from the list", () => {
+  // tests/fixtures/psgc: City of Baliwag and City of Malolos (Bulacan), Angeles City (Pampanga)
+  const BALIWAG = "0301402000";
+  const MALOLOS = "0301410000";
+  const ANGELES = "0330100000";
+  const insertParams = () => txSql().find((q) => /^insert into public\.job_vacancy \(/.test(q.sql)).params;
+  const fullUpdate = () => txSql().find((q) => q.sql.startsWith("update public.job_vacancy set company_id"));
+  const postingUpdate = () => txSql().find((q) => q.sql.startsWith("update public.job_vacancy set job_title"));
+
+  it.each([
+    ["one city", [BALIWAG], "City of Baliwag, Bulacan"],
+    ["two cities of one province, in the chosen order", [MALOLOS, BALIWAG], "City of Malolos, City of Baliwag, Bulacan"],
+    ["cities of two provinces", [BALIWAG, ANGELES], "City of Baliwag, Bulacan and 1 more"],
+    ["no cities (any location)", [], null],
+  ])("create with %s writes deployment_location from the PSGC names", async (_label, cityCodes, line) => {
+    expect((await as("post", "/api/admin/vacancies").send({ ...CASHIER, cityCodes })).status).toBe(201);
+    expect(insertParams()[11]).toBe(line);
+  });
+
+  it("a deploymentLocation sent by an old client is ignored: create and draft edit write the line from the cities", async () => {
+    expect((await as("post", "/api/admin/vacancies").send({ ...CASHIER, cityCodes: [BALIWAG], deploymentLocation: "Typed" })).status).toBe(201);
+    expect(insertParams()[11]).toBe("City of Baliwag, Bulacan");
+    txClient.query.mockClear();
+    const res = await as("patch", `/api/admin/vacancies/${VACANCY_ID}`).send({ ...CASHIER, cityCodes: [ANGELES], deploymentLocation: "Typed" });
+    expect(res.status).toBe(200);
+    expect(fullUpdate().sql).toContain("deployment_location = $13, employment_type = $14");
+    expect(fullUpdate().params.slice(12, 14)).toEqual(["Angeles City, Pampanga", "Full-time"]);
+  });
+
+  it("a draft edit without cities clears the line (any location)", async () => {
+    expect((await as("patch", `/api/admin/vacancies/${VACANCY_ID}`).send(CASHIER)).status).toBe(200);
+    expect(fullUpdate().params[12]).toBeNull();
+  });
+
+  it("after publishing the line is never written, and sending it is refused like the cities (422)", async () => {
+    locked.status = "open";
+    const POSTING = { jobTitle: "Cashier", jobDescription: "x", keyResponsibilities: "x", employmentType: "Part-time", applicationCap: 16 };
+    expect((await as("patch", `/api/admin/vacancies/${VACANCY_ID}`).send(POSTING)).status).toBe(200);
+    expect(postingUpdate().sql).not.toMatch(/deployment_location/);
+    expect(postingUpdate().params).toEqual([VACANCY_ID, "Cashier", "x", "x", "Part-time", 16]);
+    txClient.query.mockClear();
+    const res = await as("patch", `/api/admin/vacancies/${VACANCY_ID}`).send({ ...POSTING, deploymentLocation: "Baliuag" });
+    expect(res.status).toBe(422);
+    expect(res.body.error.details).toEqual([{ path: "deploymentLocation", message: "Locked after publishing" }]);
+    expect(postingUpdate()).toBeUndefined();
+  });
+
+  it("only the posting text, the employment type and the cap stay editable after publishing", async () => {
+    const { PUBLISHED_EDITABLE_FIELDS } = await import("../src/modules/vacancies/vacancies.schemas.js");
+    expect([...PUBLISHED_EDITABLE_FIELDS]).toEqual(["jobTitle", "jobDescription", "keyResponsibilities", "employmentType", "applicationCap"]);
+  });
+
+  it.each(["Full-time", "Part-time", "Contractual", "Project-based", "Seasonal"])("accepts the employment type %s", async (employmentType) => {
+    expect((await as("post", "/api/admin/vacancies").send({ ...CASHIER, employmentType })).status).toBe(201);
+    expect(insertParams()[12]).toBe(employmentType);
+  });
+
+  describe.each([
+    ["missing", undefined],
+    ["null", null],
+    ["empty", ""],
+    ["off the list", "Contract"],
+    ["in another case", "full-time"],
+  ])("an employment type %s", (_label, employmentType) => {
+    const body = (base) => ({ ...base, employmentType });
+    const refused = (res) => {
+      expect(res.status).toBe(400);
+      expect(res.body.error.details).toContainEqual({ path: "employmentType", message: "Choose an employment type" });
+    };
+
+    it("is refused on create (nothing written)", async () => {
+      refused(await as("post", "/api/admin/vacancies").send(body(CASHIER)));
+      expect(withTransaction).not.toHaveBeenCalled();
+    });
+
+    it("is refused on a draft edit (nothing written)", async () => {
+      refused(await as("patch", `/api/admin/vacancies/${VACANCY_ID}`).send(body(CASHIER)));
+      expect(fullUpdate()).toBeUndefined();
+    });
+
+    it("is refused on a published edit (nothing written)", async () => {
+      locked.status = "open";
+      const posting = { jobTitle: "Cashier", jobDescription: "x", keyResponsibilities: "x", applicationCap: 16 };
+      refused(await as("patch", `/api/admin/vacancies/${VACANCY_ID}`).send(body(posting)));
+      expect(postingUpdate()).toBeUndefined();
+    });
   });
 });
 

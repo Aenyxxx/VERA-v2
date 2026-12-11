@@ -40,7 +40,7 @@ export const JOB_VACANCY_COLUMN_CLASS = Object.freeze({
   gender_requirement: "counted",
   min_education_level: "counted",
   min_height_cm: "counted",
-  deployment_location: "counted",
+  deployment_location: "counted", // decision 67: written from the cities (the snapshot also compares the cities)
   employment_type: "counted",
   slots_needed: "counted",
   shortlist_per_group: "internal", // generated from slots_needed

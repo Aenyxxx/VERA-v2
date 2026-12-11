@@ -1,3 +1,4 @@
+import { deploymentLocationLine } from "@vera/shared";
 import { MapPin, Search } from "lucide-react";
 import { useState } from "react";
 import { useController } from "react-hook-form";
@@ -16,6 +17,8 @@ import { useCities, useProvinces } from "@/features/geo/api";
  * its cities / municipalities (search narrows the list); the chosen ones show as removable chips "Baliuag, Bulacan",
  * from any number of provinces. None = any location. RANK-01 checks the applicant's city against this list.
  * The form field is `cities` ([{ cityCode, cityName, provinceCode, provinceName }]); the payload sends the codes.
+ * Decision 67: the line applicants see is written by the API from these cities (deploymentLocationLine, shared); the
+ * preview under the chips shows the same line.
  */
 export function DeploymentCities({ control }) {
   const { field, fieldState } = useController({ control, name: "cities" });
@@ -40,18 +43,24 @@ export function DeploymentCities({ control }) {
     <div className="flex min-w-0 flex-col gap-3">
       <Label htmlFor="city-province">Deployment cities (optional)</Label>
       {chosen.length > 0 ? (
-        <ul aria-label="Deployment cities" className="flex flex-wrap gap-2">
-          {chosen.map((c) => (
-            <li key={c.cityCode}>
-              <Chip
-                label={`${c.cityName}, ${c.provinceName}`}
-                onRemove={() => field.onChange(chosen.filter((x) => x.cityCode !== c.cityCode))}
-              >
-                {c.cityName}, {c.provinceName}
-              </Chip>
-            </li>
-          ))}
-        </ul>
+        <>
+          <ul aria-label="Deployment cities" className="flex flex-wrap gap-2">
+            {chosen.map((c) => (
+              <li key={c.cityCode}>
+                <Chip
+                  label={`${c.cityName}, ${c.provinceName}`}
+                  onRemove={() => field.onChange(chosen.filter((x) => x.cityCode !== c.cityCode))}
+                >
+                  {c.cityName}, {c.provinceName}
+                </Chip>
+              </li>
+            ))}
+          </ul>
+          <p className="flex items-center gap-1.5 text-body-sm text-muted-foreground">
+            <MapPin className="size-4 text-primary" aria-hidden="true" />
+            Applicants see the location as: {deploymentLocationLine(chosen)}
+          </p>
+        </>
       ) : (
         <p className="flex items-center gap-1.5 text-body-sm text-muted-foreground">
           <MapPin className="size-4 text-primary" aria-hidden="true" />

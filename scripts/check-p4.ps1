@@ -308,7 +308,7 @@ $r = Req Post "/api/admin/vacancies" $hrTok @{
   companyId = $company.companyId; jobTitle = "ZZ Check P4 $ts VR"
   jobDescription = "CHECK ONLY."; keyResponsibilities = "Check only"; requiredSkills = $Cashier.skills; experienceRequirement = $Cashier.experience
   minAge = 18; maxAge = 35; genderRequirement = "any"
-  minEducationLevel = "senior_high"; minHeightCm = 249; deploymentLocation = "Check only"; employmentType = "Full-time"  # check-only height
+  minEducationLevel = "senior_high"; minHeightCm = 249; employmentType = "Full-time"  # check-only height
   slotsNeeded = 2; applicationCap = 16; endorsementCount = 2; matchingThreshold = 40; passingScore = 50
   sectionWeights = @(@{ sectionCode = "A"; weight = 30 }, @{ sectionCode = "B"; weight = 30 }, @{ sectionCode = "C"; weight = 40 })
 }
@@ -432,7 +432,7 @@ function New-ZzVacancy([string]$Name) {
     companyId = $r.Json.data.companyId; jobTitle = "ZZ Check P4 $ts $Name"
     jobDescription = "CHECK ONLY."; keyResponsibilities = "Check only"; requiredSkills = $Cashier.skills; experienceRequirement = $Cashier.experience
     minAge = 18; maxAge = 35; genderRequirement = "any"
-    minEducationLevel = "senior_high"; minHeightCm = 249; deploymentLocation = "Check only"; employmentType = "Full-time"  # check-only height
+    minEducationLevel = "senior_high"; minHeightCm = 249; employmentType = "Full-time"  # check-only height
     slotsNeeded = 2; applicationCap = 16; endorsementCount = 2; matchingThreshold = 40; passingScore = 50
     sectionWeights = @(@{ sectionCode = "A"; weight = 30 }, @{ sectionCode = "B"; weight = 30 }, @{ sectionCode = "C"; weight = 40 })
   }

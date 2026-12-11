@@ -67,7 +67,8 @@ export function VacancyList({ tab, query, selectedId, onSelect }) {
                 <Badge className={cn("shrink-0", TONE_CLASSES[look.tone])}>{look.badge}</Badge>
               </span>
               <span className="text-body-sm text-muted-foreground">
-                {row.deploymentLocation} · {plural(row.slotsNeeded, "slot", "slots")}
+                {/* decision 67: a vacancy without cities has no location line */}
+                {[row.deploymentLocation, plural(row.slotsNeeded, "slot", "slots")].filter(Boolean).join(" · ")}
               </span>
               <span className="text-body-sm text-muted-foreground">Sent {formatDate(row.sentAt)}</span>
             </button>

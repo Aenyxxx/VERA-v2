@@ -1,4 +1,4 @@
-import { EDUCATION_LEVELS, GENDER_REQUIREMENT, MAX_VACANCY_SKILLS, SECTION_CODES, VACANCY_STATUS } from "@vera/shared";
+import { EDUCATION_LEVELS, EMPLOYMENT_TYPES, GENDER_REQUIREMENT, MAX_VACANCY_SKILLS, SECTION_CODES, VACANCY_STATUS } from "@vera/shared";
 import { z } from "zod";
 
 import { reapplyRuleSchema } from "../reapply-rules/reapply-rules.schemas.js";
@@ -67,12 +67,14 @@ export const skillIdsSchema = z
   .max(MAX_VACANCY_SKILLS, `At most ${MAX_VACANCY_SKILLS} skills`)
   .refine((ids) => new Set(ids).size === ids.length, "Each skill can be chosen once");
 
+// Decision 67: no deploymentLocation key. The service writes job_vacancy.deployment_location from the deployment cities
+// (deploymentLocationLine); a draft body that still sends it has it stripped by zod, a published edit gets 422 (locked,
+// like the cities). The employment type is one of EMPLOYMENT_TYPES (required; no DB check, owner: no migrations).
 const postingFields = {
   jobTitle: text("job title", 150),
   jobDescription: text("job description", 5000),
   keyResponsibilities: text("key responsibilities", 5000),
-  deploymentLocation: optionalText(200),
-  employmentType: optionalText(100),
+  employmentType: z.enum(EMPLOYMENT_TYPES, "Choose an employment type"),
 };
 
 // Full vacancy form, used while the vacancy is a draft (FR-VAC-01, BR-01..03).
@@ -124,7 +126,7 @@ export const vacancySchema = z
     }
   });
 
-/** After publishing only the posting text and a higher cap may change (PRD FR-VAC-03). */
+/** After publishing only the posting text and a higher cap may change (PRD FR-VAC-03; decision 67: not the location). */
 export const PUBLISHED_EDITABLE_FIELDS = Object.freeze([...Object.keys(postingFields), "applicationCap"]);
 
 export const publishedVacancySchema = z.object({

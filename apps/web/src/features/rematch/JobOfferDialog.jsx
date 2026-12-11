@@ -90,7 +90,7 @@ export function JobOfferDialog({ offer, open, onOpenChange }) {
           </div>
           <div>
             <dt className="text-label-sm text-muted-foreground">Location</dt>
-            <dd className="text-body text-heading">{offer.deploymentLocation}</dd>
+            <dd className="text-body text-heading">{offer.deploymentLocation || "—"}</dd>
           </div>
           <div>
             <dt className="text-label-sm text-muted-foreground">Employment type</dt>

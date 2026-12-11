@@ -2,6 +2,7 @@ import {
   APPLICATION_STATUS as A,
   APPROVAL_EVENT_ACTION,
   CLIENT_APPROVAL_STATUS as CA,
+  deploymentLocationLine,
   NOTIFICATION_TYPE as N,
   publishBlockReason,
   SECTION_CODES,
@@ -224,7 +225,7 @@ function allSections(sectionWeights) {
 /**
  * New vacancy = draft + its section weights + its bank skills, in one transaction (CLAUDE.md rule 7). Decision 51: the
  * job role must be active; a vacancy started from a template (still active) adds 1 to its usage_count in the same
- * transaction, right after the vacancy is written.
+ * transaction, right after the vacancy is written. Decision 67: deployment_location is written from the cities.
  */
 export async function createVacancy(fields, userId) {
   const requiredSkills = await resolveVacancySkills(pool, fields.skillIds);
@@ -237,7 +238,7 @@ export async function createVacancy(fields, userId) {
   }
   const vacancyId = await withDbErrors(() =>
     withTransaction(userId, async (client) => {
-      const id = await insertVacancy(client, { ...fields, requiredSkills }, userId);
+      const id = await insertVacancy(client, { ...fields, requiredSkills, deploymentLocation: deploymentLocationLine(cities) }, userId);
       if (fields.createdFromTemplateId) await incrementTemplateUsage(client, fields.createdFromTemplateId);
       await replaceSectionWeights(client, id, allSections(fields.sectionWeights));
       await replaceVacancySkills(client, id, fields.skillIds);
@@ -296,7 +297,8 @@ export async function editVacancy(vacancyId, body, userId) {
         await assertVacancyRole(client, fields.jobRoleId, vacancyId);
         const watched = WITHDRAWABLE_APPROVAL_STATUSES.includes(current.clientApprovalStatus);
         const before = watched ? await approvalSnapshot(client, vacancyId) : null;
-        await updateVacancyFull(client, vacancyId, { ...fields, requiredSkills });
+        // Decision 67: the location line follows the cities (an older draft's typed line is replaced on this save).
+        await updateVacancyFull(client, vacancyId, { ...fields, requiredSkills, deploymentLocation: deploymentLocationLine(cities) });
         await replaceSectionWeights(client, vacancyId, allSections(fields.sectionWeights));
         await replaceVacancySkills(client, vacancyId, fields.skillIds);
         await replaceVacancyCities(client, vacancyId, cities);

@@ -3,6 +3,7 @@ import {
   CLIENT_APPROVAL_STATUS as CA,
   EDUCATION_LEVEL_LABELS,
   EDUCATION_LEVELS,
+  EMPLOYMENT_TYPES,
   GENDER_REQUIREMENT,
   WAITING_FOR_CLIENT_APPROVAL,
 } from "@vera/shared";
@@ -19,7 +20,7 @@ import {
   ShieldAlert,
   SlidersHorizontal,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
 
@@ -48,7 +49,6 @@ import {
   weightTotal,
 } from "./schemas";
 import { DeploymentCities } from "./DeploymentCities";
-import { locationLine } from "./location";
 import { SkillList, SkillPicker } from "./SkillPicker";
 
 const GENDER_LABELS = { any: "Any", male: "Male only", female: "Female only" };
@@ -120,18 +120,11 @@ export function VacancyForm({ mode, vacancy, defaults, rubric, companies, jobRol
   });
 
   const slots = useWatch({ control, name: "slotsNeeded" });
-  const cities = useWatch({ control, name: "cities" });
   const companyId = useWatch({ control, name: "companyId" });
-  // Decision 47: Deployment location follows the chosen cities ("Baliuag, Bulacan") until HR types their own line.
-  const autoLocation = useRef(locationLine(vacancy?.cities ?? start?.cities ?? []));
-  useEffect(() => {
-    if (published) return;
-    const next = locationLine(cities ?? []);
-    const current = getValues("deploymentLocation");
-    if (current !== "" && current !== autoLocation.current) return; // HR wrote their own
-    autoLocation.current = next;
-    if (current !== next) setValue("deploymentLocation", next);
-  }, [published, cities, getValues, setValue]);
+  // Decision 67: no Deployment location input (the API writes it from the cities; DeploymentCities previews it). An
+  // employment type saved before the fixed list starts empty and is named here, so HR picks one on the next save.
+  const oldEmploymentType =
+    vacancy?.employmentType && !EMPLOYMENT_TYPES.includes(vacancy.employmentType) ? vacancy.employmentType : null;
   const weights = useWatch({ control, name: "weights" });
   const total = weightTotal(weights);
 
@@ -254,7 +247,12 @@ export function VacancyForm({ mode, vacancy, defaults, rubric, companies, jobRol
               ))}
             </select>
           </Field>
-          <Field id="jobRoleId" label="Job role" error={error("jobRoleId")}>
+          <Field
+            id="jobRoleId"
+            label="Job role"
+            error={error("jobRoleId")}
+            hint="Groups this job for templates, the applicants' Job role filter and reports. The job posting shows the Job title."
+          >
             <select className={SELECT_CLASS} disabled={published} {...field("jobRoleId")}>
               <option value="">Select a job role</option>
               {roleOptions.map((r) => (
@@ -267,11 +265,20 @@ export function VacancyForm({ mode, vacancy, defaults, rubric, companies, jobRol
           <Field id="jobTitle" label="Job title" error={error("jobTitle")}>
             <Input {...field("jobTitle")} />
           </Field>
-          <Field id="deploymentLocation" label="Deployment location" error={error("deploymentLocation")}>
-            <Input placeholder="e.g. Baliuag, Bulacan" {...field("deploymentLocation")} />
-          </Field>
-          <Field id="employmentType" label="Employment type" error={error("employmentType")}>
-            <Input placeholder="e.g. Full-time, Contractual" {...field("employmentType")} />
+          <Field
+            id="employmentType"
+            label="Employment type"
+            error={error("employmentType")}
+            hint={oldEmploymentType ? `Saved as "${oldEmploymentType}", which is not on the list. Choose an employment type.` : undefined}
+          >
+            <select className={SELECT_CLASS} {...field("employmentType")}>
+              <option value="">Select an employment type</option>
+              {EMPLOYMENT_TYPES.map((type) => (
+                <option key={type} value={type}>
+                  {type}
+                </option>
+              ))}
+            </select>
           </Field>
         </Section>
 

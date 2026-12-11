@@ -163,6 +163,7 @@ describe("decision 51: New vacancy (p14)", () => {
     expect(await screen.findByRole("heading", { name: "Create job vacancy", level: 1 })).toBeInTheDocument();
     expect(screen.getByLabelText("Company")).toHaveValue("");
     expect(screen.getByLabelText("Slots needed")).toHaveValue(1);
+    expect(screen.getByLabelText("Employment type")).toHaveValue(""); // decision 67: not in a template
     expect(screen.getByLabelText("Job role")).toHaveValue("r1");
     expect(screen.getByLabelText("Job title")).toHaveValue("Cashier");
     expect(screen.getByLabelText("Description")).toHaveValue("Handles payments at the counter.");
@@ -176,6 +177,7 @@ describe("decision 51: New vacancy (p14)", () => {
     ]);
 
     await user.selectOptions(screen.getByLabelText("Company"), "co-1");
+    await user.selectOptions(screen.getByLabelText("Employment type"), "Full-time"); // decision 67: never filled
     await set(user, "Passing score (%)", "75");
     await user.click(screen.getByRole("button", { name: "Save draft" }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith("/admin/vacancies", expect.anything()));
@@ -184,6 +186,7 @@ describe("decision 51: New vacancy (p14)", () => {
       companyId: "co-1",
       jobRoleId: "r1",
       createdFromTemplateId: "t1",
+      employmentType: "Full-time", // decision 67: a template carries no employment type; HR picks it
       skillIds: ["s1"],
       slotsNeeded: 1,
       minEducationLevel: "senior_high",
@@ -208,6 +211,7 @@ describe("decision 51: New vacancy (p14)", () => {
     expect(screen.getByLabelText("Job role")).toHaveValue("r2");
 
     await user.selectOptions(screen.getByLabelText("Company"), "co-1");
+    await user.selectOptions(screen.getByLabelText("Employment type"), "Full-time"); // decision 67: never filled
     await set(user, "Passing score (%)", "75");
     await user.click(screen.getByRole("button", { name: "Save draft" }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith("/admin/vacancies", expect.anything()));
@@ -234,9 +238,11 @@ describe("decision 51: New vacancy (p14)", () => {
     expect(screen.getByText("City of Baliwag, Bulacan")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Continue to vacancy form" }));
     expect(within(await screen.findByRole("list", { name: "Deployment cities" })).getByText("City of Baliwag, Bulacan")).toBeInTheDocument();
-    expect(screen.getByLabelText("Deployment location")).toHaveValue("City of Baliwag, Bulacan");
+    expect(screen.getByText("Applicants see the location as: City of Baliwag, Bulacan")).toBeInTheDocument(); // decision 67
+    expect(screen.queryByLabelText("Deployment location")).not.toBeInTheDocument();
 
     await user.selectOptions(screen.getByLabelText("Company"), "co-1");
+    await user.selectOptions(screen.getByLabelText("Employment type"), "Full-time"); // decision 67: never filled
     await set(user, "Passing score (%)", "75");
     await user.click(screen.getByRole("button", { name: "Save draft" }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith("/admin/vacancies", expect.anything()));
@@ -259,6 +265,7 @@ describe("decision 51: New vacancy (p14)", () => {
     expect(screen.getByLabelText("Reapply after")).toHaveValue(6);
 
     await user.selectOptions(screen.getByLabelText("Company"), "co-1");
+    await user.selectOptions(screen.getByLabelText("Employment type"), "Full-time"); // decision 67: never filled
     await set(user, "Passing score (%)", "75");
     await user.click(screen.getByRole("button", { name: "Save draft" }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith("/admin/vacancies", expect.anything()));
@@ -300,6 +307,7 @@ describe("decision 54: section weight precedence for a new vacancy", () => {
   ];
   async function saveDraft(user) {
     await user.selectOptions(screen.getByLabelText("Company"), "co-1");
+    await user.selectOptions(screen.getByLabelText("Employment type"), "Full-time"); // decision 67: never filled
     if (screen.getByLabelText("Job role").value === "") await user.selectOptions(screen.getByLabelText("Job role"), "r1");
     if (screen.getByLabelText("Job title").value === "") await set(user, "Job title", "Cashier");
     await set(user, "Passing score (%)", "75");

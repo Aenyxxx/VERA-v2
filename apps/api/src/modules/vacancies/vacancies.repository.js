@@ -199,14 +199,16 @@ export async function updateVacancyFull(client, vacancyId, v) {
   );
 }
 
-/** Published edit: posting text and the application cap only (PRD FR-VAC-03). */
+/**
+ * Published edit: posting text and the application cap only (PRD FR-VAC-03). Decision 67: never deployment_location
+ * (it follows the cities, which are locked after publishing).
+ */
 export async function updatePostingText(client, vacancyId, v) {
   await client.query(
     `update public.job_vacancy
-        set job_title = $2, job_description = $3, key_responsibilities = $4, deployment_location = $5,
-            employment_type = $6, application_cap = $7
+        set job_title = $2, job_description = $3, key_responsibilities = $4, employment_type = $5, application_cap = $6
       where job_vacancy_id = $1`,
-    [vacancyId, v.jobTitle, v.jobDescription, v.keyResponsibilities, v.deploymentLocation, v.employmentType, v.applicationCap],
+    [vacancyId, v.jobTitle, v.jobDescription, v.keyResponsibilities, v.employmentType, v.applicationCap],
   );
 }
 

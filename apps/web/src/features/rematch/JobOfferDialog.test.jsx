@@ -80,6 +80,13 @@ describe("job offer pop-up (S17)", () => {
     expect(api.get).toHaveBeenCalledWith("/applicant/offers");
   });
 
+  it("decision 67: an offer without a location line shows a dash, never an empty value", async () => {
+    offers = [{ ...offer, deploymentLocation: null }];
+    renderPanel();
+    const dialog = await screen.findByRole("dialog", { name: "Another job for you" });
+    expect(within(dialog).getByText("Location").nextElementSibling).toHaveTextContent(/^—$/);
+  });
+
   it("Accept job offer posts the answer and thanks the applicant", async () => {
     const user = userEvent.setup();
     api.post.mockResolvedValue({ offerId: "o1", status: "accepted", applicationId: "a2", applicationStatus: "for_endorsement" });

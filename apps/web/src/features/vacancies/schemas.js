@@ -1,6 +1,6 @@
 // Vacancy form (FR-VAC-01, BR-01..03). Mirrors apps/api/src/modules/vacancies/vacancies.schemas.js.
 // Inputs hold strings; the transforms produce the API payload. Weights are kept per section code (A, B, C; S9b).
-import { EDUCATION_LEVELS, GENDER_REQUIREMENT, MAX_VACANCY_SKILLS, REAPPLY_WAIT_MAX, SECTION_CODES } from "@vera/shared";
+import { EDUCATION_LEVELS, EMPLOYMENT_TYPES, GENDER_REQUIREMENT, MAX_VACANCY_SKILLS, REAPPLY_WAIT_MAX, SECTION_CODES } from "@vera/shared";
 import { z } from "zod";
 
 const text = (label, max) => z.string().trim().min(1, `Enter the ${label}`).max(max);
@@ -33,12 +33,13 @@ export function weightTotal(weights) {
   );
 }
 
+// Decision 67: no Deployment location field (the API writes it from the cities); the employment type is required and
+// one of EMPLOYMENT_TYPES ("" = the "Select an employment type" placeholder).
 const postingFields = {
   jobTitle: text("job title", 150),
   jobDescription: text("job description", 5000),
   keyResponsibilities: text("key responsibilities", 5000),
-  deploymentLocation: optionalText(200),
-  employmentType: optionalText(100),
+  employmentType: z.string().refine((value) => EMPLOYMENT_TYPES.includes(value), "Choose an employment type"),
 };
 
 export const vacancyFormSchema = z
@@ -143,7 +144,6 @@ export function newVacancyValues({ matchingThreshold, capMultiplier, sectionWeig
     jobTitle: "",
     jobDescription: "",
     keyResponsibilities: "",
-    deploymentLocation: "",
     employmentType: "",
     skillIds: [],
     experienceRequirement: "",
@@ -170,6 +170,8 @@ export function toFormValues(vacancy) {
     keys.filter((k) => !["weights", "skillIds", "cities", "reapply"].includes(k)).map((k) => [k, str(vacancy[k])]),
   );
   values.reapply = vacancy.reapply?.overridden ? { ...vacancy.reapply } : { overridden: false }; // decision 52
+  // decision 67: a type saved before the list (or none) starts empty, so HR must choose one on the next save
+  if (!EMPLOYMENT_TYPES.includes(values.employmentType)) values.employmentType = "";
   values.skillIds = (vacancy.skills ?? []).map((s) => s.skillId); // decision 50: [] for a vacancy made before the bank
   values.cities = vacancy.cities ?? []; // decision 47: [] = any location
   values.weights = Object.fromEntries(SECTION_CODES.map((code) => [code, str(vacancy.sectionWeights.find((w) => w.sectionCode === code)?.weight)]));

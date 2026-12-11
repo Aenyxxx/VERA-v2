@@ -1,6 +1,6 @@
 // Demo data for `pnpm --filter api seed:demo` (ROADMAP §5 demo script, docs/test-cases.md standard data).
 // Kept apart from seed-demo.js so the tests can check the values and the insert-only logic without a database.
-import { CLIENT_APPROVAL_STATUS, publishBlockReason, VACANCY_STATUS } from "@vera/shared";
+import { CLIENT_APPROVAL_STATUS, deploymentLocationLine, publishBlockReason, VACANCY_STATUS } from "@vera/shared";
 
 import { assertTransition } from "../src/domain/vacancyStatus.js";
 import { insertCompany } from "../src/modules/companies/companies.repository.js";
@@ -45,7 +45,8 @@ export const DEMO_COMPANIES = [
  * Vacancy fields as the vacancy form sends them (validated with the same vacancySchema), plus the
  * company they belong to (`companyName`, one of DEMO_COMPANIES) instead of a companyId, and the job role by name
  * (`jobRole`, decision 51) instead of a jobRoleId. Decision 63: real PSGC deployment cities (`cityCodes`, from
- * apps/api/data/psgc/cities.json), so the applicant filters count them; deploymentLocation stays as typed.
+ * apps/api/data/psgc/cities.json), so the applicant filters count them. Decision 67: no deploymentLocation (the seed
+ * writes it from the cities, like the API) and employmentType is one of EMPLOYMENT_TYPES.
  */
 export const DEMO_VACANCIES = [
   {
@@ -65,7 +66,6 @@ export const DEMO_VACANCIES = [
     minEducationLevel: "senior_high",
     minHeightCm: 150,
     cityCodes: ["0301403000"], // City of Baliwag, Bulacan
-    deploymentLocation: "Baliuag, Bulacan",
     employmentType: "Full-time",
     slotsNeeded: 2, // shortlist 4 per group
     applicationCap: 16, // BR-02: ≥ slots × 4 = 8; default slots × 8
@@ -95,7 +95,6 @@ export const DEMO_VACANCIES = [
     minEducationLevel: "senior_high",
     minHeightCm: 150,
     cityCodes: ["0301404000"], // Bocaue, Bulacan
-    deploymentLocation: "Bocaue, Bulacan",
     employmentType: "Full-time",
     slotsNeeded: 1, // shortlist 2 per group
     applicationCap: 8, // BR-02: ≥ slots × 4 = 4; default slots × 8
@@ -200,7 +199,8 @@ async function ensureDemoJobRoles(client, hrUserId, log) {
  * requires client approval (its vacancy is skipped: not created, not published). Decision 50 Part A: the demo skills are
  * added to the skills bank (insert-only) and each NEW vacancy is linked to its skills, in order. Decision 51: the job
  * roles are added the same way (insert-only) and each NEW vacancy gets its role. Decision 63: each NEW vacancy gets its
- * deployment cities (an existing one keeps none: cities are locked after publishing).
+ * deployment cities (an existing one keeps none: cities are locked after publishing). Decision 67: and the deployment
+ * location line written from them (deploymentLocationLine, as the API does).
  * @param {import("pg").PoolClient} client inside withTransaction(hrUserId)
  * @param {string} hrUserId user_account_id of the seeded HR account (created_by)
  * @returns {Promise<string[]>} one log line per row
@@ -241,10 +241,12 @@ export async function seedDemo(client, hrUserId) {
       jobRoleId: jobRoleIds.get(jobRole.toLowerCase()),
       skillIds: lines.map((name) => skillIds.get(name.toLowerCase())),
     });
-    const vacancyId = await insertVacancy(client, { ...fields, requiredSkills: lines.join("\n") }, hrUserId);
+    const cities = demoCities(fields.cityCodes);
+    const deploymentLocation = deploymentLocationLine(cities); // decision 67: as the API writes it
+    const vacancyId = await insertVacancy(client, { ...fields, requiredSkills: lines.join("\n"), deploymentLocation }, hrUserId);
     await replaceSectionWeights(client, vacancyId, fields.sectionWeights);
     await replaceVacancySkills(client, vacancyId, fields.skillIds);
-    await replaceVacancyCities(client, vacancyId, demoCities(fields.cityCodes));
+    await replaceVacancyCities(client, vacancyId, cities);
     // Decision 59: the same publish guard as the app (a new vacancy is not_sent).
     if (publishBlockReason({ requiresClientApproval, clientApprovalStatus: CLIENT_APPROVAL_STATUS.NOT_SENT })) {
       throw new Error(`${label}: client approval required`);

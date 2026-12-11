@@ -405,7 +405,7 @@ function Vacancy-Body([string]$CompanyId, [string]$Name, [hashtable]$Overrides =
     jobRoleId = $script:JobRoleIdOf[$Text.jobRole]; skillIds = $script:SkillIdsOf[$Text.jobRole]
     experienceRequirement = $Text.experienceRequirement; cityCodes = @(); reapply = $V1Reapply
     minAge = 18; maxAge = 35; genderRequirement = "any"
-    minEducationLevel = "senior_high"; minHeightCm = 249; deploymentLocation = "Check only"; employmentType = "Full-time"  # check-only height: publishing starts pool matching; no real applicant is 249 cm or taller
+    minEducationLevel = "senior_high"; minHeightCm = 249; employmentType = "Full-time"  # check-only height: publishing starts pool matching; no real applicant is 249 cm or taller
     slotsNeeded = 1; applicationCap = 8; endorsementCount = 1; matchingThreshold = 40; passingScore = 50
     sectionWeights = @(@{ sectionCode = "A"; weight = 30 }, @{ sectionCode = "B"; weight = 30 }, @{ sectionCode = "C"; weight = 40 })
   }
@@ -544,9 +544,9 @@ Step "Edit D1's passing score only (internal) -> 200" ($r.Status -eq 200) "got $
 $v = Hr-Vacancy $d1.vacancyId
 Check "Internal edit keeps the approval: still pending, no new event" ($v.clientApproval.status -eq "pending" -and @($v.clientApproval.history | Where-Object { $_ }).Count -eq $events) "got $($v.clientApproval.status), $(@($v.clientApproval.history).Count) events"
 
-$d1Overrides.deploymentLocation = "Check only (edited)"   # counted: on the client's page
+$d1Overrides.employmentType = "Part-time"   # counted: on the client's page (decision 67: the location follows the cities)
 $r = Req Patch "/api/admin/vacancies/$($d1.vacancyId)" $hrTok (Vacancy-Body $c1.companyId "D1" $d1Overrides)
-Step "Edit D1's deployment location only (one counted field) -> 200" ($r.Status -eq 200) "got $($r.Status): $($r.Raw)"
+Step "Edit D1's employment type only (one counted field) -> 200" ($r.Status -eq 200) "got $($r.Status): $($r.Raw)"
 $v = Hr-Vacancy $d1.vacancyId
 $h = @($v.clientApproval.history | Where-Object { $_ })
 Check "Counted edit takes the approval back: not_sent, one new event 'withdrawn / edited' by HR" ($v.clientApproval.status -eq "not_sent" -and $h.Count -eq ($events + 1) -and $h[0].action -eq "withdrawn" -and $h[0].withdrawReason -eq "edited" -and $h[0].actorRole -eq $me.role) ($h[0] | ConvertTo-Json -Compress)

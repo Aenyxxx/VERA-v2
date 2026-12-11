@@ -417,7 +417,7 @@ function New-Vacancy([string]$Name, $Company, [int]$Slots, [int]$Endorsement, [i
     jobRoleId = $script:JobRoleIdOf[$CashierText.jobRole]; skillIds = $script:SkillIdsOf[$CashierText.jobRole]
     experienceRequirement = $CashierText.experienceRequirement; cityCodes = @(); reapply = $V1Reapply
     minAge = 18; maxAge = 35; genderRequirement = "any"
-    minEducationLevel = "senior_high"; minHeightCm = 249; deploymentLocation = "Check only"; employmentType = "Full-time"  # check-only height: publishing starts pool matching; no real applicant is 249 cm or taller
+    minEducationLevel = "senior_high"; minHeightCm = 249; employmentType = "Full-time"  # check-only height: publishing starts pool matching; no real applicant is 249 cm or taller
     slotsNeeded = $Slots; applicationCap = 16; endorsementCount = $Endorsement; matchingThreshold = 40; passingScore = $Passing
     sectionWeights = @(@{ sectionCode = "A"; weight = $Weights[0] }, @{ sectionCode = "B"; weight = $Weights[1] }, @{ sectionCode = "C"; weight = $Weights[2] })
   }

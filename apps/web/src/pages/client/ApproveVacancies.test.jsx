@@ -118,6 +118,16 @@ describe("Approve job vacancies", () => {
     expect(api.list).toHaveBeenCalledWith("/client/vacancies?tab=pending");
   });
 
+  it("decision 67: a vacancy without cities (no location line) shows only the slots, with no stray separator", async () => {
+    const ANYWHERE = row("v5", "Utility Crew", "pending", { deploymentLocation: null, slotsNeeded: 1 });
+    lists.pending = [ANYWHERE];
+    details.v5 = detailOf(ANYWHERE);
+    renderAt();
+    const [item] = within(await screen.findByRole("list", { name: "Needs approval vacancies" })).getAllByRole("listitem");
+    expect(within(item).getByText("1 slot")).toBeInTheDocument(); // exactly "1 slot", not " · 1 slot"
+    expect(await screen.findByRole("article")).toHaveTextContent("Full-time · 1 slot");
+  });
+
   it("the first vacancy opens on the right: only the client's fields (bullets, chips, qualifications)", async () => {
     renderAt();
     const article = await screen.findByRole("article");

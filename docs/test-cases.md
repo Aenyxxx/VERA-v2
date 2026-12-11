@@ -204,6 +204,17 @@
 | TC-226 | (decisions 61, 62) | Phones: full screen; the other sheets unchanged | At 390 px: open a company, a review, a skill and Review terms; then the applicant **Filters** sheet, a Board **Move to…** and any confirm | The four windows fill the screen (× in view, the body scrolls, nothing behind the bottom bar); Filters, Move to and confirms still open from the bottom as in decision 61; the menu drawer still opens from the left; at 768 px the four are centered windows | | |
 | TC-227 | (decision 62, owner correction) | Sidebar nav without a scrollbar | As HR or admin (the longest menu): make the window short (e.g. 1366 × 600, or zoom 150%) so the nav items do not fit; scroll the nav with the mouse wheel; press Tab through the items; then at 390 px open the menu drawer and swipe the list | No native scrollbar beside the nav items (desktop sidebar and menu drawer); the list still scrolls with the wheel, touch and Tab (the focused item comes into view); **Log out** stays at the bottom, always visible; page scrollbars elsewhere unchanged | | |
 
+## 6e. Post-team-test revisions: vacancy form (decision 67)
+
+*Automated:* api `vacancies.test.js` (decision 67 block), `seed-demo.test.js`, `shared-enums.test.js`; web `VacancyForm.test.jsx`, `NewVacancyStart.test.jsx`, `VacancyDetail.test.jsx`, `ApproveVacancies.test.jsx`, `JobOfferDialog.test.jsx`.
+
+| TC | FR | Scenario | Steps / data | Expected result | Actual | Status |
+|---|---|---|---|---|---|---|
+| TC-228 | FR-VAC-01 (decision 67) | Location from the cities | New vacancy: look for a Deployment location field; tick City of Baliwag, then City of Malolos; save the draft; open it as an applicant once published; repeat with no city | No Deployment location field; under the chips "Applicants see the location as: City of Baliwag, City of Malolos, Bulacan"; the vacancy page and the job card show that line; with no city: no location row on the vacancy page, the job card shows only "Any location" | | |
+| TC-229 | FR-VAC-01 (decision 67) | Employment type required | New vacancy: open Employment type; save without choosing; choose Seasonal and save | Options: Select an employment type, Full-time, Part-time, Contractual, Project-based, Seasonal; "Choose an employment type" at the select, nothing saved; then saved with Seasonal | | |
+| TC-230 | FR-VAC-01, FR-VAC-03 (decision 67) | Old employment type | A draft and a published vacancy saved before 67 with "Contract" (or none): open Edit; save; choose Contractual; save | The select starts empty with 'Saved as "Contract", which is not on the list. Choose an employment type.' (no note when none); the first save is refused; the second works | | |
+| TC-231 | FR-VAC-03 (decision 67) | Published edit | Edit a published vacancy; change the employment type; send `deploymentLocation` in a PATCH (API) | The form has no location field; the type saves (posting text); the API answers 422 "Locked after publishing" at `deploymentLocation` and the stored line is unchanged | | |
+
 ## 7. Ranking, endorsement, outcomes
 
 | TC | FR | Scenario | Steps / data | Expected result | Actual | Status |

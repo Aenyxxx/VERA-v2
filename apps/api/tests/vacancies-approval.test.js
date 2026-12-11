@@ -31,7 +31,8 @@ const SKILL = "88888888-8888-4888-8888-000000000001";
 const DRAFT = {
   companyId: COMPANY_ID, jobRoleId: ROLE_ID, jobTitle: "Cashier", jobDescription: "Handles payments.",
   keyResponsibilities: "Process payments", skillIds: [SKILL], experienceRequirement: "Cashier", minAge: 18, maxAge: 35,
-  genderRequirement: "any", minEducationLevel: "senior_high", minHeightCm: null, deploymentLocation: "Baliuag, Bulacan",
+  genderRequirement: "any", minEducationLevel: "senior_high", minHeightCm: null,
+  // decision 67: no deploymentLocation (written from the cities)
   employmentType: "Full-time", slotsNeeded: 2, applicationCap: 16, endorsementCount: 3, matchingThreshold: 40,
   passingScore: 75, sectionWeights: [{ sectionCode: "A", weight: 30 }, { sectionCode: "B", weight: 30 }, { sectionCode: "C", weight: 40 }],
 };

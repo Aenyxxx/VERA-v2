@@ -187,7 +187,7 @@ function New-Vacancy([string]$Name, $Company, $Experience) {
     requiredSkills = $Text.requiredSkills; experienceRequirement = $Experience
     minYearsExperience = 3   # an old client's field: must be ignored (decision 11)
     minAge = 18; maxAge = 35; genderRequirement = "any"
-    minEducationLevel = "senior_high"; minHeightCm = 249; deploymentLocation = "Check only"; employmentType = "Full-time"  # check-only height: publishing starts pool matching; no real applicant is 249 cm or taller
+    minEducationLevel = "senior_high"; minHeightCm = 249; employmentType = "Full-time"  # check-only height: publishing starts pool matching; no real applicant is 249 cm or taller
     slotsNeeded = 1; applicationCap = 8; endorsementCount = 1; matchingThreshold = 40; passingScore = 50
     sectionWeights = @(@{ sectionCode = "A"; weight = 30 }, @{ sectionCode = "B"; weight = 30 }, @{ sectionCode = "C"; weight = 40 })
   }

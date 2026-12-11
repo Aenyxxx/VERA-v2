@@ -223,7 +223,7 @@ function New-Vacancy([string]$Name, $Company, [string]$Skills, $Experience, [str
     companyId = $Company.companyId; jobTitle = "ZZ Check P3 $ts $Name"
     jobDescription = "CHECK ONLY."; keyResponsibilities = "Check only"; requiredSkills = $Skills; experienceRequirement = $Experience
     minAge = 18; maxAge = 35; genderRequirement = "any"
-    minEducationLevel = $Education; minHeightCm = 249; deploymentLocation = "Check only"; employmentType = "Full-time"  # check-only height
+    minEducationLevel = $Education; minHeightCm = 249; employmentType = "Full-time"  # check-only height
     slotsNeeded = 1; applicationCap = 8; endorsementCount = 1; matchingThreshold = 40; passingScore = 50
     sectionWeights = @(@{ sectionCode = "A"; weight = 30 }, @{ sectionCode = "B"; weight = 30 }, @{ sectionCode = "C"; weight = 40 })
   }

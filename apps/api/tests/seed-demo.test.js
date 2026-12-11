@@ -98,9 +98,10 @@ describe("demo data", () => {
     }
   });
 
-  it("decision 63: Cashier deploys to City of Baliwag, Store Crew to Bocaue (real PSGC codes); the location line stays typed", () => {
-    expect(byTitle("Cashier")).toMatchObject({ cityCodes: [BALIWAG.cityCode], deploymentLocation: "Baliuag, Bulacan" });
-    expect(byTitle("Store Crew")).toMatchObject({ cityCodes: [BOCAUE.cityCode], deploymentLocation: "Bocaue, Bulacan" });
+  it("decision 63: Cashier deploys to City of Baliwag, Store Crew to Bocaue (real PSGC codes); decision 67: no typed location line", () => {
+    expect(byTitle("Cashier")).toMatchObject({ cityCodes: [BALIWAG.cityCode], employmentType: "Full-time" });
+    expect(byTitle("Store Crew")).toMatchObject({ cityCodes: [BOCAUE.cityCode], employmentType: "Full-time" });
+    for (const v of DEMO_VACANCIES) expect(v).not.toHaveProperty("deploymentLocation");
     for (const c of [BALIWAG, BOCAUE]) {
       const city = findCity(c.cityCode);
       expect(city).toMatchObject({ code: c.cityCode, name: c.cityName, provinceCode: c.provinceCode });
@@ -225,6 +226,9 @@ describe("seedDemo", () => {
       ["vac-1", BALIWAG.cityCode, BALIWAG.cityName, BALIWAG.provinceCode, BALIWAG.provinceName],
       ["vac-2", BOCAUE.cityCode, BOCAUE.cityName, BOCAUE.provinceCode, BOCAUE.provinceName],
     ]);
+    // decision 67: deployment_location (insert param 12) is written from the same cities, as the API does
+    const lines = client.calls.filter((c) => c.sql.startsWith("insert into public.job_vacancy (")).map((c) => c.params[11]);
+    expect(lines).toEqual(["City of Baliwag, Bulacan", "Bocaue, Bulacan"]);
     // written before the vacancy is published (cities are locked after publishing)
     for (const id of ["vac-1", "vac-2"]) {
       const cityAt = client.calls.findIndex((c) => c.sql.startsWith("insert into public.job_vacancy_city") && c.params[0] === id);
@@ -325,7 +329,8 @@ describe("seedDemo and client approval (decision 59)", () => {
   it("the seed takes the pure guard from @vera/shared (not src/domain/clientApproval.js, which loads notify.js)", async () => {
     const { readFileSync } = await import("node:fs");
     const source = readFileSync(new URL("../scripts/demo-data.js", import.meta.url), "utf8");
-    expect(source).toContain('import { CLIENT_APPROVAL_STATUS, publishBlockReason, VACANCY_STATUS } from "@vera/shared";');
+    // decision 67: plus the pure location-line helper
+    expect(source).toContain('import { CLIENT_APPROVAL_STATUS, deploymentLocationLine, publishBlockReason, VACANCY_STATUS } from "@vera/shared";');
     expect(source).not.toMatch(/domain\/clientApproval|domain\/notify/);
     // decision 63: the cities are resolved from the PSGC data here, not through vacancies.service.js (loads notify.js)
     expect(source).not.toMatch(/from "[^"]*vacancies\.service/);

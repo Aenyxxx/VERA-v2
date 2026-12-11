@@ -268,6 +268,7 @@ erDiagram
   - It is null for vacancies made before 51 and locked after publishing. Decisions 47 (filters) and 57 (reports) group by it.
 - *v2, decision 51:* **`created_from_template_id`** → `vacancy_template` (set null): the template the vacancy started from (null = blank or a past posting).
   - It is written on create only. The template's `usage_count` goes up by 1 in the same transaction.
+- `deployment_location` is written by the API from the deployment cities (decision 67).
 - *v2, decision 50 Part A:* `required_skills` is **written by the API from the chosen bank skills** (their names in order, one per line), so the matching input keeps its format. Vacancies made before the bank keep their typed text and have no `job_vacancy_skill` rows ("Not linked to the bank"); a draft must pick from the bank on its next save, and after publishing the skills stay locked as before.
 - Matcher inputs: `required_skills` (one per line), `experience_requirement` (title on line 1, duties after). `min_years_experience` is **unused since decision 11** (Oct 13, 2026: no minimum years; never read or written by the API, keeps its default 0) and is kept only so a rollback to the pre-team-test tag still runs; it is dropped in the final cleanup migration after the last clone rehearsal (ROADMAP).
 - Prescreen (hard filters): `min_age`, `max_age`, `gender_requirement`, `min_education_level`, `min_height_cm`.

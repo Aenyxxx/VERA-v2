@@ -201,3 +201,40 @@ describe("PASSWORD_PATTERN (FR-AUTH-02)", () => {
     }
   });
 });
+
+// Decision 67: the deployment location line, written by the API (and seed:demo) from the cities, previewed by the form.
+describe("deploymentLocationLine (decision 67)", () => {
+  const city = (cityName, provinceName = "Bulacan", provinceCode = "0301400000") => ({ cityCode: "x", cityName, provinceCode, provinceName });
+
+  it("no cities = null (any location; the applicant card shows its own Any location tag)", () => {
+    expect(shared.deploymentLocationLine([])).toBeNull();
+  });
+
+  it("one city, or up to 3 of one province: the names in the chosen order, then the province", () => {
+    expect(shared.deploymentLocationLine([city("City of Baliwag")])).toBe("City of Baliwag, Bulacan");
+    expect(shared.deploymentLocationLine([city("Bocaue"), city("City of Baliwag"), city("City of Malolos")])).toBe(
+      "Bocaue, City of Baliwag, City of Malolos, Bulacan",
+    );
+  });
+
+  it("more than 3, or more than one province: the first city and how many more", () => {
+    const four = ["Bocaue", "City of Baliwag", "City of Malolos", "Guiguinto"].map((name) => city(name));
+    expect(shared.deploymentLocationLine(four)).toBe("Bocaue, Bulacan and 3 more");
+    expect(shared.deploymentLocationLine([city("City of Baliwag"), city("Angeles City", "Pampanga", "0305400000")])).toBe(
+      "City of Baliwag, Bulacan and 1 more",
+    );
+  });
+
+  it("uses the city and province names only, never anything else on the row (rule 4)", () => {
+    const row = { ...city("Bocaue"), companyName: "Kabayan Mart", companyId: "c1" };
+    expect(shared.deploymentLocationLine([row])).toBe("Bocaue, Bulacan");
+  });
+
+  it("the API and seed:demo import it from @vera/shared (one helper, no copy of their own)", () => {
+    for (const file of ["src/modules/vacancies/vacancies.service.js", "scripts/demo-data.js"]) {
+      const text = readFileSync(path.join(import.meta.dirname, "..", file), "utf8");
+      expect(text).toMatch(/import \{[^}]*\bdeploymentLocationLine\b[^}]*\} from "@vera\/shared"/);
+      expect(text).not.toMatch(/function deploymentLocationLine|function locationLine/);
+    }
+  });
+});
