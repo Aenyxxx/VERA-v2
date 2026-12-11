@@ -215,6 +215,16 @@
 | TC-230 | FR-VAC-01, FR-VAC-03 (decision 67) | Old employment type | A draft and a published vacancy saved before 67 with "Contract" (or none): open Edit; save; choose Contractual; save | The select starts empty with 'Saved as "Contract", which is not on the list. Choose an employment type.' (no note when none); the first save is refused; the second works | | |
 | TC-231 | FR-VAC-03 (decision 67) | Published edit | Edit a published vacancy; change the employment type; send `deploymentLocation` in a PATCH (API) | The form has no location field; the type saves (posting text); the API answers 422 "Locked after publishing" at `deploymentLocation` and the stored line is unchanged | | |
 
+## 6f. Post-team-test revisions: Skills Bank label (decision 69)
+
+*Automated:* api `skills.test.js` (messages + the alias-index race); web `SkillsBank.test.jsx`.
+
+| TC | FR | Scenario | Steps / data | Expected result | Actual | Status |
+|---|---|---|---|---|---|---|
+| TC-232 | FR-VAC-01 (decisions 50, 69) | Skill window and list row | As HR: Skills Bank → Cashiering (other names "cashier work", "till operation") → **Edit**; add "POS billing"; Save; back on the list | The field is labelled **Other names on resumes** with the helper 'Words applicants write on resumes that mean this skill. Example: "MS Excel" for Excel. VERA matches them as this skill on resumes saved from now on.'; the chips show the three names; no "Also read as" anywhere; the list row reads "Other names on resumes: cashier work, till operation, POS billing" | | |
+| TC-233 | FR-VAC-01 (decisions 50, 69) | Old import file | **Import list** → paste a file made before 69: `skill,category,aliases` / `Complaint handling,Customer-facing,handling complaints` → **Preview** → **Import** | The file is accepted (the header `aliases` is unchanged); the preview columns are Line, Skill, Category, **Other names on resumes**, Result; the skill is imported with its other name | | |
+| TC-234 | FR-VAC-01 (decisions 50, 69) | Review terms and messages | **Review terms** → a term → **Map to a skill**; choose a skill; Map; then open **Mapped**; then in a skill window add an other name another skill already has and Save | The select is labelled '"{term}" is another name for'; the confirm says '"{term}" becomes another name for {skill}. VERA matches it as {skill} on resumes saved from now on. Saved applicant data does not change.'; the Mapped line ends " · another name for {skill}"; the save shows '"{name}" is already another name for a different skill.' at the field | | |
+
 ## 7. Ranking, endorsement, outcomes
 
 | TC | FR | Scenario | Steps / data | Expected result | Actual | Status |

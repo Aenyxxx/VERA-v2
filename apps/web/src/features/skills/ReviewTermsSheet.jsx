@@ -16,7 +16,7 @@ import { useSkillCategories, useSkillOptions, useSkillTerms, useTermAction } fro
 
 const TERM_TABS = { new: "Need review", ignored: "Ignored", mapped: "Mapped" };
 
-/** Map to a skill (the term becomes its "Also read as" wording) or add it as a new skill; both ask first. */
+/** Map to a skill (the term becomes one of its "Other names on resumes") or add it as a new skill; both ask first. */
 function TermForm({ term, mode, onAsk, onCancel }) {
   const [skillId, setSkillId] = useState("");
   const [name, setName] = useState(term.displayTerm);
@@ -29,7 +29,7 @@ function TermForm({ term, mode, onAsk, onCancel }) {
     return (
       <div className="flex flex-col gap-2 rounded-lg bg-surface-subtle p-3">
         <Label htmlFor={`map-${term.term}`} className="font-semibold text-heading">
-          Read "{term.displayTerm}" as
+          "{term.displayTerm}" is another name for
         </Label>
         <select id={`map-${term.term}`} className={SELECT_CLASS} value={skillId} onChange={(e) => setSkillId(e.target.value)}>
           <option value="">Choose a skill</option>
@@ -84,14 +84,14 @@ function TermForm({ term, mode, onAsk, onCancel }) {
 }
 
 const CONFIRM_TEXT = {
-  map: (a) => ({ title: "Map this term?", description: `"${a.display}" will be read as ${a.label} for resumes saved from now on. Saved applicant data does not change.`, confirmLabel: "Map term" }),
-  add: (a) => ({ title: "Add this skill?", description: `"${a.label}" joins the skills bank. Resumes saved from now on can be read as it.`, confirmLabel: "Add skill" }),
+  map: (a) => ({ title: "Map this term?", description: `"${a.display}" becomes another name for ${a.label}. VERA matches it as ${a.label} on resumes saved from now on. Saved applicant data does not change.`, confirmLabel: "Map term" }),
+  add: (a) => ({ title: "Add this skill?", description: `"${a.label}" joins the skills bank. VERA matches it on resumes saved from now on.`, confirmLabel: "Add skill" }),
   ignore: (a) => ({ title: "Ignore this term?", description: `"${a.display}" leaves Need review. It is kept under Ignored.`, confirmLabel: "Ignore" }),
 };
 
 /**
  * Review terms (decision 50 Part B, p7): resume skill wording the bank does not know yet, most often added first.
- * Map to a skill (the wording becomes "Also read as"), add as a new skill, or ignore — each asks first (decision 49).
+ * Map to a skill (the wording becomes one of its "Other names on resumes"), add as a new skill, or ignore — each asks first (decision 49).
  * A decision changes the bank only: a new alias is used from the applicant's next skills save (MAT-06, never retroactive).
  */
 export function ReviewTermsSheet({ open, status, onStatusChange, onClose }) {
@@ -167,7 +167,7 @@ export function ReviewTermsSheet({ open, status, onStatusChange, onClose }) {
                     <span className="font-semibold text-heading">{t.displayTerm}</span>
                     <span className="text-body-sm text-muted-foreground">
                       {t.occurrences} {t.occurrences === 1 ? "time" : "times"} · last seen {formatDate(t.lastSeenAt)}
-                      {t.mappedSkillName && ` · read as ${t.mappedSkillName}`}
+                      {t.mappedSkillName && ` · another name for ${t.mappedSkillName}`}
                     </span>
                   </div>
                   {status !== "mapped" && !(form && form.term === t.term) && (

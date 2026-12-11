@@ -260,10 +260,10 @@ describe("create / edit (decision 50 Part A rules, ignoring case)", () => {
 
   it.each([
     ["a name that exists (other case)", { name: "CASHIERING" }, 409, "name", "A skill with this name already exists."],
-    ["a name that is another skill's wording", { name: "Till Operation" }, 409, "name", '"Till Operation" is already "Also read as" wording of another skill.'],
-    ["wording equal to its own name", { name: "Barcode scanning", aliases: ["barcode SCANNING"] }, 400, "aliases", '"barcode SCANNING" is the skill name, so it cannot be an alias.'],
-    ["wording equal to another skill's name", { name: "Barcode scanning", aliases: ["customer SERVICE"] }, 409, "aliases", '"customer SERVICE" is a skill name, so it cannot be an alias.'],
-    ["wording another skill already has", { name: "Barcode scanning", aliases: ["Stock Count"] }, 409, "aliases", '"Stock Count" is already read as another skill.'],
+    ["a name that is another skill's wording", { name: "Till Operation" }, 409, "name", '"Till Operation" is already another name for a different skill.'],
+    ["wording equal to its own name", { name: "Barcode scanning", aliases: ["barcode SCANNING"] }, 400, "aliases", '"barcode SCANNING" is the skill name, so it cannot be one of its other names.'],
+    ["wording equal to another skill's name", { name: "Barcode scanning", aliases: ["customer SERVICE"] }, 409, "aliases", '"customer SERVICE" is a skill name, so it cannot be another name for a skill.'],
+    ["wording another skill already has", { name: "Barcode scanning", aliases: ["Stock Count"] }, 409, "aliases", '"Stock Count" is already another name for a different skill.'],
   ])("refuses %s (%i), nothing written", async (_label, body, status, path, message) => {
     const res = await as("post", "/api/admin/skills").send({ categoryId: CF, aliases: [], ...body });
     expect(res.status).toBe(status);
@@ -306,6 +306,16 @@ describe("create / edit (decision 50 Part A rules, ignoring case)", () => {
     const res = await as("post", "/api/admin/skills").send({ name: "Barcode scanning", categoryId: CF });
     expect(res.status).toBe(409);
     expect(res.body.error.details).toEqual([{ path: "name", message: "A skill with this name already exists." }]);
+  });
+
+  it("a race on the other-names index (23505) answers 409 with the decision 69 wording", async () => {
+    txClient.query.mockImplementation(async (sql, params) => {
+      if (sql.includes("insert into public.skill_alias")) throw Object.assign(new Error("dup"), { code: "23505", constraint: "skill_alias_alias_key" });
+      return answer(sql, params);
+    });
+    const res = await as("post", "/api/admin/skills").send({ name: "Barcode scanning", categoryId: CF, aliases: ["scanner work"] });
+    expect(res.status).toBe(409);
+    expect(res.body.error.message).toBe("One of the other names already belongs to a different skill.");
   });
 
   it("a new category from the categories endpoint; a duplicate name (other case) → 409", async () => {
@@ -378,9 +388,9 @@ describe("Import list (CSV: skill, category, aliases)", () => {
       [6, "unchanged", 'Category kept as "Customer-facing".'],
       [7, "error", "The category is missing."],
       [8, "error", "Same skill as line 2."],
-      [9, "error", '"cashier work" is already read as another skill.'],
-      [10, "error", '"Till operation" is already read as another skill.'],
-      [11, "error", '"customer service" is a skill name, so it cannot be an alias.'],
+      [9, "error", '"cashier work" is already another name for a different skill.'],
+      [10, "error", '"Till operation" is already another name for a different skill.'],
+      [11, "error", '"customer service" is a skill name, so it cannot be another name for a skill.'],
     ]);
     expect(rows[0]).toMatchObject({ skill: "Complaint handling", category: "Customer-facing", aliases: ["handling complaints", "customer complaints"] });
     expect(rows[1].aliases).toEqual(["restocking", "shelf refill"]);
@@ -521,8 +531,8 @@ describe("decision 50 Part B: counts, job-role filter, applicants with a skill, 
   });
 
   it.each([
-    ["a skill's name", "cashiering", id(2), '"CASHIERING" is a skill name, so it cannot be an alias.'],
-    ["another skill's alias", "till operation", id(2), '"Till operation" is already read as another skill.'],
+    ["a skill's name", "cashiering", id(2), '"CASHIERING" is a skill name, so it cannot be another name for a skill.'],
+    ["another skill's alias", "till operation", id(2), '"Till operation" is already another name for a different skill.'],
     ["this skill's own name", "cashiering", id(1), `"CASHIERING" is already this skill's name.`],
   ])("map refused (409) when the wording is %s; nothing written", async (_label, term, skillId, message) => {
     const res = await post("/api/admin/skills/terms/map", { term, skillId });
@@ -538,7 +548,7 @@ describe("decision 50 Part B: counts, job-role filter, applicants with a skill, 
     terms[0].mappedSkillId = id(2);
     const again = await post("/api/admin/skills/terms/map", { term: "barista art", skillId: id(2) });
     expect(again.status).toBe(409);
-    expect(again.body.error.message).toBe('"Barista art" is already read as Customer service.');
+    expect(again.body.error.message).toBe('"Barista art" is already another name for Customer service.');
   });
 
   it("add as new skill: named as written (or as HR typed), in a category; the term is mapped to it", async () => {

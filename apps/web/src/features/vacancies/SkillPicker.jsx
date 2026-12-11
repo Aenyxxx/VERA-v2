@@ -26,7 +26,7 @@ function groupByCategory(options) {
 /**
  * Decision 50 Part A (p14; owner: skills are clickable): a vacancy's required skills, picked from the skills bank.
  * - With an empty search box every active skill shows, grouped by category, as clickable chips: click adds it,
- *   click again (shown selected) removes it. Typing asks the API for the skills whose name or "Also read as" wording
+ *   click again (shown selected) removes it. Typing asks the API for the skills whose name or "Other names on resumes"
  *   contains the text, shown the same way.
  * - The chosen skills, in order, sit above as removable chips; the order is the order matching reads.
  * - "+ Add a skill to the bank" opens the skill panel; the new skill is added to the vacancy.

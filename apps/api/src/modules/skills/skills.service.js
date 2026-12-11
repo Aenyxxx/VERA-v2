@@ -1,4 +1,4 @@
-// Decision 50 Part A: the skills bank (p7). HR and admin manage skills, categories and the "Also read as" wording
+// Decision 50 Part A: the skills bank (p7). HR and admin manage skills, categories and the "Other names on resumes"
 // (aliases; used to read resumes in Part B, MAT-06). Rules, all ignoring case (unique indexes + the checks below,
 // under one advisory lock so they cannot race): skill names are unique; aliases are unique across the bank; an alias
 // is never a skill name (its own included); a skill is never named like an existing alias. A skill a vacancy uses
@@ -49,7 +49,7 @@ function uniqueViolation(error) {
   if (error.code !== "23505") return error;
   if (error.constraint === "skill_name_key") return duplicateName();
   if (error.constraint === "skill_category_name_key") return duplicateCategory();
-  if (error.constraint === "skill_alias_alias_key") return conflict("One of the wordings is already read as another skill.");
+  if (error.constraint === "skill_alias_alias_key") return conflict("One of the other names already belongs to a different skill.");
   return error;
 }
 
@@ -60,29 +60,29 @@ function uniqueViolation(error) {
 async function assertNamesFree(db, { name, aliases, skillId = null }) {
   const own = aliases.find((alias) => key(alias) === key(name));
   if (own) {
-    throw validationError(`"${own}" is the skill name. Wording to read as this skill must be different.`, [
-      { path: "aliases", message: `"${own}" is the skill name, so it cannot be an alias.` },
+    throw validationError(`"${own}" is the skill name. Other names on resumes must be different.`, [
+      { path: "aliases", message: `"${own}" is the skill name, so it cannot be one of its other names.` },
     ]);
   }
   if ((await skillNamesIn(db, [key(name)], skillId)).length > 0) throw duplicateName();
   if ((await aliasesIn(db, [key(name)], skillId)).length > 0) {
-    throw conflict(`"${name}" is already read as another skill.`, [
-      { path: "name", message: `"${name}" is already "Also read as" wording of another skill.` },
+    throw conflict(`"${name}" is already another name for a different skill.`, [
+      { path: "name", message: `"${name}" is already another name for a different skill.` },
     ]);
   }
   const aliasKeys = aliases.map(key);
   const asNames = await skillNamesIn(db, aliasKeys, skillId);
   if (asNames.length > 0) {
     const alias = aliases.find((a) => asNames.includes(key(a)));
-    throw conflict(`"${alias}" is a skill name, so it cannot be an alias.`, [
-      { path: "aliases", message: `"${alias}" is a skill name, so it cannot be an alias.` },
+    throw conflict(`"${alias}" is a skill name, so it cannot be another name for a skill.`, [
+      { path: "aliases", message: `"${alias}" is a skill name, so it cannot be another name for a skill.` },
     ]);
   }
   const taken = await aliasesIn(db, aliasKeys, skillId);
   if (taken.length > 0) {
     const alias = aliases.find((a) => taken.includes(key(a)));
-    throw conflict(`"${alias}" is already read as another skill.`, [
-      { path: "aliases", message: `"${alias}" is already read as another skill.` },
+    throw conflict(`"${alias}" is already another name for a different skill.`, [
+      { path: "aliases", message: `"${alias}" is already another name for a different skill.` },
     ]);
   }
 }
@@ -146,7 +146,7 @@ export async function createSkill(body, userId) {
   }
 }
 
-/** Name, category and the full "Also read as" list (replaced). */
+/** Name, category and the full "Other names on resumes" list (replaced). */
 export async function editSkill(skillId, body, userId) {
   try {
     await withTransaction(userId, async (client) => {
@@ -255,16 +255,16 @@ function planImport(rows, bank) {
     seen.set(skillKey, row.line);
 
     const existing = skillByKey.get(skillKey);
-    if (!existing && aliasOwner.has(skillKey)) return { ...result, message: `"${row.skill}" is already read as another skill.` };
+    if (!existing && aliasOwner.has(skillKey)) return { ...result, message: `"${row.skill}" is already another name for a different skill.` };
     const ownerId = existing?.skillId ?? `new:${skillKey}`;
     const aliases = row.aliases.filter((a, i, all) => all.findIndex((b) => key(b) === key(a)) === i);
     const fresh = [];
     for (const alias of aliases) {
       const aliasKey = key(alias);
-      if (aliasKey === skillKey) return { ...result, message: `"${alias}" is the skill name, so it cannot be an alias.` };
-      if (skillByKey.has(aliasKey)) return { ...result, message: `"${alias}" is a skill name, so it cannot be an alias.` };
+      if (aliasKey === skillKey) return { ...result, message: `"${alias}" is the skill name, so it cannot be one of its other names.` };
+      if (skillByKey.has(aliasKey)) return { ...result, message: `"${alias}" is a skill name, so it cannot be another name for a skill.` };
       const owner = aliasOwner.get(aliasKey);
-      if (owner && owner !== ownerId) return { ...result, message: `"${alias}" is already read as another skill.` };
+      if (owner && owner !== ownerId) return { ...result, message: `"${alias}" is already another name for a different skill.` };
       if (!owner) fresh.push(alias);
     }
     if (aliases.length > MAX_ALIASES) return { ...result, message: `At most ${MAX_ALIASES} wordings per skill.` };
@@ -356,11 +356,11 @@ export async function searchTerms(query) {
 async function openTerm(client, term) {
   const row = await findTerm(client, term);
   if (!row) throw notFound("This term is no longer in the list. Refresh the page.");
-  if (row.status === "mapped") throw conflict(`"${row.displayTerm}" is already read as ${row.mappedSkillName ?? "a skill"}.`);
+  if (row.status === "mapped") throw conflict(`"${row.displayTerm}" is already another name for ${row.mappedSkillName ?? "a skill"}.`);
   return row;
 }
 
-/** Map to a skill: the term (as written) becomes one of the skill's "Also read as" wordings — 50A rules apply. */
+/** Map to a skill: the term (as written) becomes one of the skill's "Other names on resumes" — 50A rules apply. */
 export async function mapTermToSkill({ term, skillId }, userId) {
   try {
     await withTransaction(userId, async (client) => {
@@ -371,8 +371,8 @@ export async function mapTermToSkill({ term, skillId }, userId) {
       if (!skill.isActive) throw businessRule("Choose an active skill.");
       const alias = cleanName(row.displayTerm);
       if (key(alias) === key(skill.name)) throw conflict(`"${alias}" is already this skill's name.`);
-      if ((await skillNamesIn(client, [key(alias)])).length > 0) throw conflict(`"${alias}" is a skill name, so it cannot be an alias.`);
-      if ((await aliasesIn(client, [key(alias)])).length > 0) throw conflict(`"${alias}" is already read as another skill.`);
+      if ((await skillNamesIn(client, [key(alias)])).length > 0) throw conflict(`"${alias}" is a skill name, so it cannot be another name for a skill.`);
+      if ((await aliasesIn(client, [key(alias)])).length > 0) throw conflict(`"${alias}" is already another name for a different skill.`);
       await insertAliases(client, skillId, [alias]);
       await setTermStatus(client, term, "mapped", skillId);
     });

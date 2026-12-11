@@ -160,9 +160,9 @@ function SkillForm({ skill, categories, onSaved, onClose }) {
       </div>
 
       <div className="flex flex-col gap-2">
-        <Label htmlFor="skill-alias">Also read as (resume wording)</Label>
+        <Label htmlFor="skill-alias">Other names on resumes</Label>
         {aliases.length > 0 && (
-          <ul aria-label="Also read as" className="flex flex-wrap gap-2">
+          <ul aria-label="Other names on resumes" className="flex flex-wrap gap-2">
             {aliases.map((alias) => (
               <li key={alias.toLowerCase()}>
                 <Chip onRemove={() => setAliases(aliases.filter((a) => a !== alias))}>{alias}</Chip>
@@ -190,7 +190,8 @@ function SkillForm({ skill, categories, onSaved, onClose }) {
           </Button>
         </div>
         <p className="text-body-sm text-muted-foreground">
-          Other words resumes use for this skill. Resumes saved from now on read them as this skill.
+          Words applicants write on resumes that mean this skill. Example: &quot;MS Excel&quot; for Excel. VERA matches them as
+          this skill on resumes saved from now on.
         </p>
         <FieldError id="skill-alias-error" message={errors.aliases} />
       </div>
@@ -322,7 +323,7 @@ function SkillApplicants({ skillId }) {
 }
 
 /**
- * Decision 50 Part A (p7): the skill panel (decision 62: a centered dialog, full screen on phones): name, category (or a new one), "Also read as" wording, the
+ * Decision 50 Part A (p7): the skill panel (decision 62: a centered dialog, full screen on phones): name, category (or a new one), "Other names on resumes", the
  * vacancies that use it; Save asks first; Delete only when unused, else Deactivate / Activate (each asks first).
  * `skillId` null = add a new skill. `onSaved(skill)` gets the saved skill (the vacancy form adds it as a chip).
  */

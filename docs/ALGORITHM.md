@@ -238,6 +238,7 @@ name hit:   key(chip) = key(an active skill's name)      → the chip keeps its 
 no hit:     the chip stays as written; recorded as an unmapped term for HR's Review terms
 ```
 - **What it does:** a resume or applicant wording the agency has listed as "Also read as" (e.g. "Cashiering" for **Cash handling**) is matched as the skill itself, so a job requiring "Cash handling" finds it as an exact phrase (cosine ≈ 1.0).
+- **UI label** (decision 69): the Skills Bank calls aliases **"Other names on resumes"** (previously "Also read as"); one entry is "another name for" the skill. Code identifiers (`skill_alias`, `aliases`) are unchanged.
 - **A name hit changes nothing** (owner). The chip already says the skill, only in another case, spacing or EXT-02 spelling, so its text is kept byte for byte. The skill is still counted (`applicant_skill`) and labelled "Skills bank".
 - **Index rules:**
   - only **active** skills and their aliases;

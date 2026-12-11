@@ -97,7 +97,7 @@ describe("Skills Bank page", () => {
     expect(heading.nextElementSibling).toBeNull(); // decision 36: no description
 
     const row = (await screen.findByText("Cashiering")).closest("tr");
-    expect(row).toHaveTextContent("Also read as: cashier work, till operation");
+    expect(row).toHaveTextContent("Other names on resumes: cashier work, till operation");
     expect(row).toHaveTextContent("Customer-facing");
     expect(row).toHaveTextContent("2 · Cashier, Store Crew");
     expect(row).toHaveTextContent("Active");
@@ -143,7 +143,7 @@ describe("skill panel", () => {
     const panel = await screen.findByRole("dialog", { name: "Cashiering" });
     expect(await within(panel).findByLabelText("Skill name")).toHaveValue("Cashiering");
     expect(within(panel).getByLabelText("Category")).toHaveValue("c1");
-    expect(within(within(panel).getByRole("list", { name: "Also read as" })).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+    expect(within(within(panel).getByRole("list", { name: "Other names on resumes" })).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
       "cashier work",
       "till operation",
     ]);
@@ -158,12 +158,15 @@ describe("skill panel", () => {
     const user = userEvent.setup();
     renderAt("/admin/skills/s1");
     const panel = await screen.findByRole("dialog", { name: "Cashiering" });
-    const input = await within(panel).findByLabelText("Also read as (resume wording)");
+    const input = await within(panel).findByRole("textbox", { name: "Other names on resumes" }); // the chips list has the same name
+    expect(
+      within(panel).getByText('Words applicants write on resumes that mean this skill. Example: "MS Excel" for Excel. VERA matches them as this skill on resumes saved from now on.'),
+    ).toBeInTheDocument();
     await user.type(input, "payment processing");
     await user.click(within(panel).getByRole("button", { name: "Add" }));
     await user.type(input, "  POS  billing {Enter}");
     await user.click(within(panel).getByRole("button", { name: "Remove cashier work" }));
-    expect(within(within(panel).getByRole("list", { name: "Also read as" })).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+    expect(within(within(panel).getByRole("list", { name: "Other names on resumes" })).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
       "till operation",
       "payment processing",
       "POS billing",
@@ -188,8 +191,8 @@ describe("skill panel", () => {
 
   it("the API's field message shows on the field (e.g. wording another skill has)", async () => {
     api.patch.mockRejectedValue(
-      new ApiError(409, "CONFLICT", '"till operation" is already read as another skill.', [
-        { path: "aliases", message: '"till operation" is already read as another skill.' },
+      new ApiError(409, "CONFLICT", '"till operation" is already another name for a different skill.', [
+        { path: "aliases", message: '"till operation" is already another name for a different skill.' },
       ]),
     );
     const user = userEvent.setup();
@@ -197,7 +200,7 @@ describe("skill panel", () => {
     const panel = await screen.findByRole("dialog", { name: "Cashiering" });
     await user.click(await within(panel).findByRole("button", { name: "Save" }));
     await user.click(within(await screen.findByRole("dialog", { name: "Save this skill?" })).getByRole("button", { name: "Save" }));
-    expect(await within(panel).findByText('"till operation" is already read as another skill.')).toBeInTheDocument();
+    expect(await within(panel).findByText('"till operation" is already another name for a different skill.')).toBeInTheDocument();
   });
 
   it("an unused skill can be deleted (asks first, destructive); an inactive one can be activated", async () => {
@@ -281,6 +284,7 @@ describe("Import list", () => {
 
     const preview = await within(dialog).findByRole("region", { name: "Import preview" });
     expect(preview).toHaveTextContent("1 new skill, 0 with new wording, 1 already in the bank, 1 skipped");
+    expect(within(preview).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Line", "Skill", "Category", "Other names on resumes", "Result"]);
     const rows = within(preview).getAllByRole("row").slice(1);
     expect(rows.map((r) => r.textContent)).toEqual([
       "2Complaint handlingCustomer-facingcustomer complaintsNew skill",
@@ -316,7 +320,7 @@ describe("decision 50 Part B: counts, job-role filter, applicants with a skill, 
       { term: "latte art", displayTerm: "Latte art", occurrences: 1, status: "new", lastSeenAt: "2026-12-02T02:00:00Z", mappedSkillName: null },
     ],
     ignored: [{ term: "gaming", displayTerm: "Gaming", occurrences: 2, status: "ignored", lastSeenAt: "2026-12-01T02:00:00Z", mappedSkillName: null }],
-    mapped: [],
+    mapped: [{ term: "cashier work", displayTerm: "Cashier work", occurrences: 3, status: "mapped", lastSeenAt: "2026-11-30T02:00:00Z", mappedSkillName: "Cashiering" }],
   };
   beforeEach(() => {
     api.list.mockImplementation(async (path) => {
@@ -364,7 +368,7 @@ describe("decision 50 Part B: counts, job-role filter, applicants with a skill, 
     expect(await screen.findByText("No applicant has this skill yet.")).toBeInTheDocument();
   });
 
-  it("Review terms opens from the header (?review=new), lists the terms, and switches to Ignored", async () => {
+  it("Review terms opens from the header (?review=new), lists the terms, and switches to Ignored and Mapped", async () => {
     const user = userEvent.setup();
     const router = renderAt();
     await user.click(await screen.findByRole("button", { name: "Review terms" }));
@@ -375,6 +379,9 @@ describe("decision 50 Part B: counts, job-role filter, applicants with a skill, 
     await user.click(within(sheet).getByRole("tab", { name: "Ignored" }));
     expect(await within(sheet).findByText("Gaming")).toBeInTheDocument();
     expect(router.state.location.search).toContain("review=ignored");
+    await user.click(within(sheet).getByRole("tab", { name: "Mapped" }));
+    const mapped = (await within(sheet).findByText("Cashier work")).closest("li");
+    expect(mapped).toHaveTextContent("Cashier work3 times · last seen Nov 30, 2026 · another name for Cashiering"); // decision 69
   });
 
   it("Map to a skill → choose → confirm → POST /terms/map", async () => {
@@ -383,10 +390,10 @@ describe("decision 50 Part B: counts, job-role filter, applicants with a skill, 
     renderAt("/admin/skills?review=new");
     const sheet = await screen.findByRole("dialog", { name: "Review terms" });
     await user.click(await within(sheet).findByRole("button", { name: "Map Barista art to a skill" }));
-    await user.selectOptions(within(sheet).getByLabelText('Read "Barista art" as'), "s1");
+    await user.selectOptions(within(sheet).getByLabelText('"Barista art" is another name for'), "s1");
     await user.click(within(sheet).getByRole("button", { name: "Map" }));
     const confirm = await screen.findByRole("dialog", { name: "Map this term?" });
-    expect(confirm).toHaveTextContent('"Barista art" will be read as Cashiering for resumes saved from now on. Saved applicant data does not change.');
+    expect(confirm).toHaveTextContent('"Barista art" becomes another name for Cashiering. VERA matches it as Cashiering on resumes saved from now on. Saved applicant data does not change.');
     await user.click(within(confirm).getByRole("button", { name: "Map term" }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith("/admin/skills/terms/map", { term: "barista art", skillId: "s1" }));
   });
@@ -401,6 +408,7 @@ describe("decision 50 Part B: counts, job-role filter, applicants with a skill, 
     await user.selectOptions(within(sheet).getByLabelText("Category"), "c1");
     await user.click(within(sheet).getByRole("button", { name: "Add skill" }));
     const confirm = await screen.findByRole("dialog", { name: "Add this skill?" });
+    expect(confirm).toHaveTextContent('"Latte art" joins the skills bank. VERA matches it on resumes saved from now on.');
     await user.click(within(confirm).getByRole("button", { name: "Add skill" }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith("/admin/skills/terms/add", { term: "latte art", name: "Latte art", categoryId: "c1" }));
     expect(await within(confirm).findByText("A skill with this name already exists.")).toBeInTheDocument();

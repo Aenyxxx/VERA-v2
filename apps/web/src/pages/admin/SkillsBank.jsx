@@ -30,7 +30,7 @@ function columnsFor(open) {
         <div className="flex min-w-48 flex-col">
           <span className="font-semibold text-heading">{row.original.name}</span>
           {row.original.aliases.length > 0 && (
-            <span className="text-body-sm text-muted-foreground">Also read as: {row.original.aliases.join(", ")}</span>
+            <span className="text-body-sm text-muted-foreground">Other names on resumes: {row.original.aliases.join(", ")}</span>
           )}
         </div>
       ),
@@ -72,7 +72,7 @@ function columnsFor(open) {
 
 /**
  * Skills Bank (decision 50 Part A, p7; HR and admin, A14): the standard skills list vacancies pick from. Tiles, a
- * searchable list (name or "Also read as" wording; category and status filters; the server pages it), the skill side
+ * searchable list (name or "Other names on resumes"; category and status filters; the server pages it), the skill side
  * panel at /admin/skills/:id (or /new), and Import list. Part B (decision 50, with 44): the tiles Applicants with skills and
  * Unmapped resume terms, the Applicants / Talent pool columns, the job-role filter (51), "Applicants with this skill" in
  * the panel, and Review terms (?review=new|ignored|mapped).

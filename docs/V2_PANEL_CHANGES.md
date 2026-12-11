@@ -452,6 +452,7 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 ### 50 — Skills bank: categories, aliases, applicant counts, unmapped resume terms; vacancy skills chosen from the bank (p7, p14)
 
 **Status: Part A built (Dec 2, 2026); Part B built (Dec 3, 2026).**
+*(Decision 69, Dec 12, 2026: the UI label "Also read as" is now **"Other names on resumes"**, with helper text and an example; the API messages say "another name for" instead of "read as" / "alias"; the import CSV header stays `aliases`; no identifier, column, route or MAT-06 change.)*
 - **Migration:** `20261206000000_v2_skills_bank.sql` (#20a, owner yes): `skill_category`, `skill`, `skill_alias`, `job_vacancy_skill` (unique names / wording ignoring case, a used skill cannot be deleted, named FK `job_vacancy_skill_skill_fk`, RLS). No seed rows. **No `audit_log`** (owner: stays planned for 54 / 55).
 - **Skills Bank page** `/admin/skills` (nav item before Recruitment Reports, A13; HR and admin, A14):
   - tiles Skills in the bank · Categories · Vacancies using them · Vacancies not linked to the bank;

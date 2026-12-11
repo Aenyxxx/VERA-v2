@@ -116,7 +116,7 @@ export function ImportSkillsDialog({ open, onClose }) {
                     <th className="px-3 py-2 font-semibold">Line</th>
                     <th className="px-3 py-2 font-semibold">Skill</th>
                     <th className="px-3 py-2 font-semibold">Category</th>
-                    <th className="px-3 py-2 font-semibold">Also read as</th>
+                    <th className="px-3 py-2 font-semibold">Other names on resumes</th>
                     <th className="px-3 py-2 font-semibold">Result</th>
                   </tr>
                 </thead>
