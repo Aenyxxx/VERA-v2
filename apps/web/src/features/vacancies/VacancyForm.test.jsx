@@ -176,7 +176,7 @@ describe("VacancyForm", () => {
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
     const [payload, options] = onSubmit.mock.calls[0];
-    expect(options).toEqual({ publish: true });
+    expect(options).toEqual({ publish: true, sendForApproval: false });
     expect(payload).toMatchObject({
       companyId: "co-1",
       jobRoleId: "r1", // decision 51
@@ -234,7 +234,7 @@ describe("VacancyForm", () => {
     await fillCashier(user);
     await user.click(screen.getByRole("button", { name: "Save draft" }));
     await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
-    expect(onSubmit.mock.calls[0][1]).toEqual({ publish: false });
+    expect(onSubmit.mock.calls[0][1]).toEqual({ publish: false, sendForApproval: false });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
@@ -253,7 +253,7 @@ describe("VacancyForm", () => {
     await user.click(screen.getByRole("button", { name: "Save and publish" }));
     await user.dblClick(within(await screen.findByRole("dialog", { name: "Publish Cashier?" })).getByRole("button", { name: "Save and publish" }));
     await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
-    expect(onSubmit.mock.calls[0][1]).toEqual({ publish: true });
+    expect(onSubmit.mock.calls[0][1]).toEqual({ publish: true, sendForApproval: false });
   });
 
   it("decision 49: an invalid form opens no confirm", async () => {
@@ -505,17 +505,21 @@ describe("decision 51: job role and Save as a new template", () => {
     expect(screen.getByLabelText("Company")).toHaveValue("co-1"); // the form is untouched
   });
 
-  it("Save as a new template shows the API's reason in the dialog (e.g. weights not 100)", async () => {
+  // Decision 68: the button is disabled until the template fields are valid, so the API's other refusals still show here.
+  it("Save as a new template shows the API's reason in the dialog (e.g. a template name already used for the role)", async () => {
     const { ApiError } = await import("@/lib/apiClient");
     api.post.mockRejectedValue(
-      new ApiError(400, "VALIDATION_ERROR", "Invalid request", [{ path: "sectionWeights", message: "Weights must total 100%; now 0%" }]),
+      new ApiError(409, "CONFLICT", "This job role already has a template with this name.", [
+        { path: "name", message: "This job role already has a template with this name." },
+      ]),
     );
     const { user } = renderForm();
+    await fillCashier(user);
     await user.click(screen.getByRole("button", { name: "Save as a new template" }));
     const dialog = await screen.findByRole("dialog", { name: "Save as a new template?" });
-    await user.type(within(dialog).getByLabelText("Template name"), "Draft template");
+    await user.type(within(dialog).getByLabelText("Template name"), "Cashier · standard");
     await user.click(within(dialog).getByRole("button", { name: "Save template" }));
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Weights must total 100%; now 0%");
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("This job role already has a template with this name.");
   });
 });
 
@@ -736,33 +740,41 @@ describe("decision 59: client approval in the form", () => {
     required, status, requestedAt: status === "not_sent" ? null : "2026-12-06T01:00:00.000Z", decidedAt: null,
     publishBlockedReason: required && status !== "approved" ? REASON : null, sent: status !== "not_sent", history: [],
   });
+  // Decision 68: for a company that requires approval the third button is Save and send for approval (in place of
+  // Save and publish) until this draft is approved; it is disabled only while the client already has it (pending).
   const publishButton = () => screen.getByRole("button", { name: "Save and publish" });
-  function expectBlocked() {
-    expect(publishButton()).toBeDisabled();
-    expect(publishButton()).toHaveAttribute("aria-describedby", "save-publish-blocked");
-    expect(document.getElementById("save-publish-blocked")).toHaveTextContent(REASON);
+  const sendButton = () => screen.getByRole("button", { name: "Save and send for approval" });
+  function expectSend() {
+    expect(screen.queryByRole("button", { name: "Save and publish" })).not.toBeInTheDocument();
+    expect(sendButton()).toBeEnabled();
+    expect(sendButton()).not.toHaveAttribute("aria-describedby");
+    expect(screen.queryByText(REASON)).not.toBeInTheDocument();
+  }
+  function expectSendBlocked() {
+    expect(screen.queryByRole("button", { name: "Save and publish" })).not.toBeInTheDocument();
+    expect(sendButton()).toBeDisabled();
+    expect(sendButton()).toHaveAttribute("aria-describedby", "save-send-blocked");
+    expect(document.getElementById("save-send-blocked")).toHaveTextContent(REASON);
   }
   function expectFree() {
+    expect(screen.queryByRole("button", { name: "Save and send for approval" })).not.toBeInTheDocument();
     expect(publishButton()).toBeEnabled();
     expect(publishButton()).not.toHaveAttribute("aria-describedby");
     expect(screen.queryByText(REASON)).not.toBeInTheDocument();
   }
 
-  it("new vacancy: switching to a company that requires approval disables Save and publish with the reason at once; switching back enables it", async () => {
+  it("new vacancy: switching to a company that requires approval replaces Save and publish with Save and send for approval at once; switching back restores it", async () => {
     const { user, onSubmit } = renderForm({ companies: TWO });
     await fillCashier(user);
     expectFree();
     await user.selectOptions(screen.getByLabelText("Company"), "co-2");
-    expectBlocked();
-    await user.click(publishButton());
-    expect(screen.queryByRole("dialog", { name: "Publish Cashier?" })).not.toBeInTheDocument();
-    expect(onSubmit).not.toHaveBeenCalled();
+    expectSend();
     await user.selectOptions(screen.getByLabelText("Company"), "co-1");
     expectFree();
     await user.click(publishButton());
     await confirmIn(user, "Publish Cashier?", "Save and publish");
     await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
-    expect(onSubmit.mock.calls[0][1]).toEqual({ publish: true });
+    expect(onSubmit.mock.calls[0][1]).toEqual({ publish: true, sendForApproval: false });
   });
 
   it("unsent draft: both directions too; Save draft still works for the requiring company", async () => {
@@ -771,38 +783,175 @@ describe("decision 59: client approval in the form", () => {
     expect(screen.getByLabelText("Company")).toBeEnabled();
     expect(screen.queryByText(WARNING)).not.toBeInTheDocument();
     await user.selectOptions(screen.getByLabelText("Company"), "co-2");
-    expectBlocked();
+    expectSend();
     await user.selectOptions(screen.getByLabelText("Company"), "co-1");
     expectFree();
     await user.selectOptions(screen.getByLabelText("Company"), "co-2");
     await user.click(screen.getByRole("button", { name: "Save draft" }));
     await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
-    expect(onSubmit.mock.calls[0]).toEqual([expect.objectContaining({ companyId: "co-2" }), { publish: false }]);
+    expect(onSubmit.mock.calls[0]).toEqual([expect.objectContaining({ companyId: "co-2" }), { publish: false, sendForApproval: false }]);
   });
 
-  it("pending draft: the warning, Publish blocked, and the company select locked (still sent with Save draft)", async () => {
+  it("unsent draft of a requiring company: Save and send for approval, the company still changeable", () => {
+    renderForm({ mode: "draft", vacancy: draft("co-2", approval("not_sent")), companies: TWO });
+    expectSend();
+    expect(screen.getByLabelText("Company")).toBeEnabled();
+    expect(screen.queryByText(WARNING)).not.toBeInTheDocument();
+  });
+
+  it("pending draft: the warning, Save and send for approval disabled with the reason, the company locked (still sent with Save draft)", async () => {
     const { user, onSubmit } = renderForm({ mode: "draft", vacancy: draft("co-2", approval("pending")), companies: TWO });
     expect(screen.getByRole("note")).toHaveTextContent(WARNING);
-    expectBlocked();
+    expectSendBlocked();
     expect(screen.getByLabelText("Company")).toBeDisabled();
     expect(screen.getByText("Sent to this client already. Start a new vacancy for another client.")).toBeInTheDocument();
+    await user.click(sendButton());
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Save draft" }));
     await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
     expect(onSubmit.mock.calls[0][0].companyId).toBe("co-2");
+    expect(onSubmit.mock.calls[0][1]).toEqual({ publish: false, sendForApproval: false });
   });
 
-  it("approved draft: the warning, Save and publish enabled, the company locked", async () => {
+  it("approved draft: the warning, Save and publish enabled (no send), the company locked", async () => {
     renderForm({ mode: "draft", vacancy: draft("co-2", approval("approved")), companies: TWO });
     expect(screen.getByRole("note")).toHaveTextContent(WARNING);
     expectFree();
     expect(screen.getByLabelText("Company")).toBeDisabled();
   });
 
-  it("sent back (changes requested): no warning, Publish blocked, the company locked", () => {
+  it("sent back (changes requested): no warning, Save and send for approval enabled, the company locked", () => {
     renderForm({ mode: "draft", vacancy: draft("co-2", approval("changes_requested")), companies: TWO });
     expect(screen.queryByText(WARNING)).not.toBeInTheDocument();
-    expectBlocked();
+    expectSend();
     expect(screen.getByLabelText("Company")).toBeDisabled();
+  });
+
+  it("the company stopped requiring approval (history kept): Save and publish", () => {
+    const off = [TWO[0], { ...TWO[1], requiresClientApproval: false }];
+    renderForm({ mode: "draft", vacancy: draft("co-2", approval("changes_requested", false)), companies: off });
+    expectFree();
+  });
+
+  it("published: only Save changes (no send, no publish, no template)", () => {
+    renderForm({ mode: "published", vacancy: { ...draft("co-2", approval("approved")), status: "open" }, companies: TWO });
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
+    for (const name of ["Save and send for approval", "Save and publish", "Save draft", "Save as a new template"]) {
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
+  });
+
+  it("Save and send for approval asks first (names the company); Cancel sends nothing; confirming sends once with sendForApproval", async () => {
+    const { user, onSubmit } = renderForm({ companies: TWO });
+    await fillCashier(user);
+    await user.selectOptions(screen.getByLabelText("Company"), "co-2");
+    await user.click(sendButton());
+    const dialog = await screen.findByRole("dialog", { name: "Send Cashier to Sari Foods for approval?" });
+    expect(dialog).toHaveTextContent(
+      "The vacancy is saved as a draft and sent to Sari Foods. The client sees the job details (no applicants or settings) and approves it or asks for changes. You can publish it only after Sari Foods approves it.",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Company")).toHaveValue("co-2");
+
+    await user.click(sendButton());
+    const again = await screen.findByRole("dialog", { name: "Send Cashier to Sari Foods for approval?" });
+    await user.dblClick(within(again).getByRole("button", { name: "Save and send for approval" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+    expect(onSubmit.mock.calls[0]).toEqual([expect.objectContaining({ companyId: "co-2" }), { publish: false, sendForApproval: true }]);
+  });
+
+  it("while both requests run every footer button is disabled and the send button shows the spinner; a second click sends nothing", async () => {
+    let finish;
+    const onSubmit = vi.fn(() => new Promise((resolve) => (finish = resolve)));
+    const { user } = renderForm({ companies: TWO, onSubmit });
+    await fillCashier(user);
+    await user.selectOptions(screen.getByLabelText("Company"), "co-2");
+    await user.click(sendButton());
+    await confirmIn(user, "Send Cashier to Sari Foods for approval?", "Save and send for approval");
+    await waitFor(() => expect(sendButton()).toBeDisabled());
+    expect(sendButton().querySelector(".animate-spin")).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save as a new template" })).toBeDisabled();
+    await user.click(sendButton());
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    finish();
+    await waitFor(() => expect(sendButton()).toBeEnabled());
+    expect(onSubmit).toHaveBeenCalledOnce();
+  });
+});
+
+// Decision 68: Save as a new template is enabled only when a template can be saved; the footer wraps on phones.
+describe("decision 68: Save as a new template readiness and the footer", () => {
+  const REASON = "A template needs an active job role, at least one skill and weights that total 100%.";
+  const templateButton = () => screen.getByRole("button", { name: "Save as a new template" });
+
+  it("an empty form: disabled with the reason under it", () => {
+    renderForm();
+    expect(templateButton()).toBeDisabled();
+    expect(templateButton()).toHaveAttribute("aria-describedby", "save-template-blocked");
+    expect(document.getElementById("save-template-blocked")).toHaveTextContent(REASON);
+  });
+
+  it("enables live once the role, a skill and weights of 100% are set; disables again when a weight changes", async () => {
+    const { user } = renderForm();
+    await user.selectOptions(screen.getByLabelText("Job role"), "r1");
+    expect(templateButton()).toBeDisabled();
+    await user.click(await screen.findByRole("button", { name: "Cash handling" }));
+    expect(templateButton()).toBeDisabled(); // weights still empty
+    await set(user, A, "30");
+    await set(user, B, "30");
+    await set(user, C, "40");
+    expect(templateButton()).toBeEnabled();
+    expect(templateButton()).not.toHaveAttribute("aria-describedby");
+    expect(screen.queryByText(REASON)).not.toBeInTheDocument();
+    await set(user, C, "30");
+    expect(templateButton()).toBeDisabled();
+    expect(screen.getByText(REASON)).toBeInTheDocument();
+    await set(user, C, "40");
+    await user.selectOptions(screen.getByLabelText("Job role"), "");
+    expect(templateButton()).toBeDisabled();
+  });
+
+  it("a draft whose role was deactivated later cannot be saved as a template", () => {
+    const sectionWeights = RUBRIC.map((s, i) => ({ sectionCode: s.sectionCode, sectionName: s.sectionName, weight: [30, 30, 40][i], items: [] }));
+    const vacancy = {
+      companyId: "co-1", jobRoleId: "r9", jobRoleName: "Bagger", jobTitle: "Bagger", jobDescription: "x", keyResponsibilities: "x",
+      employmentType: "Full-time", requiredSkills: "Cash handling", skillsLinked: true, skills: [{ skillId: "s1", name: "Cash handling", isActive: true }],
+      cities: [], experienceRequirement: null, minAge: null, maxAge: null, genderRequirement: "any", minEducationLevel: null, minHeightCm: null,
+      slotsNeeded: 2, applicationCap: 16, endorsementCount: 3, matchingThreshold: 40, passingScore: 75, sectionWeights,
+    };
+    renderForm({ mode: "draft", vacancy });
+    expect(screen.getByRole("status", { name: "Total 100%" })).toBeInTheDocument();
+    expect(templateButton()).toBeDisabled();
+    expect(screen.getByText(REASON)).toBeInTheDocument();
+  });
+
+  it("phones: the actions stack (main action on top) and wrap on wider screens; each reason sits right under its button", () => {
+    const companies = [{ companyId: "co-2", companyName: "Sari Foods", requiresClientApproval: true }];
+    const pending = {
+      required: true, status: "pending", requestedAt: "2026-12-06T01:00:00.000Z", decidedAt: null,
+      publishBlockedReason: "Waiting for client approval.", sent: true, history: [],
+    };
+    const vacancy = {
+      vacancyId: "v1", companyId: "co-2", jobRoleId: "r9", jobRoleName: "Bagger", jobTitle: "Bagger", jobDescription: "x", keyResponsibilities: "x",
+      employmentType: "Full-time", requiredSkills: "", skillsLinked: true, skills: [], cities: [], experienceRequirement: null, minAge: null,
+      maxAge: null, genderRequirement: "any", minEducationLevel: null, minHeightCm: null, slotsNeeded: 2, applicationCap: 16,
+      endorsementCount: 3, matchingThreshold: 40, passingScore: 75, sectionWeights: [], clientApproval: pending,
+    };
+    renderForm({ mode: "draft", vacancy, companies });
+    const row = screen.getByRole("button", { name: "Save draft" }).parentElement;
+    expect(row).toHaveClass("flex", "flex-col-reverse", "sm:flex-row", "sm:flex-wrap", "sm:justify-end");
+    expect(templateButton().nextElementSibling).toHaveAttribute("id", "save-template-blocked");
+    const send = screen.getByRole("button", { name: "Save and send for approval" });
+    expect(send.nextElementSibling).toHaveAttribute("id", "save-send-blocked");
+    // DOM order template · Save draft · send; flex-col-reverse puts the send group on top on phones
+    expect([...row.children].map((child) => child.textContent)).toEqual([
+      `Save as a new template${REASON}`,
+      "Save draft",
+      "Save and send for approvalWaiting for client approval.",
+    ]);
   });
 });
 

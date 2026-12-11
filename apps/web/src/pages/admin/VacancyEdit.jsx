@@ -21,7 +21,11 @@ import {
 } from "@/features/vacancies/api";
 import { NewVacancyStart } from "@/features/vacancies/NewVacancyStart";
 import { VacancyForm } from "@/features/vacancies/VacancyForm";
-import { api } from "@/lib/apiClient";
+import { api, ApiError } from "@/lib/apiClient";
+
+// The send-for-approval 409 when the company has no active client account (vacancies.service.js sendForApproval;
+// the text is pinned by apps/api/tests/vacancies-approval.test.js). Decision 68 links it to Add client account.
+const noClientAccount = (error) => error instanceof ApiError && error.status === 409 && error.message.includes("has no active client account");
 
 /**
  * /admin/vacancies/new and /admin/vacancies/:id/edit. Decision 51 (p14): a new vacancy starts with New vacancy (a
@@ -74,9 +78,26 @@ export default function VacancyEdit() {
 
   if (mode === "new" && !chosen) return <NewVacancyStart jobRoles={jobRoles.data} onStart={setChosen} />;
 
-  async function submit(payload, { publish }) {
+  async function submit(payload, { publish, sendForApproval }) {
     const saved = id ? await update.mutateAsync(payload) : await create.mutateAsync(payload);
     const detailPath = `/admin/vacancies/${saved.vacancyId}`;
+    if (sendForApproval) {
+      // Decision 68: the draft is saved first (its own request, as publish), then sent. If the send fails the draft stays
+      // saved and the vacancy page shows why (VacancyDetail reads sendError once).
+      let state = null;
+      try {
+        const sent = await api.post(`/admin/vacancies/${saved.vacancyId}/send-for-approval`, {});
+        toast.success(`${sent.jobTitle} was sent to ${sent.companyName} for approval.`);
+      } catch (error) {
+        state = { sendError: { vacancyId: saved.vacancyId, message: error.message, addFor: noClientAccount(error) ? saved.companyId : null } };
+      }
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: vacanciesKey }),
+        queryClient.invalidateQueries({ queryKey: ["companies"] }),
+      ]);
+      navigate(detailPath, { state });
+      return;
+    }
     if (publish) {
       try {
         await api.post(`/admin/vacancies/${saved.vacancyId}/publish`, {});

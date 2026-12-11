@@ -356,3 +356,102 @@ describe("decision 54: section weight precedence for a new vacancy", () => {
     expect((await saveDraft(user)).sectionWeights).toEqual(PROFILE_DEFAULTS);
   });
 });
+
+// Decision 68: Save and send for approval on a new vacancy of a company that requires client approval: the draft is
+// created first (POST /admin/vacancies), then sent (POST …/send-for-approval). A failed send keeps the draft and lands
+// on it with the reason (VacancyDetail shows it); "no active client account" also carries the company for the link.
+describe("decision 68: Save and send for approval on a new vacancy", () => {
+  const SEND_PATH = "/admin/vacancies/new-1/send-for-approval";
+  const NO_CLIENT = "Sari Foods has no active client account yet. Add one in User Management.";
+
+  beforeEach(() => {
+    const baseList = api.list.getMockImplementation();
+    api.list.mockImplementation(async (path) => {
+      if (path.startsWith("/admin/companies")) {
+        return { data: [{ companyId: "co-1", companyName: "Kabayan Mart" }, { companyId: "co-2", companyName: "Sari Foods", requiresClientApproval: true }], meta: {} };
+      }
+      return baseList(path);
+    });
+  });
+
+  function postReplies(send) {
+    api.post.mockImplementation(async (path, body) => {
+      if (path === "/admin/vacancies") return { vacancyId: "new-1", ...body, companyName: "Sari Foods" };
+      if (path === SEND_PATH) return send();
+      throw new Error(`unexpected POST ${path}`);
+    });
+  }
+
+  async function sendNew(user) {
+    await user.click(await screen.findByRole("button", { name: /Cashier · standard/ }));
+    await screen.findByText("From template: Cashier · standard");
+    await user.click(screen.getByRole("button", { name: "Use this template" }));
+    await screen.findByRole("heading", { name: "Create job vacancy", level: 1 });
+    await user.selectOptions(screen.getByLabelText("Company"), "co-2");
+    await user.selectOptions(screen.getByLabelText("Employment type"), "Full-time");
+    await set(user, "Passing score (%)", "75");
+    expect(screen.queryByRole("button", { name: "Save and publish" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save and send for approval" }));
+    const dialog = await screen.findByRole("dialog", { name: "Send Cashier to Sari Foods for approval?" });
+    await user.click(within(dialog).getByRole("button", { name: "Save and send for approval" }));
+  }
+
+  it("success: creates the draft, then sends it (in that order), says so and opens the vacancy", async () => {
+    const { toast } = await import("sonner");
+    postReplies(async () => ({ vacancyId: "new-1", jobTitle: "Cashier", companyName: "Sari Foods" }));
+    const { user, router } = renderNew();
+    await sendNew(user);
+    await waitFor(() => expect(router.state.location.pathname).toBe("/admin/vacancies/new-1"));
+    expect(api.post.mock.calls.map(([path]) => path)).toEqual(["/admin/vacancies", SEND_PATH]);
+    expect(api.post.mock.calls[0][1]).toMatchObject({ companyId: "co-2", jobRoleId: "r1", createdFromTemplateId: "t1" });
+    expect(api.post.mock.calls[1][1]).toEqual({});
+    expect(toast.success).toHaveBeenCalledWith("Cashier was sent to Sari Foods for approval.");
+    expect(router.state.location.state).toBeNull();
+  });
+
+  it("no active client account: the draft stays saved and the vacancy opens with the reason and the company for the link", async () => {
+    const { toast } = await import("sonner");
+    const { ApiError } = await import("@/lib/apiClient");
+    postReplies(async () => {
+      throw new ApiError(409, "CONFLICT", NO_CLIENT);
+    });
+    const { user, router } = renderNew();
+    await sendNew(user);
+    await waitFor(() => expect(router.state.location.pathname).toBe("/admin/vacancies/new-1"));
+    expect(api.post.mock.calls.map(([path]) => path)).toEqual(["/admin/vacancies", SEND_PATH]);
+    expect(router.state.location.state).toEqual({ sendError: { vacancyId: "new-1", message: NO_CLIENT, addFor: "co-2" } });
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a 409 in the wrong state", () => ({ status: 409, code: "CONFLICT", message: "Only a draft can be sent for approval." })],
+    ["the flag turned off meanwhile", () => ({ status: 409, code: "CONFLICT", message: "This client does not approve vacancies in VERA." })],
+    ["the network", () => ({ status: 0, code: "NETWORK", message: "Can't reach VERA right now. Check your connection and try again." })],
+  ])("%s: the draft stays saved and the vacancy opens with the reason, no link", async (_why, failure) => {
+    const { ApiError } = await import("@/lib/apiClient");
+    const { status, code, message } = failure();
+    postReplies(async () => {
+      throw new ApiError(status, code, message);
+    });
+    const { user, router } = renderNew();
+    await sendNew(user);
+    await waitFor(() => expect(router.state.location.pathname).toBe("/admin/vacancies/new-1"));
+    expect(router.state.location.state).toEqual({ sendError: { vacancyId: "new-1", message, addFor: null } });
+  });
+
+  it("the save fails: nothing is sent, the form stays with the field error", async () => {
+    const { ApiError } = await import("@/lib/apiClient");
+    api.post.mockImplementation(async (path) => {
+      if (path === "/admin/vacancies") {
+        throw new ApiError(422, "VALIDATION_ERROR", "Invalid request", [{ path: "jobTitle", message: "This title is too long" }]);
+      }
+      throw new Error(`unexpected POST ${path}`);
+    });
+    const { user, router } = renderNew();
+    await sendNew(user);
+    expect(await screen.findByText("This title is too long")).toBeInTheDocument();
+    expect(api.post.mock.calls.map(([path]) => path)).toEqual(["/admin/vacancies"]);
+    expect(router.state.location.pathname).toBe("/admin/vacancies/new");
+    expect(screen.getByRole("button", { name: "Save and send for approval" })).toBeEnabled();
+  });
+});

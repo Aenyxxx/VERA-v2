@@ -90,8 +90,10 @@ function Section({ title, icon: Icon, description, locked, children, className }
  * - "new" / "draft": everything editable; Save draft or Save and publish (needs weights = 100%).
  * - "published": only posting text and a higher application cap (PRD FR-VAC-03); other groups are locked.
  * `rubric` = GET /api/admin/competencies (sections with items); weights are per section (S9b).
- * onSubmit(payload, { publish }) must return a promise; API field errors are shown next to their fields.
- * Decision 49: Save and publish and (published) Save changes ask first; Save draft saves at once (answer A30).
+ * onSubmit(payload, { publish, sendForApproval }) must return a promise; API field errors are shown next to their fields.
+ * Decision 49: Save and publish, Save and send for approval and (published) Save changes ask first; Save draft saves at
+ * once (answer A30). Decision 68: a company that requires client approval gets Save and send for approval in place of
+ * Save and publish until this draft is approved; Save as a new template is enabled only when a template can be saved.
  * Decision 51: `jobRoles` = the active job roles (required on every vacancy); a new vacancy starts from `start` (a
  * template or a past posting chosen on New vacancy; never a company or slots) and sends `createdFromTemplateId`.
  * "Save as a new template" (new and draft) saves the form's role, posting text, experience, education, weights and
@@ -101,6 +103,7 @@ export function VacancyForm({ mode, vacancy, defaults, rubric, companies, jobRol
   const published = mode === "published";
   const [formError, setFormError] = useState("");
   const [sending, setSending] = useState(false); // a confirmed save runs outside handleSubmit's isSubmitting
+  const [askedSend, setAskedSend] = useState(false); // the open confirm is Save and send for approval (kept while it closes)
   const [templateName, setTemplateName] = useState(null); // the "Save as a new template" dialog's name, null = closed
   const [templateError, setTemplateError] = useState("");
   const saveTemplate = useSaveTemplate();
@@ -127,16 +130,25 @@ export function VacancyForm({ mode, vacancy, defaults, rubric, companies, jobRol
     vacancy?.employmentType && !EMPLOYMENT_TYPES.includes(vacancy.employmentType) ? vacancy.employmentType : null;
   const weights = useWatch({ control, name: "weights" });
   const total = weightTotal(weights);
+  const jobRoleId = useWatch({ control, name: "jobRoleId" });
+  const skillIds = useWatch({ control, name: "skillIds" });
 
-  // Decision 59: a company that requires client approval blocks Save and publish (the reason is shown at once when HR
-  // picks such a company) unless this draft, with its saved company, is approved. A pending or approved draft warns
-  // that changing what the client sees takes it back; a draft that was ever sent keeps its company.
+  // Decision 59: a company that requires client approval cannot publish unless this draft, with its saved company, is
+  // approved. Decision 68: for such a company the form offers Save and send for approval instead of Save and publish
+  // (disabled while the client already has it). A pending or approved draft warns that changing what the client sees
+  // takes it back; a draft that was ever sent keeps its company.
   const approval = vacancy?.clientApproval;
   const chosenCompany = companies.find((c) => c.companyId === companyId);
   const approvedHere = approval?.status === CA.APPROVED && companyId === vacancy?.companyId;
-  const publishBlocked = !published && chosenCompany?.requiresClientApproval && !approvedHere ? WAITING_FOR_CLIENT_APPROVAL : null;
+  const sendsForApproval = !published && Boolean(chosenCompany?.requiresClientApproval) && !approvedHere;
+  const sendBlocked = sendsForApproval && approval?.status === CA.PENDING ? WAITING_FOR_CLIENT_APPROVAL : null;
   const approvalWatched = !published && (approval?.status === CA.PENDING || approval?.status === CA.APPROVED);
   const companySent = !published && Boolean(approval?.sent);
+
+  // Decision 68: a template needs an active job role, at least one skill and weights totalling 100% (what the template
+  // API checks), so the button is enabled only then; it follows the form as HR edits it.
+  const templateReady =
+    jobRoles.some((r) => r.jobRoleId === jobRoleId) && (skillIds ?? []).length > 0 && total === 100;
 
   // New vacancy: cap follows slots × capMultiplier and the endorsement count follows slots until HR edits them (BR-02/03).
   useEffect(() => {
@@ -155,14 +167,14 @@ export function VacancyForm({ mode, vacancy, defaults, rubric, companies, jobRol
   });
   const error = (name) => errors[name]?.message;
 
-  async function send(values, { publish }) {
+  async function send(values, { publish, sendForApproval }) {
     setFormError("");
     setSending(true);
     const payload = published
       ? Object.fromEntries([...POSTING_FIELDS, "applicationCap"].map((key) => [key, values[key]]))
       : { ...toPayload(values), ...(mode === "new" && createdFromTemplateId ? { createdFromTemplateId } : {}) };
     try {
-      await onSubmit(payload, { publish });
+      await onSubmit(payload, { publish, sendForApproval });
     } catch (err) {
       const details = err instanceof ApiError && Array.isArray(err.details) ? err.details : [];
       // decision 47: cityCodes (or cityCodes.0) belongs to the cities picker
@@ -176,20 +188,24 @@ export function VacancyForm({ mode, vacancy, defaults, rubric, companies, jobRol
       setSending(false);
     }
   }
-  const confirm = useConfirmedSubmit(({ values, publish }) => send(values, { publish }));
+  const confirm = useConfirmedSubmit(({ values, publish, sendForApproval }) => send(values, { publish, sendForApproval }));
 
-  // The clicked button tells us whether to publish (its value is the form submitter). Decision 49: publishing and
-  // saving a published vacancy ask first; Save draft does not (answer A30).
+  // The clicked button (the form submitter's value: save, publish or send) says what to do. Decision 49: publishing,
+  // sending for approval (decision 68) and saving a published vacancy ask first; Save draft does not (answer A30).
   async function submit(values, event) {
-    const publish = event?.nativeEvent?.submitter?.value === "publish";
-    if (published || publish) {
-      confirm.ask({ values, publish });
+    const action = event?.nativeEvent?.submitter?.value;
+    const publish = action === "publish";
+    const sendForApproval = action === "send";
+    if (published || publish || sendForApproval) {
+      setAskedSend(sendForApproval);
+      confirm.ask({ values, publish, sendForApproval });
       return;
     }
-    await send(values, { publish: false });
+    await send(values, { publish: false, sendForApproval: false });
   }
   const busy = isSubmitting || sending;
   const jobTitle = confirm.values?.values.jobTitle?.trim() || "this vacancy";
+  const confirmCompany = companies.find((c) => c.companyId === confirm.values?.values.companyId)?.companyName ?? "the client";
 
   // The roles offered: the active ones, plus the vacancy's own role if it was deactivated later (kept, decision 51).
   const roleOptions =
@@ -456,7 +472,8 @@ export function VacancyForm({ mode, vacancy, defaults, rubric, companies, jobRol
           </p>
         )}
 
-        <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+        {/* Decision 68: each disabled reason sits right under its button (phones: one column, the main action on top). */}
+        <div className="flex flex-col-reverse gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-end">
           {published ? (
             <Button type="submit" value="save" disabled={busy}>
               {busy && <Loader2 className="animate-spin" aria-hidden="true" />}
@@ -464,35 +481,51 @@ export function VacancyForm({ mode, vacancy, defaults, rubric, companies, jobRol
             </Button>
           ) : (
             <>
-              <Button
-                type="button"
-                variant="ghost"
-                className="sm:mr-auto"
-                disabled={busy}
-                onClick={() => {
-                  setTemplateError("");
-                  setTemplateName("");
-                }}
-              >
-                <BookmarkPlus aria-hidden="true" />
-                Save as a new template
-              </Button>
+              <div className="flex flex-col gap-1 sm:mr-auto sm:items-start">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={busy || !templateReady}
+                  aria-describedby={templateReady ? undefined : "save-template-blocked"}
+                  onClick={() => {
+                    setTemplateError("");
+                    setTemplateName("");
+                  }}
+                >
+                  <BookmarkPlus aria-hidden="true" />
+                  Save as a new template
+                </Button>
+                {!templateReady && (
+                  <p id="save-template-blocked" className="text-body-sm text-muted-foreground sm:max-w-72">
+                    A template needs an active job role, at least one skill and weights that total 100%.
+                  </p>
+                )}
+              </div>
               <Button type="submit" value="save" variant="secondary" disabled={busy}>
                 Save draft
               </Button>
-              <Button
-                type="submit"
-                value="publish"
-                disabled={busy || total !== 100 || Boolean(publishBlocked)}
-                aria-describedby={publishBlocked ? "save-publish-blocked" : undefined}
-              >
-                {busy && <Loader2 className="animate-spin" aria-hidden="true" />}
-                Save and publish
-              </Button>
-              {publishBlocked && (
-                <p id="save-publish-blocked" className="self-center text-body-sm font-medium text-warning sm:order-first sm:mr-2">
-                  {publishBlocked}
-                </p>
+              {sendsForApproval ? (
+                <div className="flex flex-col gap-1 sm:items-end">
+                  <Button
+                    type="submit"
+                    value="send"
+                    disabled={busy || Boolean(sendBlocked)}
+                    aria-describedby={sendBlocked ? "save-send-blocked" : undefined}
+                  >
+                    {busy && <Loader2 className="animate-spin" aria-hidden="true" />}
+                    Save and send for approval
+                  </Button>
+                  {sendBlocked && (
+                    <p id="save-send-blocked" className="text-body-sm font-medium text-warning sm:max-w-72 sm:text-right">
+                      {sendBlocked}
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <Button type="submit" value="publish" disabled={busy || total !== 100}>
+                  {busy && <Loader2 className="animate-spin" aria-hidden="true" />}
+                  Save and publish
+                </Button>
               )}
             </>
           )}
@@ -504,6 +537,13 @@ export function VacancyForm({ mode, vacancy, defaults, rubric, companies, jobRol
           title={`Save the changes to ${jobTitle}?`}
           description="Applicants see the new posting text right away. The requirements, prescreen and scoring settings stay as published."
           confirmLabel="Save changes"
+        />
+      ) : askedSend ? (
+        <ConfirmDialog
+          {...confirm.confirmProps}
+          title={`Send ${jobTitle} to ${confirmCompany} for approval?`}
+          description={`The vacancy is saved as a draft and sent to ${confirmCompany}. The client sees the job details (no applicants or settings) and approves it or asks for changes. You can publish it only after ${confirmCompany} approves it.`}
+          confirmLabel="Save and send for approval"
         />
       ) : (
         <ConfirmDialog

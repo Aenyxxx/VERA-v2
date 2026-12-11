@@ -1,6 +1,6 @@
 // Vacancy list + detail: cards, publish (TC-25), reopen at cap (FR-VAC-07).
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -578,5 +578,71 @@ describe("decision 52: the reapply rule on the Details tab", () => {
     });
     renderAt("/admin/vacancies/v1");
     expect(await item("Reapply rule")).toHaveTextContent("3 months after applying · Not hired only · early reapply allowed (overridden for this vacancy)");
+  });
+});
+
+// Decision 68: Save and send for approval saved the draft but the send failed → the vacancy page says so once (from the
+// navigation state), with "Add a client account" when the company has none; the state is then removed from history.
+describe("decision 68: the not-sent notice after Save and send for approval", () => {
+  const NO_CLIENT = "Sari Foods has no active client account yet. Add one in User Management.";
+  const approval = (status) => ({
+    required: true, status, requestedAt: null, decidedAt: null, publishBlockedReason: "Waiting for client approval.", sent: status !== "not_sent", history: [],
+  });
+  const withApproval = (status) => ({ ...DETAIL, companyId: "co-2", companyName: "Sari Foods", clientApproval: approval(status) });
+
+  function renderWithState(sendError) {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const router = createMemoryRouter(
+      [
+        { path: "/admin/vacancies/:id", element: <VacancyDetail /> },
+        { path: "/elsewhere", element: <p>Elsewhere</p> },
+      ],
+      { initialEntries: [{ pathname: "/admin/vacancies/v1", state: { sendError } }] },
+    );
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+    return router;
+  }
+
+  beforeEach(() => vi.clearAllMocks());
+
+  it("no active client account: the reason and the link to Add client account for this company", async () => {
+    api.get.mockResolvedValue(withApproval("not_sent"));
+    renderWithState({ vacancyId: "v1", message: NO_CLIENT, addFor: "co-2" });
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(`Saved as a draft, but not sent for approval: ${NO_CLIENT}`);
+    expect(within(alert).getByRole("link", { name: "Add a client account" })).toHaveAttribute("href", "/admin/users?tab=clients&addFor=co-2");
+    expect(screen.getByRole("heading", { name: /Client approval/ })).toBeInTheDocument();
+  });
+
+  it("another reason: the message without a link", async () => {
+    api.get.mockResolvedValue(withApproval("not_sent"));
+    renderWithState({ vacancyId: "v1", message: "Can't reach VERA right now. Check your connection and try again.", addFor: null });
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Saved as a draft, but not sent for approval: Can't reach VERA right now. Check your connection and try again.");
+    expect(within(alert).queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it("shown once: the state is removed from the history entry, so coming back does not show it again", async () => {
+    api.get.mockResolvedValue(withApproval("not_sent"));
+    const router = renderWithState({ vacancyId: "v1", message: NO_CLIENT, addFor: "co-2" });
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    await waitFor(() => expect(router.state.location.state).toBeNull());
+    expect(router.state.location.pathname).toBe("/admin/vacancies/v1");
+    expect(screen.getByRole("alert")).toBeInTheDocument(); // still on screen until HR leaves
+    await act(() => router.navigate("/elsewhere"));
+    await act(() => router.navigate(-1));
+    expect(await screen.findByRole("heading", { name: "Cashier", level: 1 })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("the vacancy is already waiting for the client (the request did reach the server): no notice", async () => {
+    api.get.mockResolvedValue(withApproval("pending"));
+    renderWithState({ vacancyId: "v1", message: "Can't reach VERA right now. Check your connection and try again.", addFor: null });
+    expect(await screen.findByRole("heading", { name: "Cashier", level: 1 })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });

@@ -1,6 +1,7 @@
-import { EDUCATION_LEVEL_LABELS, VACANCY_STATUS } from "@vera/shared";
+import { CLIENT_APPROVAL_STATUS as CA, EDUCATION_LEVEL_LABELS, VACANCY_STATUS } from "@vera/shared";
 import { AlertCircle, ArrowLeft, BriefcaseBusiness, GraduationCap, ListChecks, Pencil, Scale, SlidersHorizontal } from "lucide-react";
-import { Link, useParams } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 
 import { EmptyState } from "@/components/shared/EmptyState";
 import { StatusBadge } from "@/components/shared/StatusBadge";
@@ -151,6 +152,14 @@ function Details({ v }) {
 export default function VacancyDetail() {
   const { id } = useParams();
   const vacancy = useVacancy(id);
+  const location = useLocation();
+  const navigate = useNavigate();
+  // Decision 68: Save and send for approval saved the draft but the send failed. Read once, then removed from the
+  // history entry, so a refresh or Back does not show it again.
+  const [sendError] = useState(() => location.state?.sendError ?? null);
+  useEffect(() => {
+    if (location.state?.sendError) navigate(location.pathname + location.search, { replace: true, state: null });
+  }, [location, navigate]);
 
   if (vacancy.isPending) {
     return (
@@ -204,6 +213,20 @@ export default function VacancyDetail() {
           <VacancyStatusActions vacancy={v} />
         </div>
       </div>
+
+      {sendError?.vacancyId === v.vacancyId && ![CA.PENDING, CA.APPROVED].includes(v.clientApproval?.status) && (
+        <div role="alert" className="mb-6 flex flex-col gap-1 rounded-xl bg-error-soft px-4 py-3 text-body text-error ring-1 ring-error/15">
+          <p>Saved as a draft, but not sent for approval: {sendError.message}</p>
+          {sendError.addFor && (
+            <Link
+              to={`/admin/users?tab=clients&addFor=${encodeURIComponent(sendError.addFor)}`}
+              className="self-start font-semibold underline underline-offset-2 outline-none focus-visible:ring-3 focus-visible:ring-ring/40"
+            >
+              Add a client account
+            </Link>
+          )}
+        </div>
+      )}
 
       <ClientApprovalCard vacancy={v} />
 
