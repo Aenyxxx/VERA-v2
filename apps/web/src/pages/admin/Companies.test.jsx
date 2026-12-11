@@ -3,7 +3,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { PHONE_QUERY } from "@/lib/useMediaQuery";
 
 vi.mock("@/lib/apiClient", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -41,6 +43,7 @@ function renderAt(path = "/admin/companies") {
     [
       { path: "/admin/companies", element: <Companies /> },
       { path: "/admin/companies/:id", element: <Companies /> },
+      { path: "/admin/users", element: <p>User Management page</p> }, // decision 70: where Yes goes
     ],
     { initialEntries: [path] },
   );
@@ -213,6 +216,7 @@ describe("Company Management", () => {
     await waitFor(() => expect(nameInput).toHaveAttribute("aria-invalid", "true"));
     expect(screen.getByText("A company with this name already exists")).toHaveAttribute("id", "companyName-error");
     expect(nameInput).toHaveValue("kabayan mart");
+    expect(screen.queryByRole("dialog", { name: /Create a client account/ })).not.toBeInTheDocument(); // decision 70
   });
 
   it("opens the detail drawer with the contact person and the four counts (no Awaiting client, decision 40-1)", async () => {
@@ -311,7 +315,11 @@ describe("Client approval (decision 59)", () => {
     expect(within(drawer).getByText("Off")).toBeInTheDocument();
     expect(within(drawer).getByRole("button", { name: "Turn on" })).toBeInTheDocument();
     expect(within(drawer).getByText("1 active client account")).toBeInTheDocument();
-    expect(within(drawer).getByRole("link", { name: "Manage client accounts" })).toHaveAttribute("href", "/admin/users?tab=clients");
+    // decision 70: the link opens Add client account with this company chosen
+    expect(within(drawer).getByRole("link", { name: "Manage client accounts" })).toHaveAttribute(
+      "href",
+      "/admin/users?tab=clients&addFor=c1",
+    );
   });
 
   it("decision 62: Turn on's confirm opens on top of the company dialog; Escape closes only the confirm and returns focus to Turn on", async () => {
@@ -388,5 +396,104 @@ describe("Client approval (decision 59)", () => {
     await user.click(within(confirm).getByRole("button", { name: "Turn on" }));
     expect(await within(confirm).findByRole("alert")).toHaveTextContent("Company not found.");
     expect(toast.success).not.toHaveBeenCalled();
+  });
+});
+
+// Decision 70: after Add company succeeds, "Create a client account for {company}?" (Yes / Not now); never after an edit.
+describe("Client account offer after Add company (decision 70)", () => {
+  const OFFER = "Create a client account for Kabayan Mart?";
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    rows = [KABAYAN_ROW, SARI_ROW];
+    api.list.mockImplementation(async () => ({ data: rows, meta: { page: 1, pageSize: 100, total: rows.length } }));
+    api.get.mockResolvedValue(KABAYAN);
+    api.post.mockResolvedValue({ ...KABAYAN, companyId: "c3" });
+  });
+
+  afterEach(() => {
+    delete window.matchMedia;
+  });
+
+  async function addCompany(user) {
+    const router = renderAt();
+    await user.click((await screen.findAllByRole("button", { name: "Add company" }))[0]);
+    await fillCompany(user, { "Company name": "Kabayan Mart", Industry: "Retail", Name: "Liza Santos", Email: "liza@kabayanmart.com" });
+    await user.click(screen.getByRole("button", { name: "Save company" }));
+    await confirmSave(user, "Add Kabayan Mart?");
+    const offer = await screen.findByRole("dialog", { name: OFFER });
+    return { router, offer };
+  }
+
+  it("asks after a successful create; Yes opens User Management → Add client account for the new company", async () => {
+    const user = userEvent.setup();
+    const { router, offer } = await addCompany(user);
+    expect(toast.success).toHaveBeenCalledWith("Company added");
+    expect(screen.queryByRole("dialog", { name: "Add company" })).not.toBeInTheDocument(); // the form closed
+    expect(screen.queryByLabelText("Company name")).not.toBeInTheDocument();
+    expect(offer).toHaveTextContent(
+      "Yes opens Add client account in User Management with Kabayan Mart chosen. Nothing is created until you save it there; you can also add one later.",
+    );
+    // the two answers, then the dialog's own × (Close)
+    expect(within(offer).getAllByRole("button").map((b) => b.textContent)).toEqual(["Not now", "Yes", "Close"]);
+
+    await user.click(within(offer).getByRole("button", { name: "Yes" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/admin/users"));
+    expect(router.state.location.search).toBe("?tab=clients&addFor=c3");
+    expect(screen.getByText("User Management page")).toBeInTheDocument();
+    expect(api.post).toHaveBeenCalledOnce();
+    expect(api.patch).not.toHaveBeenCalled();
+  });
+
+  it("Not now (or Escape) closes it and stays on the Company List; nothing else is sent", async () => {
+    const user = userEvent.setup();
+    const { router, offer } = await addCompany(user);
+    await user.click(within(offer).getByRole("button", { name: "Not now" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: OFFER })).not.toBeInTheDocument());
+    expect(router.state.location.pathname).toBe("/admin/companies");
+    expect(router.state.location.search).toBe("");
+    expect(screen.getByText("Sari Foods")).toBeInTheDocument();
+    expect(api.post).toHaveBeenCalledOnce();
+    expect(api.patch).not.toHaveBeenCalled();
+
+    // Escape is the same as Not now
+    await user.click((await screen.findAllByRole("button", { name: "Add company" }))[0]);
+    await fillCompany(user, { "Company name": "Kabayan Mart", Industry: "Retail", Name: "Liza Santos", Email: "liza@kabayanmart.com" });
+    await user.click(screen.getByRole("button", { name: "Save company" }));
+    await confirmSave(user, "Add Kabayan Mart?");
+    await screen.findByRole("dialog", { name: OFFER });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: OFFER })).not.toBeInTheDocument());
+    expect(router.state.location.pathname).toBe("/admin/companies");
+  });
+
+  it("editing a company never offers a client account", async () => {
+    api.patch.mockResolvedValue({ ...KABAYAN, industry: "Supermarket" });
+    const user = userEvent.setup();
+    const router = renderAt();
+    await user.click(await screen.findByRole("button", { name: "Edit Kabayan Mart" }));
+    expect(await screen.findByLabelText("Description")).toHaveValue("Grocery chain in Bulacan");
+    await fillCompany(user, { Industry: "Supermarket" });
+    await user.click(screen.getByRole("button", { name: "Save company" }));
+    await confirmSave(user, "Save the changes to Kabayan Mart?");
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Company updated"));
+    await waitFor(() => expect(screen.queryByLabelText("Company name")).not.toBeInTheDocument());
+    expect(screen.queryByRole("dialog", { name: /Create a client account/ })).not.toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/admin/companies");
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it("decision 61: on a phone the offer opens as a bottom sheet", async () => {
+    window.matchMedia = vi.fn((query) => ({
+      matches: query === PHONE_QUERY,
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    const user = userEvent.setup();
+    const { offer } = await addCompany(user);
+    expect(offer).toHaveAttribute("data-side", "bottom");
+    expect(within(offer).getByRole("button", { name: "Yes" })).toBeInTheDocument();
+    expect(within(offer).getByRole("button", { name: "Not now" })).toBeInTheDocument();
   });
 });

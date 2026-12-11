@@ -1,6 +1,7 @@
 import { ACCOUNT_STATUS } from "@vera/shared";
 import { Building2, Pencil, Plus } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
@@ -24,17 +25,37 @@ const STATUS_LOOK = {
  * User Management → Client accounts (decision 59; HR and admin): the client accounts of every company, Add client
  * account, Edit (full name / password; never the email or the company), Deactivate / Activate with a confirm (the
  * same rules and texts as staff accounts, decision 19). A client signs in to approve its company's job vacancies only.
+ * Decision 70: ?addFor=<companyId> (after Add company, or the company window's link) opens Add client account once with
+ * that company chosen; it is read once, then removed from the address (replace), so a refresh or Back does not reopen it.
  */
 export function ClientAccountsTab() {
   const accounts = useClientAccounts();
   const setStatus = useSetClientAccountStatus();
-  const [creating, setCreating] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const [addFor] = useState(() => params.get("addFor"));
+  const [creating, setCreating] = useState(() => addFor !== null);
   const [createKey, setCreateKey] = useState(0);
+  const [defaultCompanyId, setDefaultCompanyId] = useState(addFor ?? "");
   const [target, setTarget] = useState(null); // the row being activated or deactivated
   const [editing, setEditing] = useState(null); // the row being edited (name / password)
   const [editKey, setEditKey] = useState(0);
 
+  const cleared = useRef(false); // once, also under StrictMode
+  useEffect(() => {
+    if (addFor === null || cleared.current) return;
+    cleared.current = true;
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete("addFor");
+        return next;
+      },
+      { replace: true },
+    );
+  }, [addFor, setParams]);
+
   function openCreate() {
+    setDefaultCompanyId(""); // the page's own Add button starts with no company
     setCreateKey((key) => key + 1);
     setCreating(true);
   }
@@ -160,7 +181,9 @@ export function ClientAccountsTab() {
         }}
       />
 
-      {creating && <CreateClientDialog key={createKey} open={creating} onOpenChange={setCreating} />}
+      {creating && (
+        <CreateClientDialog key={createKey} open={creating} onOpenChange={setCreating} defaultCompanyId={defaultCompanyId} />
+      )}
       {editing && (
         <EditStaffDialog key={editKey} kind="client" account={editing} onOpenChange={(open) => !open && setEditing(null)} />
       )}

@@ -1,6 +1,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { PASSWORD_HINT } from "@vera/shared";
 import { Loader2 } from "lucide-react";
+import { useEffect, useRef } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 
@@ -23,13 +24,17 @@ import { createClientSchema } from "./schemas";
  * sent; decision 22 rules). The account belongs to that one company for good (to move it, deactivate it and add a new
  * one). VERA sends no email, so HR shares the password with the client. Asks first (decision 49); the API's message
  * (e.g. 409 email taken) is shown in the dialog. The parent remounts the dialog (key) each time it opens.
+ * Decision 70: `defaultCompanyId` chooses that company once the list has loaded, only if it is in the list (an unknown
+ * or malformed id leaves "Choose the company") and HR has not chosen one yet. The company can still be changed.
  */
-export function CreateClientDialog({ open, onOpenChange }) {
+export function CreateClientDialog({ open, onOpenChange, defaultCompanyId = "" }) {
   const create = useCreateClientAccount();
   const companies = useAllCompanies(); // every company, not only the first page
   const {
     register,
     handleSubmit,
+    getValues,
+    setValue,
     formState: { errors },
   } = useForm({
     resolver: zodResolver(createClientSchema),
@@ -37,6 +42,15 @@ export function CreateClientDialog({ open, onOpenChange }) {
   });
   const confirm = useConfirmedSubmit(submit);
   const companyRows = companies.data ?? [];
+
+  // The options load after the dialog opens, so the preset is set then (a default value would not show in the select).
+  const preset = useRef(false);
+  useEffect(() => {
+    if (preset.current || !defaultCompanyId || !companies.data) return;
+    if (!companies.data.some((c) => c.companyId === defaultCompanyId)) return; // a newer list may still bring it
+    preset.current = true;
+    if (getValues("companyId") === "") setValue("companyId", defaultCompanyId);
+  }, [companies.data, defaultCompanyId, getValues, setValue]);
   const companyName = companyRows.find((c) => c.companyId === confirm.values?.companyId)?.companyName ?? "";
 
   const field = (name) => ({

@@ -72,7 +72,8 @@ function turnedOffMessage(withdrawn) {
 
 /**
  * "Requires client approval" (decision 59; HR and admin): On / Off with Turn on / Turn off, each asking first; the
- * active client-account count with a link to User Management → Client accounts.
+ * active client-account count with a link to User Management → Client accounts (decision 70: Add client account
+ * opens there with this company chosen).
  */
 function ClientApprovalCard({ company }) {
   const setFlag = useSetClientApproval(company.companyId);
@@ -112,7 +113,11 @@ function ClientApprovalCard({ company }) {
       <Row icon={UserRound} label="Client accounts">
         <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="tabular">{plural(company.activeClientAccounts ?? 0, "active client account", "active client accounts")}</span>
-          <Link to="/admin/users?tab=clients" className="font-semibold text-primary hover:underline">
+          {/* decision 70: opens Add client account with this company chosen */}
+          <Link
+            to={`/admin/users?tab=clients&addFor=${encodeURIComponent(company.companyId)}`}
+            className="font-semibold text-primary hover:underline"
+          >
             Manage client accounts
           </Link>
         </span>

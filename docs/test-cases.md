@@ -225,6 +225,17 @@
 | TC-233 | FR-VAC-01 (decisions 50, 69) | Old import file | **Import list** → paste a file made before 69: `skill,category,aliases` / `Complaint handling,Customer-facing,handling complaints` → **Preview** → **Import** | The file is accepted (the header `aliases` is unchanged); the preview columns are Line, Skill, Category, **Other names on resumes**, Result; the skill is imported with its other name | | |
 | TC-234 | FR-VAC-01 (decisions 50, 69) | Review terms and messages | **Review terms** → a term → **Map to a skill**; choose a skill; Map; then open **Mapped**; then in a skill window add an other name another skill already has and Save | The select is labelled '"{term}" is another name for'; the confirm says '"{term}" becomes another name for {skill}. VERA matches it as {skill} on resumes saved from now on. Saved applicant data does not change.'; the Mapped line ends " · another name for {skill}"; the save shows '"{name}" is already another name for a different skill.' at the field | | |
 
+## 6g. Post-team-test revisions: company → client account (decision 70)
+
+*Automated:* web `Companies.test.jsx` (the offer, Yes / Not now / Escape, edit and failed create, phone sheet, the drawer link), `Users.test.jsx` (`addFor`).
+
+| TC | FR | Scenario | Steps / data | Expected result | Actual | Status |
+|---|---|---|---|---|---|---|
+| TC-235 | FR-COMP-02, FR-AUTH-07 (decisions 59, 70) | Yes after Add company | As HR: Company List → **Add company** → fill → **Save company** → confirm; at "Create a client account for {company}?" press **Yes**; then press Back, then Forward | The toast "Company added"; the question names the new company, with **Not now** and **Yes**; Yes opens User Management → Client accounts with **Add client account** open and the new company chosen; the address shows only `?tab=clients`; Back leaves the page and Forward shows the list without the dialog | | |
+| TC-236 | FR-COMP-02 (decision 70) | Not now, edit, failed save | Add a company → **Not now**; add another → Escape; **Edit** a company → Save company → confirm; add a company with an existing name | Not now / Escape: still on the Company List with the new company listed, nothing else sent; after an edit or the duplicate-name error no question is asked | | |
+| TC-237 | FR-COMP-02, FR-AUTH-07 (decisions 59, 70) | Company window link, company changeable | Company List → **View** a company → **Manage client accounts**; change the Company select to another company; create the account | Add client account opens with the viewed company chosen; the select can be changed; the account is created for the company chosen last; Cancel instead shows the Client accounts list | | |
+| TC-238 | FR-AUTH-07 (decision 70) | Bad link, admin, phone | Open `/admin/users?tab=clients&addFor=x` (and `addFor=` empty, and a well-formed id of no company); as Admin open a valid `addFor` link; at 390 px add a company | The dialog opens with "Choose the company", no error and no error page; the param is removed; as Admin the **Client accounts** tab is selected with the company chosen; on the phone the question opens from the bottom of the screen | | |
+
 ## 7. Ranking, endorsement, outcomes
 
 | TC | FR | Scenario | Steps / data | Expected result | Actual | Status |

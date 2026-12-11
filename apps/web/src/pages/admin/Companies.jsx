@@ -2,6 +2,7 @@ import { Building2, Eye, Pencil, Plus, Search } from "lucide-react";
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
+import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { DataTable } from "@/components/shared/DataTable";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { TONE_CLASSES } from "@/components/shared/tones";
@@ -17,6 +18,8 @@ import { useDebounce } from "@/hooks/useDebounce";
 /**
  * Company Management (FR-COMP-01..03): searchable table, add/edit dialog, company detail dialog (decision 62).
  * The detail dialog follows the URL (/admin/companies/:id), so a company link can be shared and Back closes it.
+ * Decision 70: after Add company succeeds, it offers the company's client account (Yes → User Management →
+ * Add client account with the company chosen; Not now stays here).
  */
 export default function Companies() {
   const { id } = useParams();
@@ -27,6 +30,7 @@ export default function Companies() {
   // form = null (closed) or { companyId } (null = add); the key resets the form each time it opens
   const [form, setForm] = useState(null);
   const [formKey, setFormKey] = useState(0);
+  const [offer, setOffer] = useState(null); // decision 70: the company just added, until Yes / Not now
 
   function openForm(companyId = null) {
     setFormKey((key) => key + 1);
@@ -150,7 +154,25 @@ export default function Companies() {
       />
 
       {form && (
-        <CompanyFormDialog key={formKey} open onOpenChange={(open) => !open && setForm(null)} companyId={form.companyId} />
+        <CompanyFormDialog
+          key={formKey}
+          open
+          onOpenChange={(open) => !open && setForm(null)}
+          companyId={form.companyId}
+          onCreated={setOffer}
+        />
+      )}
+
+      {offer && (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => !open && setOffer(null)}
+          title={`Create a client account for ${offer.companyName}?`}
+          description={`Yes opens Add client account in User Management with ${offer.companyName} chosen. Nothing is created until you save it there; you can also add one later.`}
+          confirmLabel="Yes"
+          cancelLabel="Not now"
+          onConfirm={() => navigate(`/admin/users?tab=clients&addFor=${encodeURIComponent(offer.companyId)}`)}
+        />
       )}
     </>
   );

@@ -48,15 +48,16 @@ function Field({ id, label, error, className, children }) {
  * (DESIGN.md "Company and vacancy forms"). A duplicate name (409) is shown under the name field (TC-21).
  * Pass `companyId` to edit: the full company is loaded first (list rows do not carry every field).
  * Decision 49: Save company asks first. The parent remounts the dialog (key) each time it opens.
+ * Decision 70: `onCreated(company)` is called after a successful Add only (never after an edit).
  */
-export function CompanyFormDialog({ open, onOpenChange, companyId = null }) {
+export function CompanyFormDialog({ open, onOpenChange, companyId = null, onCreated }) {
   const existing = useCompany(companyId);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-[640px]">
         {!companyId || existing.data ? (
-          <CompanyForm company={existing.data ?? null} onDone={() => onOpenChange(false)} />
+          <CompanyForm company={existing.data ?? null} onDone={() => onOpenChange(false)} onCreated={onCreated} />
         ) : existing.isError ? (
           <EmptyState icon={AlertCircle} title="The company could not be loaded" description={existing.error.message} />
         ) : (
@@ -72,7 +73,7 @@ export function CompanyFormDialog({ open, onOpenChange, companyId = null }) {
   );
 }
 
-function CompanyForm({ company, onDone }) {
+function CompanyForm({ company, onDone, onCreated }) {
   const create = useCreateCompany();
   const update = useUpdateCompany(company?.companyId);
   const mutation = company ? update : create;
@@ -95,9 +96,10 @@ function CompanyForm({ company, onDone }) {
 
   function submit(values) {
     mutation.mutate(values, {
-      onSuccess: () => {
+      onSuccess: (saved) => {
         toast.success(company ? "Company updated" : "Company added");
         onDone();
+        if (!company) onCreated?.(saved); // decision 70: offer the client account for the new company
       },
       onError: (error) => {
         // Server field errors (e.g. duplicate name) go next to their field.

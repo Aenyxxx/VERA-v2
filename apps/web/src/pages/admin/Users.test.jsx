@@ -20,6 +20,7 @@ const { useMe } = await import("@/hooks/useMe");
 const { RequireRole } = await import("@/routes/RequireRole");
 const { ADMIN_NAV, navFor } = await import("@/layouts/navigation");
 const { default: Users } = await import("./Users");
+const { default: Companies } = await import("./Companies"); // decision 70: Add company → Yes → this page
 
 const ME = { userId: "u-admin", role: "admin", email: "admin@vera.test", fullName: "VERA Admin", hasProfile: false };
 const ROWS = [
@@ -34,7 +35,7 @@ const CLIENT_ROWS = [
 ];
 const company = (i) => ({ companyId: `co-${String(i).padStart(3, "0")}`, companyName: `Company ${String(i).padStart(3, "0")}` });
 
-function renderAt(path = "/admin/users") {
+function renderAt(path = "/admin/users", entries = [path]) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   const router = createMemoryRouter(
     [
@@ -42,7 +43,7 @@ function renderAt(path = "/admin/users") {
       // decision 59: the route is in the staff branch (HR and admin), as in app/routes.jsx
       { element: <RequireRole roles={["admin", "hr"]} />, children: [{ path: "/admin/users", element: <Users /> }] },
     ],
-    { initialEntries: [path] },
+    { initialEntries: entries, initialIndex: entries.length - 1 },
   );
   render(
     <QueryClientProvider client={queryClient}>
@@ -567,5 +568,174 @@ describe("Client accounts", () => {
     await user.click(within(await screen.findByRole("dialog", { name: "Activate Ben Cruz?" })).getByRole("button", { name: "Activate" }));
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith("/admin/client-accounts/c-2/status", { accountStatus: "active" }));
     expect(api.patch.mock.calls.every(([p]) => p.startsWith("/admin/client-accounts/"))).toBe(true);
+  });
+});
+
+// Decision 70: ?tab=clients&addFor=<companyId> (after Add company, or the company window's link) opens Add client account
+// once with that company chosen; the param is removed from the address (replace).
+describe("decision 70: addFor", () => {
+  const COMPANIES = [company(1), company(2), company(3)];
+  const DIALOG = "Add client account";
+
+  beforeEach(() => {
+    useMe.mockReturnValue({ data: { ...ME, userId: "u-hr", role: "hr" } });
+    api.get.mockImplementation(async (p) => (p === "/admin/client-accounts" ? CLIENT_ROWS : ROWS));
+    api.list.mockResolvedValue({ data: COMPANIES, meta: { page: 1, pageSize: 100, total: COMPANIES.length } });
+    api.post.mockResolvedValue({ ...CLIENT_ROWS[0], userId: "c-new", fullName: "Cora Reyes" });
+  });
+
+  async function openDialog() {
+    const dialog = await screen.findByRole("dialog", { name: DIALOG });
+    const select = within(dialog).getByLabelText("Company");
+    await waitFor(() => expect(within(select).getAllByRole("option")).toHaveLength(4)); // + "Choose the company"
+    return { dialog, select };
+  }
+
+  // Fills the form and presses Create client account; returns the "Create the client account for …?" confirm (still open).
+  async function fillAndCreate(user, dialog) {
+    await user.type(within(dialog).getByLabelText("Full name"), "Cora Reyes");
+    await user.type(within(dialog).getByLabelText("Email"), "cora@company.test");
+    await user.type(within(dialog).getByLabelText("Password"), "Client123");
+    await user.type(within(dialog).getByLabelText("Confirm password"), "Client123");
+    await user.click(within(dialog).getByRole("button", { name: "Create client account" }));
+    return screen.findByRole("dialog", { name: "Create the client account for Cora Reyes?" });
+  }
+
+  it("HR: opens Add client account with the company chosen, clears the param (replace), and sends that company", async () => {
+    const user = userEvent.setup();
+    const router = renderAt("/admin/users?tab=clients&addFor=co-002", ["/admin", "/admin/users?tab=clients&addFor=co-002"]);
+    const { dialog, select } = await openDialog();
+    await waitFor(() => expect(select).toHaveValue("co-002"));
+    expect(within(select).getByRole("option", { name: "Company 002" }).selected).toBe(true);
+    await waitFor(() => expect(router.state.location.search).toBe("?tab=clients"));
+    expect(router.state.historyAction).toBe("REPLACE");
+
+    const confirm = await fillAndCreate(user, dialog);
+    expect(confirm).toHaveTextContent("approve the job vacancies of Company 002");
+    await user.click(within(confirm).getByRole("button", { name: "Create client account" }));
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith("/admin/client-accounts", {
+        companyId: "co-002",
+        fullName: "Cora Reyes",
+        email: "cora@company.test",
+        password: "Client123",
+      }),
+    );
+    expect(api.post).toHaveBeenCalledOnce();
+  });
+
+  it("the company can be changed; Back / Forward do not reopen it; the page's own Add starts with no company", async () => {
+    const user = userEvent.setup();
+    const router = renderAt("/admin/users?tab=clients&addFor=co-002", ["/admin", "/admin/users?tab=clients&addFor=co-002"]);
+    const { dialog, select } = await openDialog();
+    await waitFor(() => expect(select).toHaveValue("co-002"));
+    await user.selectOptions(select, "co-001");
+    expect(select).toHaveValue("co-001");
+    const confirm = await fillAndCreate(user, dialog);
+    expect(confirm).toHaveTextContent("approve the job vacancies of Company 001");
+    await user.click(within(confirm).getByRole("button", { name: "Create client account" }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/admin/client-accounts", expect.objectContaining({ companyId: "co-001" })));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: DIALOG })).not.toBeInTheDocument());
+
+    await router.navigate(-1);
+    expect(await screen.findByText("HR home")).toBeInTheDocument();
+    await router.navigate(1);
+    expect(await screen.findByText("Ana Santos")).toBeInTheDocument();
+    expect(router.state.location.search).toBe("?tab=clients");
+    expect(screen.queryByRole("dialog", { name: DIALOG })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Add client account" }));
+    const again = await openDialog();
+    expect(again.select).toHaveValue("");
+  });
+
+  for (const [label, addFor] of [
+    ["an unknown id", "co-999"],
+    ["a malformed id", "not-a-uuid%3Cx%3E"],
+    ["an empty id", ""],
+  ]) {
+    it(`${label}: the dialog opens with no company chosen, no error, and the id is never sent`, async () => {
+      const router = renderAt(`/admin/users?tab=clients&addFor=${addFor}`);
+      const { dialog, select } = await openDialog();
+      expect(select).toHaveValue("");
+      expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
+      await waitFor(() => expect(router.state.location.search).toBe("?tab=clients"));
+      expect(await screen.findByText("Ana Santos")).toBeInTheDocument(); // the page itself renders normally
+      expect(api.get.mock.calls.map(([p]) => p)).toEqual(["/admin/client-accounts"]);
+      expect(api.list.mock.calls.map(([p]) => p)).toEqual(["/admin/companies?search=&page=1&pageSize=100"]);
+      expect(api.post).not.toHaveBeenCalled();
+    });
+  }
+
+  it("without addFor the dialog stays closed and the address is unchanged", async () => {
+    const router = renderAt("/admin/users?tab=clients");
+    expect(await screen.findByText("Ana Santos")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(router.state.location.search).toBe("?tab=clients");
+    expect(api.list).not.toHaveBeenCalled();
+  });
+
+  it("a stale all-companies cache without the new company: Add company → Yes still ends with the new company chosen", async () => {
+    const user = userEvent.setup();
+    const NEW = { companyId: "co-new", companyName: "New Mart" };
+    // the server already has the new company; the browser's cached list (earlier in the session) does not
+    api.list.mockImplementation(async (p) =>
+      p.includes("page=")
+        ? { data: [...COMPANIES, NEW], meta: { page: 1, pageSize: 100, total: 4 } }
+        : { data: COMPANIES, meta: { page: 1, pageSize: 100, total: 3 } },
+    );
+    api.post.mockImplementation(async (p) => (p === "/admin/companies" ? { ...NEW, industry: "Retail" } : CLIENT_ROWS[0]));
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    queryClient.setQueryData(["companies", "all"], COMPANIES); // useAllCompanies' key, filled before the create
+    const router = createMemoryRouter(
+      [
+        {
+          element: <RequireRole roles={["admin", "hr"]} />,
+          children: [
+            { path: "/admin/companies", element: <Companies /> },
+            { path: "/admin/users", element: <Users /> },
+          ],
+        },
+      ],
+      { initialEntries: ["/admin/companies"] },
+    );
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+
+    await user.click((await screen.findAllByRole("button", { name: "Add company" }))[0]);
+    for (const [label, value] of [["Company name", "New Mart"], ["Industry", "Retail"], ["Name", "Liza Santos"], ["Email", "liza@newmart.test"]]) {
+      await user.click(screen.getByLabelText(label));
+      await user.paste(value);
+    }
+    await user.click(screen.getByRole("button", { name: "Save company" }));
+    await confirmIn(user, "Add New Mart?", "Save company");
+    const offer = await screen.findByRole("dialog", { name: "Create a client account for New Mart?" });
+    // the create marked the cached list stale (useCreateCompany invalidates ["companies"], which covers ["companies", "all"])
+    expect(queryClient.getQueryData(["companies", "all"])).toEqual(COMPANIES);
+    expect(queryClient.getQueryState(["companies", "all"]).isInvalidated).toBe(true);
+    expect(api.list.mock.calls.some(([p]) => p.includes("page="))).toBe(false); // nothing refetched it yet
+
+    await user.click(within(offer).getByRole("button", { name: "Yes" }));
+    const dialog = await screen.findByRole("dialog", { name: DIALOG });
+    const select = within(dialog).getByLabelText("Company");
+    await waitFor(() => expect(select).toHaveValue("co-new"));
+    expect(within(select).getByRole("option", { name: "New Mart" }).selected).toBe(true);
+    expect(api.list).toHaveBeenCalledWith("/admin/companies?search=&page=1&pageSize=100"); // refetched on mount
+    expect(router.state.location.search).toBe("?tab=clients");
+  });
+
+  it("admin: the Client accounts tab is selected and the dialog opens with the company chosen", async () => {
+    useMe.mockReturnValue({ data: ME });
+    const router = renderAt("/admin/users?tab=clients&addFor=co-003");
+    const { select } = await openDialog();
+    await waitFor(() => expect(select).toHaveValue("co-003"));
+    // the page behind the modal dialog is hidden from the accessibility tree
+    expect(screen.getByRole("tab", { name: "Client accounts", hidden: true })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Staff accounts", hidden: true })).toHaveAttribute("aria-selected", "false");
+    await waitFor(() => expect(router.state.location.search).toBe("?tab=clients"));
+    expect(api.get).not.toHaveBeenCalledWith("/admin/users");
   });
 });
