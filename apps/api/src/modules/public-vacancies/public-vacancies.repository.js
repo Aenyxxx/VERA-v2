@@ -9,7 +9,12 @@
 //   it is left out of the list and the counts, and the detail answers like a closed job (no date, no reason: it would
 //   tie the job to the client that turned them down). The check compares job_vacancy.company_id only.
 // Decision 47 (p5): location filters (deployment cities, job_vacancy_city; no rows = any location, which matches every
-// location filter), job role (51) and employment type; facet counts over every vacancy the applicant may see.
+// location filter), job role (51) and employment type.
+// Decision 63: the list, its total and every filter count use the ONE filter below (FILTER). Each count applies every
+// other active filter and leaves its own out (standard faceted counts), so a count always equals the list total after
+// that choice. Place counts include the vacancies open to any location.
+import { EMPLOYMENT_TYPES } from "@vera/shared";
+
 import { pool } from "../../db/pool.js";
 import { notReapplyBlocked, REAPPLY_SCOPES_PARAM } from "../../domain/eligibility.js";
 
@@ -23,33 +28,43 @@ const SORTS = {
 };
 
 /**
- * Open vacancies matching the filters, minus failed-company vacancies for this user. `openStatus` comes from
- * @vera/shared. $1 status, $2 title search, $3 user, $4 failed statuses, $5 province, $6 cities, $7 job role,
- * $8 employment type.
+ * Decision 63: the one filter of the applicant job list (open, not blocked by the reapply rule, then the applicant's
+ * filters; a null filter parameter = no filter). $1 status, $2 title search, $3 user, $4 reapply scopes (RANK-06),
+ * $5 province, $6 cities, $7 job role, $8 employment type (exact, one of EMPLOYMENT_TYPES).
  */
-export async function listOpenVacancies(q, db = pool) {
+const FILTER = `
+  v.status = $1 and ${notReapplyBlocked("$3", "$4")}
+  and ($2::text is null or v.job_title ilike $2::text)
+  and ($5::text is null or ${ANY_LOCATION}
+       or exists (select 1 from public.job_vacancy_city c
+                   where c.job_vacancy_id = v.job_vacancy_id and c.province_code = $5::text))
+  and ($6::text[] is null or ${ANY_LOCATION}
+       or exists (select 1 from public.job_vacancy_city c
+                   where c.job_vacancy_id = v.job_vacancy_id and c.city_code = any($6::text[])))
+  and ($7::uuid is null or v.job_role_id = $7::uuid)
+  and ($8::text is null or v.employment_type = $8::text)`;
+
+/**
+ * FILTER's eight parameters. A count leaves its own filter out (`leaveOut`): "location" (province and cities: choosing
+ * a province clears the cities), "city", "jobRole" or "employmentType". The list and its total leave nothing out.
+ */
+function filterParams(q, leaveOut = null) {
   const cityCodes = q.cityCodes ?? [];
-  const filter = [
+  return [
     q.openStatus,
     q.search ? `%${escapeLike(q.search)}%` : null,
     q.userId,
     REAPPLY_SCOPES_PARAM,
-    q.provinceCode ?? null,
-    cityCodes.length > 0 ? cityCodes : null,
-    q.jobRoleId ?? null,
-    q.employmentType || null,
+    leaveOut === "location" ? null : (q.provinceCode ?? null),
+    leaveOut === "location" || leaveOut === "city" || cityCodes.length === 0 ? null : cityCodes,
+    leaveOut === "jobRole" ? null : (q.jobRoleId ?? null),
+    leaveOut === "employmentType" ? null : q.employmentType || null,
   ];
-  const where = `
-    where v.status = $1 and ${notReapplyBlocked("$3", "$4")}
-      and ($2::text is null or v.job_title ilike $2::text)
-      and ($5::text is null or ${ANY_LOCATION}
-           or exists (select 1 from public.job_vacancy_city c
-                       where c.job_vacancy_id = v.job_vacancy_id and c.province_code = $5::text))
-      and ($6::text[] is null or ${ANY_LOCATION}
-           or exists (select 1 from public.job_vacancy_city c
-                       where c.job_vacancy_id = v.job_vacancy_id and c.city_code = any($6::text[])))
-      and ($7::uuid is null or v.job_role_id = $7::uuid)
-      and ($8::text is null or lower(btrim(v.employment_type)) = lower(btrim($8::text)))`;
+}
+
+/** Open vacancies matching the filters (FILTER), one page, and their total. `openStatus` comes from @vera/shared. */
+export async function listOpenVacancies(q, db = pool) {
+  const params = filterParams(q);
   const [{ rows }, { rows: totals }] = await Promise.all([
     db.query(
       `select v.job_vacancy_id as "vacancyId", v.job_title as "jobTitle",
@@ -57,74 +72,77 @@ export async function listOpenVacancies(q, db = pool) {
               v.deployment_location as "deploymentLocation", v.employment_type as "employmentType",
               v.slots_needed as "slotsNeeded", ${ANY_LOCATION} as "anyLocation", v.posted_at as "postedAt"
          from public.job_vacancy v
-        ${where}
+        where ${FILTER}
         order by ${SORTS[q.sort] ?? SORTS.newest}
         limit $9 offset $10`,
-      [...filter, q.pageSize, (q.page - 1) * q.pageSize],
+      [...params, q.pageSize, (q.page - 1) * q.pageSize],
     ),
-    db.query(`select count(*)::int as total from public.job_vacancy v ${where}`, filter),
+    db.query(`select count(*)::int as total from public.job_vacancy v where ${FILTER}`, params),
   ]);
   return { rows, total: totals[0].total };
 }
 
 /**
- * Decision 47: the filter counts, over every open vacancy this applicant may see (the other filters do not change
- * them). Provinces and cities count the vacancies that list them; anyLocation counts those with no cities; total = all.
- * Cities are listed only for the chosen province. $1 status, $2 user, $3 failed statuses, $4 province.
+ * Decision 63: the filter counts, each = the list total after choosing that value.
+ * - provinces / cities: the places a vacancy lists, + anyLocation (an any-location vacancy lists no place, so it is
+ *   never counted twice); a place without a row counts anyLocation. Cities only for the chosen province.
+ * - anyLocation, total: without the location filters (total = "All provinces").
+ * - jobRoles: the chosen role stays listed even at 0. employmentTypes: the fixed list only, in its order.
  */
-export async function listJobFacets({ openStatus, userId, provinceCode }, db = pool) {
-  const visible = `v.status = $1 and ${notReapplyBlocked("$2", "$3")}`;
-  const params = [openStatus, userId, REAPPLY_SCOPES_PARAM];
+export async function listJobFacets(q, db = pool) {
   const [provinces, cities, totals, jobRoles, employmentTypes] = await Promise.all([
     db.query(
       `select c.province_code as "code", min(c.province_name) as "name", count(distinct v.job_vacancy_id)::int as "count"
          from public.job_vacancy v
          join public.job_vacancy_city c on c.job_vacancy_id = v.job_vacancy_id
-        where ${visible}
+        where ${FILTER}
         group by c.province_code
         order by 2`,
-      params,
+      filterParams(q, "location"),
     ),
-    provinceCode
+    q.provinceCode
       ? db.query(
           `select c.city_code as "code", min(c.city_name) as "name", count(*)::int as "count"
              from public.job_vacancy v
              join public.job_vacancy_city c on c.job_vacancy_id = v.job_vacancy_id
-            where ${visible} and c.province_code = $4::text
+            where ${FILTER} and c.province_code = $5::text
             group by c.city_code
             order by 2`,
-          [...params, provinceCode],
+          filterParams(q, "city"),
         )
       : { rows: [] },
     db.query(
       `select count(*)::int as "total", (count(*) filter (where ${ANY_LOCATION}))::int as "anyLocation"
          from public.job_vacancy v
-        where ${visible}`,
-      params,
+        where ${FILTER}`,
+      filterParams(q, "location"),
     ),
     db.query(
-      `select r.job_role_id as "jobRoleId", r.name, count(*)::int as "count"
-         from public.job_vacancy v
-         join public.job_role r on r.job_role_id = v.job_role_id
-        where ${visible}
+      `with matched as (select v.job_role_id from public.job_vacancy v where ${FILTER})
+       select r.job_role_id as "jobRoleId", r.name, count(m.job_role_id)::int as "count"
+         from public.job_role r
+         left join matched m on m.job_role_id = r.job_role_id
+        where m.job_role_id is not null or r.job_role_id = $9::uuid
         group by r.job_role_id, r.name
         order by lower(r.name)`,
-      params,
+      [...filterParams(q, "jobRole"), q.jobRoleId ?? null],
     ),
     db.query(
-      `select min(btrim(v.employment_type)) as "value", count(*)::int as "count"
+      `select v.employment_type as "value", count(*)::int as "count"
          from public.job_vacancy v
-        where ${visible} and nullif(btrim(v.employment_type), '') is not null
-        group by lower(btrim(v.employment_type))
-        order by 1`,
-      params,
+        where ${FILTER} and v.employment_type = any($9::text[])
+        group by v.employment_type
+        order by array_position($9::text[], v.employment_type)`,
+      [...filterParams(q, "employmentType"), EMPLOYMENT_TYPES],
     ),
   ]);
+  const { total, anyLocation } = totals.rows[0];
+  const withAnyLocation = (rows) => rows.map((row) => ({ ...row, count: row.count + anyLocation }));
   return {
-    provinces: provinces.rows,
-    cities: cities.rows,
-    anyLocation: totals.rows[0].anyLocation,
-    total: totals.rows[0].total,
+    provinces: withAnyLocation(provinces.rows),
+    cities: withAnyLocation(cities.rows),
+    anyLocation,
+    total,
     jobRoles: jobRoles.rows,
     employmentTypes: employmentTypes.rows,
   };

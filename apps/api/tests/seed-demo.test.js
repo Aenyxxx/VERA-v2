@@ -1,8 +1,11 @@
 // pnpm seed:demo data and insert-only behavior (ROADMAP §5 step 1, docs/test-cases.md standard data, BR-02/03).
-import { describe, expect, it, vi } from "vitest";
+import path from "node:path";
+
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { DEMO_COMPANIES, DEMO_VACANCIES, seedDemo } from "../scripts/demo-data.js";
 import { companySchema } from "../src/modules/companies/companies.schemas.js";
+import { findCity, findProvince, useGeoDataDir } from "../src/modules/geo/geo.data.js";
 import { vacancySchema, weightTotal } from "../src/modules/vacancies/vacancies.schemas.js";
 
 const KABAYAN = "55555555-5555-4555-8555-555555555551";
@@ -28,6 +31,12 @@ const CATEGORY_ID = "77777777-7777-4777-8777-777777777777";
 const skillId = (n) => `66666666-6666-4666-8666-${String(n).padStart(12, "0")}`;
 // decision 51: the demo job roles
 const ROLE_IDS = { cashier: "44444444-4444-4444-8444-444444444441", "store crew": "44444444-4444-4444-8444-444444444442" };
+// decision 63: the demo deployment cities, checked against the REAL PSGC data (apps/api/data/psgc), not the small test
+// fixture every other API test reads (tests/setup.js); the fixture is restored afterwards.
+const BALIWAG = { cityCode: "0301403000", cityName: "City of Baliwag", provinceCode: "0301400000", provinceName: "Bulacan" };
+const BOCAUE = { cityCode: "0301404000", cityName: "Bocaue", provinceCode: "0301400000", provinceName: "Bulacan" };
+beforeAll(() => useGeoDataDir());
+afterAll(() => useGeoDataDir(path.join(import.meta.dirname, "fixtures/psgc")));
 
 /** existingCompanies / existingVacancies / existingSkills / existingRoles: lower-case names already in the database. */
 // approvalCompanies (decision 59): lower-case names of existing companies with requires_client_approval = true.
@@ -87,6 +96,17 @@ describe("demo data", () => {
       expect(v.applicationCap).toBeGreaterThanOrEqual(v.slotsNeeded * 4);
       expect(weightTotal(v.sectionWeights)).toBe(100);
     }
+  });
+
+  it("decision 63: Cashier deploys to City of Baliwag, Store Crew to Bocaue (real PSGC codes); the location line stays typed", () => {
+    expect(byTitle("Cashier")).toMatchObject({ cityCodes: [BALIWAG.cityCode], deploymentLocation: "Baliuag, Bulacan" });
+    expect(byTitle("Store Crew")).toMatchObject({ cityCodes: [BOCAUE.cityCode], deploymentLocation: "Bocaue, Bulacan" });
+    for (const c of [BALIWAG, BOCAUE]) {
+      const city = findCity(c.cityCode);
+      expect(city).toMatchObject({ code: c.cityCode, name: c.cityName, provinceCode: c.provinceCode });
+      expect(findProvince(city.provinceCode)).toMatchObject({ code: c.provinceCode, name: c.provinceName });
+    }
+    expect(findCity("0301402000").name).toBe("Balagtas"); // not Baliwag (the code given at first)
   });
 
   it("no demo vacancy sets a minimum years of experience (decision 11)", () => {
@@ -192,6 +212,26 @@ describe("seedDemo", () => {
     expect(inserted.map((c) => c.params[0])).toEqual([CLAYGO]);
     // Only the new vacancy is touched: no update/delete aimed at an existing row.
     for (const w of client.calls.filter((c) => /^(update|delete)/.test(c.sql))) expect(w.params[0]).toBe("vac-1");
+    // decision 63: only the new vacancy gets its city; the existing Cashier gets none
+    const cities = client.calls.filter((c) => c.sql.startsWith("insert into public.job_vacancy_city"));
+    expect(cities.map((c) => c.params)).toEqual([["vac-1", ...Object.values(BOCAUE)]]);
+  });
+
+  it("decision 63: each NEW vacancy gets its deployment city with the PSGC names, in the vacancy's seed", async () => {
+    const client = fakeClient();
+    await seedDemo(client, HR_ID);
+    const cities = client.calls.filter((c) => c.sql.startsWith("insert into public.job_vacancy_city"));
+    expect(cities.map((c) => c.params)).toEqual([
+      ["vac-1", BALIWAG.cityCode, BALIWAG.cityName, BALIWAG.provinceCode, BALIWAG.provinceName],
+      ["vac-2", BOCAUE.cityCode, BOCAUE.cityName, BOCAUE.provinceCode, BOCAUE.provinceName],
+    ]);
+    // written before the vacancy is published (cities are locked after publishing)
+    for (const id of ["vac-1", "vac-2"]) {
+      const cityAt = client.calls.findIndex((c) => c.sql.startsWith("insert into public.job_vacancy_city") && c.params[0] === id);
+      const publishAt = client.calls.findIndex((c) => c.sql.startsWith("update public.job_vacancy set status") && c.params[0] === id);
+      expect(cityAt).toBeGreaterThan(-1);
+      expect(cityAt).toBeLessThan(publishAt);
+    }
   });
 
   it("does nothing on a second run", async () => {
@@ -287,5 +327,8 @@ describe("seedDemo and client approval (decision 59)", () => {
     const source = readFileSync(new URL("../scripts/demo-data.js", import.meta.url), "utf8");
     expect(source).toContain('import { CLIENT_APPROVAL_STATUS, publishBlockReason, VACANCY_STATUS } from "@vera/shared";');
     expect(source).not.toMatch(/domain\/clientApproval|domain\/notify/);
+    // decision 63: the cities are resolved from the PSGC data here, not through vacancies.service.js (loads notify.js)
+    expect(source).not.toMatch(/from "[^"]*vacancies\.service/);
+    expect(source).toContain('import { findCity, findProvince } from "../src/modules/geo/geo.data.js";');
   });
 });

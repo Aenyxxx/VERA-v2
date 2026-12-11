@@ -1,3 +1,4 @@
+import { EMPLOYMENT_TYPES } from "@vera/shared";
 import { AlertCircle, BriefcaseBusiness, MapPin, Search, SearchX } from "lucide-react";
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -35,6 +36,7 @@ const vacancies = (n) => `${n} ${n === 1 ? "vacancy" : "vacancies"}`;
  * Decision 61 (p15): on phones (below md) the Filters card moves into a bottom sheet behind a Filters button at the end
  * of the chips row; its main button ("Show N vacancies") closes it. The filters apply at once, as on desktop.
  * The count line names the chosen cities only ("5 vacancies in Baliuag, Marilao"), never the default province.
+ * Decision 63: an employment type outside the fixed list (an old link) is ignored: not sent, no chip.
  */
 export default function Jobs() {
   const [params, setParams] = useSearchParams();
@@ -50,7 +52,7 @@ export default function Jobs() {
     provinceCode: usingDefault ? (profile.data?.provinceCode ?? "") : provinceParam === ANY ? "" : provinceParam,
     cityCodes: params.getAll("city"),
     jobRoleId: params.get("role") ?? "",
-    employmentType: params.get("type") ?? "",
+    employmentType: EMPLOYMENT_TYPES.includes(params.get("type")) ? params.get("type") : "",
   };
   const sort = SORTS[params.get("sort")] ? params.get("sort") : "newest";
   const jobs = useJobs({ search: debouncedSearch, ...filters, sort }, !profile.isPending); // the default needs the profile

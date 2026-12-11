@@ -1,3 +1,4 @@
+import { EMPLOYMENT_TYPES } from "@vera/shared";
 import { Search, SlidersHorizontal } from "lucide-react";
 import { useState } from "react";
 
@@ -9,19 +10,24 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useCities } from "@/features/geo/api";
 
 const withCount = (name, count) => (count ? `${name} (${count})` : name);
+const vacancies = (n) => `${n} ${n === 1 ? "vacancy" : "vacancies"}`;
 
 /**
  * Decision 47 (p5): the applicant job list's Filters card. Province (with counts), City / Municipality (search +
- * checkboxes with counts, plus how many jobs are open to any location), Job role, Employment type. Counts come from
- * meta.facets (every open job the applicant may see). `filters` = { provinceCode, cityCodes, jobRoleId,
+ * checkboxes with counts), Job role, Employment type. `filters` = { provinceCode, cityCodes, jobRoleId,
  * employmentType }; `onChange(changes)` updates them (the page keeps them in the URL).
+ * Decision 63: the counts come from meta.facets, each = the list total after that choice (the other filters applied).
+ * Province and city counts include the jobs open to any location: a place without a facet row counts just those, and
+ * the note "Includes N open to any location" says so once. Employment type = the fixed list (EMPLOYMENT_TYPES).
  * Decision 61: `inSheet` renders the same fields without the card and its heading, for the phone Filters sheet (which
  * has its own "Filters" title).
  */
 export function JobFilters({ filters, facets, provinces, onChange, inSheet = false }) {
   const [citySearch, setCitySearch] = useState("");
   const cities = useCities(filters.provinceCode);
-  const countOf = (list, key, value) => list?.find((item) => item[key] === value)?.count ?? 0;
+  const anyLocation = facets?.anyLocation ?? 0;
+  const placeCount = (list, code) => list?.find((item) => item.code === code)?.count ?? anyLocation;
+  const typeCount = (value) => facets?.employmentTypes?.find((t) => t.value === value)?.count ?? 0;
   const needle = citySearch.trim().toLowerCase();
   const shownCities = (cities.data ?? []).filter((c) => !needle || c.name.toLowerCase().includes(needle));
 
@@ -56,10 +62,11 @@ export function JobFilters({ filters, facets, provinces, onChange, inSheet = fal
           <option value="">All provinces</option>
           {provinces.map((p) => (
             <option key={p.code} value={p.code}>
-              {withCount(p.name, countOf(facets?.provinces, "code", p.code))}
+              {withCount(p.name, placeCount(facets?.provinces, p.code))}
             </option>
           ))}
         </select>
+        {anyLocation > 0 && <p className="text-body-sm text-muted-foreground">Includes {anyLocation} open to any location</p>}
       </div>
 
       {filters.provinceCode && (
@@ -85,7 +92,7 @@ export function JobFilters({ filters, facets, provinces, onChange, inSheet = fal
           ) : (
             <div className="flex max-h-64 flex-col gap-0.5 overflow-y-auto">
               {shownCities.map((city) => {
-                const count = countOf(facets?.cities, "code", city.code);
+                const count = placeCount(facets?.cities, city.code);
                 return (
                   <label key={city.code} className="flex min-h-9 items-center gap-2 rounded-md px-1 text-body">
                     <Checkbox
@@ -93,7 +100,7 @@ export function JobFilters({ filters, facets, provinces, onChange, inSheet = fal
                       onCheckedChange={(checked) => toggleCity(city.code, checked === true)}
                     />
                     <span className="flex-1">{city.name}</span>
-                    <span className="text-body-sm text-muted-foreground tabular" aria-label={`${count} vacancies`}>
+                    <span className="text-body-sm text-muted-foreground tabular" aria-label={vacancies(count)}>
                       {count}
                     </span>
                   </label>
@@ -101,11 +108,6 @@ export function JobFilters({ filters, facets, provinces, onChange, inSheet = fal
               })}
               {shownCities.length === 0 && <p className="text-body-sm text-muted-foreground">No city or municipality matches.</p>}
             </div>
-          )}
-          {facets?.anyLocation > 0 && (
-            <p className="text-body-sm text-muted-foreground">
-              + {facets.anyLocation} {facets.anyLocation === 1 ? "vacancy" : "vacancies"} open to any location
-            </p>
           )}
         </fieldset>
       )}
@@ -131,9 +133,9 @@ export function JobFilters({ filters, facets, provinces, onChange, inSheet = fal
           onChange={(e) => onChange({ employmentType: e.target.value })}
         >
           <option value="">All types</option>
-          {(facets?.employmentTypes ?? []).map((t) => (
-            <option key={t.value} value={t.value}>
-              {withCount(t.value, t.count)}
+          {EMPLOYMENT_TYPES.map((type) => (
+            <option key={type} value={type}>
+              {withCount(type, typeCount(type))}
             </option>
           ))}
         </select>

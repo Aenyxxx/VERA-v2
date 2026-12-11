@@ -5,11 +5,13 @@ import { CLIENT_APPROVAL_STATUS, publishBlockReason, VACANCY_STATUS } from "@ver
 import { assertTransition } from "../src/domain/vacancyStatus.js";
 import { insertCompany } from "../src/modules/companies/companies.repository.js";
 import { companySchema } from "../src/modules/companies/companies.schemas.js";
+import { findCity, findProvince } from "../src/modules/geo/geo.data.js";
 import { findJobRoleByName, insertJobRole } from "../src/modules/job-roles/job-roles.repository.js";
 import { findCategoryByName, insertCategory, insertSkill, lockSkillsBank } from "../src/modules/skills/skills.repository.js";
 import {
   insertVacancy,
   replaceSectionWeights,
+  replaceVacancyCities,
   replaceVacancySkills,
   setVacancyStatus,
 } from "../src/modules/vacancies/vacancies.repository.js";
@@ -42,7 +44,8 @@ export const DEMO_COMPANIES = [
 /**
  * Vacancy fields as the vacancy form sends them (validated with the same vacancySchema), plus the
  * company they belong to (`companyName`, one of DEMO_COMPANIES) instead of a companyId, and the job role by name
- * (`jobRole`, decision 51) instead of a jobRoleId.
+ * (`jobRole`, decision 51) instead of a jobRoleId. Decision 63: real PSGC deployment cities (`cityCodes`, from
+ * apps/api/data/psgc/cities.json), so the applicant filters count them; deploymentLocation stays as typed.
  */
 export const DEMO_VACANCIES = [
   {
@@ -61,6 +64,7 @@ export const DEMO_VACANCIES = [
     genderRequirement: "any",
     minEducationLevel: "senior_high",
     minHeightCm: 150,
+    cityCodes: ["0301403000"], // City of Baliwag, Bulacan
     deploymentLocation: "Baliuag, Bulacan",
     employmentType: "Full-time",
     slotsNeeded: 2, // shortlist 4 per group
@@ -90,6 +94,7 @@ export const DEMO_VACANCIES = [
     genderRequirement: "any",
     minEducationLevel: "senior_high",
     minHeightCm: 150,
+    cityCodes: ["0301404000"], // Bocaue, Bulacan
     deploymentLocation: "Bocaue, Bulacan",
     employmentType: "Full-time",
     slotsNeeded: 1, // shortlist 2 per group
@@ -104,6 +109,19 @@ export const DEMO_VACANCIES = [
     ],
   },
 ];
+
+/**
+ * Decision 63: the demo cities with their PSGC names, as the vacancy form saves them (vacancies.service.js
+ * resolveCities, not imported here: that module loads notify.js). An unknown code stops the seed.
+ */
+function demoCities(cityCodes) {
+  return cityCodes.map((code) => {
+    const city = findCity(code);
+    const province = city && findProvince(city.provinceCode);
+    if (!province) throw new Error(`seed:demo: unknown PSGC city code ${code}`);
+    return { cityCode: city.code, cityName: city.name, provinceCode: province.code, provinceName: province.name };
+  });
+}
 
 /** Existing company id (same name, case-insensitive) or a new company. Never updates an existing company. */
 /** @returns {Promise<{ companyId: string, requiresClientApproval: boolean }>} (decision 59: a new company is false) */
@@ -181,7 +199,8 @@ async function ensureDemoJobRoles(client, hrUserId, log) {
  * New vacancies are published (open) by the HR user, like HR would in the app. Decision 59: never for a company that
  * requires client approval (its vacancy is skipped: not created, not published). Decision 50 Part A: the demo skills are
  * added to the skills bank (insert-only) and each NEW vacancy is linked to its skills, in order. Decision 51: the job
- * roles are added the same way (insert-only) and each NEW vacancy gets its role.
+ * roles are added the same way (insert-only) and each NEW vacancy gets its role. Decision 63: each NEW vacancy gets its
+ * deployment cities (an existing one keeps none: cities are locked after publishing).
  * @param {import("pg").PoolClient} client inside withTransaction(hrUserId)
  * @param {string} hrUserId user_account_id of the seeded HR account (created_by)
  * @returns {Promise<string[]>} one log line per row
@@ -225,6 +244,7 @@ export async function seedDemo(client, hrUserId) {
     const vacancyId = await insertVacancy(client, { ...fields, requiredSkills: lines.join("\n") }, hrUserId);
     await replaceSectionWeights(client, vacancyId, fields.sectionWeights);
     await replaceVacancySkills(client, vacancyId, fields.skillIds);
+    await replaceVacancyCities(client, vacancyId, demoCities(fields.cityCodes));
     // Decision 59: the same publish guard as the app (a new vacancy is not_sent).
     if (publishBlockReason({ requiresClientApproval, clientApprovalStatus: CLIENT_APPROVAL_STATUS.NOT_SENT })) {
       throw new Error(`${label}: client approval required`);

@@ -217,9 +217,10 @@ describe("decision 47: job filters (p5)", () => {
   const PAMPANGA = "0305400000";
   const BALIWAG = "0301402000";
   const MALOLOS = "0301410000";
+  // decision 63: the API's place counts already include the jobs open to any location (here 2 listed + 1)
   const FACETS = {
-    provinces: [{ code: BULACAN, name: "Bulacan", count: 2 }],
-    cities: [{ code: BALIWAG, name: "City of Baliwag", count: 2 }],
+    provinces: [{ code: BULACAN, name: "Bulacan", count: 3 }],
+    cities: [{ code: BALIWAG, name: "City of Baliwag", count: 3 }],
     anyLocation: 1,
     total: 5,
     jobRoles: [{ jobRoleId: "r1", name: "Cashier", count: 2 }],
@@ -243,19 +244,57 @@ describe("decision 47: job filters (p5)", () => {
     api.list.mockImplementation(async () => ({ data: rows, meta: { total: rows.length, facets: FACETS } }));
   });
 
-  it("starts with the applicant's province: the request, the select, a chip, the city counts and the any-location line", async () => {
+  it("starts with the applicant's province: the request, the select, a chip, the city counts and the any-location note", async () => {
     renderAt("/applicant/jobs");
     await screen.findByRole("heading", { name: "Cashier" });
     expect(lastQuery().get("provinceCode")).toBe(BULACAN);
     expect(api.list).toHaveBeenCalledTimes(1); // waited for the profile: no unfiltered request first
     expect(screen.getByLabelText("Province")).toHaveValue(BULACAN);
-    expect(screen.getByRole("option", { name: "Bulacan (2)" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Bulacan (3)" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Pampanga (1)" })).toBeInTheDocument(); // decision 63: no row = anyLocation
     expect(within(screen.getByRole("list", { name: "Active filters" })).getByText("Bulacan")).toBeInTheDocument();
     expect(await screen.findByRole("checkbox", { name: /City of Baliwag/ })).toBeInTheDocument();
-    expect(screen.getByLabelText("2 vacancies")).toBeInTheDocument();
-    expect(screen.getByLabelText("0 vacancies")).toBeInTheDocument(); // Malolos: none listed
-    expect(screen.getByText("+ 1 vacancy open to any location")).toBeInTheDocument();
+    expect(screen.getByLabelText("3 vacancies")).toBeInTheDocument();
+    expect(screen.getByLabelText("1 vacancy")).toBeInTheDocument(); // Malolos lists none: only the any-location job (singular)
+    expect(screen.queryByLabelText("0 vacancies")).not.toBeInTheDocument();
+    expect(screen.getByText("Includes 1 open to any location")).toBeInTheDocument();
+    expect(screen.queryByText(/^\+ \d+ vacanc/)).not.toBeInTheDocument(); // the old "+ N …" line is gone
     expect(screen.getByRole("status")).toHaveTextContent("1 vacancy");
+  });
+
+  it("decision 63: the any-location note sits under Province and also shows with All provinces; none when N = 0", async () => {
+    renderAt("/applicant/jobs?province=any");
+    await screen.findByRole("heading", { name: "Cashier" });
+    expect(screen.getByLabelText("Province")).toHaveValue("");
+    expect(screen.queryByRole("group", { name: "City / Municipality" })).not.toBeInTheDocument();
+    const note = screen.getByText("Includes 1 open to any location");
+    expect(screen.getByLabelText("Province").parentElement).toContainElement(note);
+  });
+
+  it("decision 63: no any-location jobs → no note, and a place without a row shows no count", async () => {
+    api.list.mockImplementation(async () => ({ data: rows, meta: { total: rows.length, facets: { ...FACETS, anyLocation: 0 } } }));
+    renderAt("/applicant/jobs");
+    await screen.findByRole("checkbox", { name: /City of Baliwag/ });
+    expect(screen.queryByText(/open to any location/)).not.toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Pampanga" })).toBeInTheDocument();
+    expect(screen.getByLabelText("0 vacancies")).toBeInTheDocument(); // Malolos
+  });
+
+  it("decision 63: Employment type lists the five fixed types in order, with counts; an old value in the link is ignored", async () => {
+    renderAt("/applicant/jobs?type=Full%20time");
+    await screen.findByRole("heading", { name: "Cashier" });
+    const options = within(screen.getByLabelText("Employment type")).getAllByRole("option").map((o) => o.textContent);
+    expect(options).toEqual(["All types", "Full-time (4)", "Part-time", "Contractual", "Project-based", "Seasonal"]);
+    expect(screen.getByLabelText("Employment type")).toHaveValue("");
+    expect(lastQuery().get("employmentType")).toBeNull();
+    expect(within(screen.getByRole("list", { name: "Active filters" })).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Bulacan"]);
+  });
+
+  it("decision 63: a chosen type with no count still shows as chosen", async () => {
+    renderAt("/applicant/jobs?type=Seasonal");
+    await screen.findByRole("heading", { name: "Cashier" });
+    expect(lastQuery().get("employmentType")).toBe("Seasonal");
+    expect(screen.getByLabelText("Employment type")).toHaveValue("Seasonal");
   });
 
   it("cities, job role, employment type and sort change the request; chips remove them; Clear all shows every province", async () => {
@@ -469,6 +508,21 @@ describe("decision 47: job filters (p5)", () => {
       await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/^2 vacancies in City of Malolos, City of Baliwag and 1 more$/));
       expect(screen.getByRole("status")).not.toHaveTextContent(/Kabayan|ClayGo|Bulacan/);
       expect(document.body.textContent).not.toMatch(/Kabayan Mart|ClayGo/);
+    });
+
+    it("decision 63: with one city ticked, the count line and that city's count agree (both include any location)", async () => {
+      // the API: Baliwag lists 2 jobs, 1 more is open to any location → its count and the list total are both 3
+      api.list.mockImplementation(async (path) => {
+        const cityChosen = new URL(path, "http://x").searchParams.get("cityCodes") === BALIWAG;
+        const data = cityChosen ? [ROW, { ...ROW, vacancyId: "v2" }, { ...ROW, vacancyId: "v3" }] : rows;
+        return { data, meta: { total: data.length, facets: FACETS } };
+      });
+      const user = userEvent.setup();
+      renderAt("/applicant/jobs");
+      await user.click(await screen.findByRole("checkbox", { name: /City of Baliwag/ }));
+      await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/^3 vacancies in City of Baliwag$/));
+      const baliwag = screen.getByRole("checkbox", { name: /City of Baliwag/ }).closest("label");
+      expect(within(baliwag).getByLabelText("3 vacancies")).toBeInTheDocument();
     });
   });
 });

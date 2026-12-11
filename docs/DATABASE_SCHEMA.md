@@ -1067,7 +1067,7 @@ select (select count(*) from information_schema.tables
 ```
 - **Expected:** `1`, `2`, `true`, `0`.
 - **After a draft is saved with the city "City of Baliwag":**
-  - one row: `0301402000`, `City of Baliwag`, `0301400000`, `Bulacan`;
+  - one row: `0301403000`, `City of Baliwag`, `0301400000`, `Bulacan`;
   - an applicant whose `city_code` is another city gets `prescreen_failed` with "Your city or municipality is outside this job's area."
 
 **Verifying `20261206009000_v2_reapply_rules.sql`** (v2, decision 52; approved by the owner Dec 2, 2026).

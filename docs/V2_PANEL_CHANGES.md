@@ -353,7 +353,7 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
   - Pool matching (RANK-05), the rematch scan (RANK-04) and both offer accepts use the same RANK-01.
   - Algorithm docs and regenerated index / snippets updated.
 - **Applicant Job Vacancies (p5):**
-  - A **Filters** card: Province (with counts), City / Municipality (search + checkboxes with counts, "+ N open to any location"), Job role (51), Employment type.
+  - A **Filters** card: Province (with counts), City / Municipality (search + checkboxes with counts, "+ N open to any location"), Job role (51), Employment type. *(Decision 63, Dec 11, 2026: the counts are faceted (each applies every other active filter, incl. the title search, and leaves its own out; Province leaves out the cities too), so a count = the list total after that choice; place counts include the any-location jobs, and "+ N" became the note "Includes N open to any location" under Province; employment type = the fixed `EMPLOYMENT_TYPES`, exact. Diff `private-notes/63.diff`.)*
   - Active-filter chips with ×, **Clear all**, Sort (**Newest first** / Job title A–Z), "N vacancies". Filters live in the URL.
   - **Default = the applicant's province** (`province=any` = all provinces). Any-location jobs match every location filter (owner) and carry an "Any location" tag.
   - Owner addition: when the default province has no vacancies, the page says "No open vacancies in {province} right now." It shows "N vacancies in other provinces" when there are any, and a **Show all provinces** button.

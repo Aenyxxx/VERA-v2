@@ -69,7 +69,7 @@ beforeEach(() => {
     if (sql.includes('c.city_code as "code"')) return { rows: FACET_ROWS.cities };
     if (sql.includes('count(*)::int as "total"')) return { rows: [{ total: 5, anyLocation: 2 }] };
     if (sql.includes('r.job_role_id as "jobRoleId"')) return { rows: FACET_ROWS.jobRoles };
-    if (sql.includes('min(btrim(v.employment_type)) as "value"')) return { rows: FACET_ROWS.employmentTypes };
+    if (sql.includes('v.employment_type as "value"')) return { rows: FACET_ROWS.employmentTypes };
     if (sql.includes("where v.job_vacancy_id = $1")) return { rows: detailRows };
     return { rows: [] };
   });
@@ -80,6 +80,7 @@ const COMPANY_KEY = /company/i;
 const PROHIBITED = ["minAge", "maxAge", "genderRequirement"];
 // decision 52: the RANK-06 fragment takes the scope → statuses map (one jsonb parameter) instead of the failed list
 const FAILED = JSON.stringify((await import("@vera/shared")).REAPPLY_SCOPE_STATUSES);
+const { EMPLOYMENT_TYPES } = await import("@vera/shared"); // decision 63
 
 // Rule 4: the select list has no company column and the company table is never read. job_vacancy.company_id
 // appears only inside the RANK-06 reapply filter (compared, never returned; decision 52 also compares the early
@@ -120,10 +121,12 @@ describe("GET /api/applicant/vacancies", () => {
     expect(list.sql).toMatch(/not exists \( select 1 from public\.application fa .* fv\.company_id = v\.company_id/);
     expect(list.params.slice(2, 4)).toEqual([USER_ID, FAILED]);
     expect(count.params.slice(2, 4)).toEqual([USER_ID, FAILED]);
-    // the counts too: never a vacancy the applicant may not see
-    for (const q of queries.filter((x) => x.sql.includes("join public.job_vacancy_city c") || x.sql.includes('as "total"'))) {
+    // the counts too (decision 63: the same filter, the same positions): never a vacancy the applicant may not see
+    const counts = queries.filter((x) => x !== list && x !== count);
+    expect(counts).toHaveLength(4); // provinces, totals, roles, types (no province → no cities)
+    for (const q of counts) {
       expect(q.sql).toMatch(/fv\.company_id = v\.company_id/);
-      expect(q.params.slice(1, 3)).toEqual([USER_ID, FAILED]);
+      expect(q.params.slice(2, 4)).toEqual([USER_ID, FAILED]);
     }
   });
 });
@@ -134,18 +137,19 @@ describe("decision 47: job list filters, sort and counts (p5)", () => {
 
   it("province, cities, job role and employment type go to the list and the count as parameters", async () => {
     const res = await get(
-      `/api/applicant/vacancies?provinceCode=${BULACAN}&cityCodes=${BALIWAG},${MALOLOS}&jobRoleId=${ROLE_ID}&employmentType=full-time`,
+      `/api/applicant/vacancies?provinceCode=${BULACAN}&cityCodes=${BALIWAG},${MALOLOS}&jobRoleId=${ROLE_ID}&employmentType=Full-time`,
     );
     expect(res.status).toBe(200);
     for (const q of [list(), count()]) {
-      expect(q.params.slice(4, 8)).toEqual([BULACAN, [BALIWAG, MALOLOS], ROLE_ID, "full-time"]);
+      expect(q.params.slice(4, 8)).toEqual([BULACAN, [BALIWAG, MALOLOS], ROLE_ID, "Full-time"]);
     }
     expect(list().params.slice(8)).toEqual([20, 0]);
     const sql = list().sql;
     expect(sql).toContain("c.province_code = $5::text");
     expect(sql).toContain("c.city_code = any($6::text[])");
     expect(sql).toContain("v.job_role_id = $7::uuid");
-    expect(sql).toContain("lower(btrim(v.employment_type)) = lower(btrim($8::text))");
+    expect(sql).toContain("($8::text is null or v.employment_type = $8::text)"); // decision 63: exact
+    expect(sql).not.toMatch(/lower\(btrim/);
   });
 
   it("a vacancy with no cities (any location) matches every location filter", async () => {
@@ -164,12 +168,23 @@ describe("decision 47: job list filters, sort and counts (p5)", () => {
     expect((await get("/api/applicant/vacancies?provinceCode=bulacan")).status).toBe(400);
   });
 
-  it("meta.facets: province and city counts (cities of the chosen province only), any location, total, roles, types", async () => {
+  it("meta.facets: province and city counts include any location (cities of the chosen province only), total, roles, types", async () => {
     const res = await get(`/api/applicant/vacancies?provinceCode=${BULACAN}`);
-    expect(res.body.meta.facets).toEqual({ ...FACET_ROWS, anyLocation: 2, total: 5 });
+    // decision 63: a place's count = the vacancies listing it + those open to any location (2)
+    expect(res.body.meta.facets).toEqual({
+      provinces: [{ code: BULACAN, name: "Bulacan", count: 5 }],
+      cities: [
+        { code: BALIWAG, name: "City of Baliwag", count: 4 },
+        { code: MALOLOS, name: "City of Malolos", count: 3 },
+      ],
+      anyLocation: 2,
+      total: 5,
+      jobRoles: FACET_ROWS.jobRoles,
+      employmentTypes: FACET_ROWS.employmentTypes,
+    });
     const cities = queries.find((q) => q.sql.includes('c.city_code as "code"'));
-    expect(cities.params).toEqual(["open", USER_ID, FAILED, BULACAN]);
-    expect(cities.sql).toContain("c.province_code = $4::text");
+    expect(cities.params).toEqual(["open", null, USER_ID, FAILED, BULACAN, null, null, null]);
+    expect(cities.sql).toContain("c.province_code = $5::text");
 
     queries = [];
     const all = await get("/api/applicant/vacancies");
@@ -177,11 +192,136 @@ describe("decision 47: job list filters, sort and counts (p5)", () => {
     expect(queries.some((q) => q.sql.includes('c.city_code as "code"'))).toBe(false);
   });
 
-  it("the counts ignore the other filters (they count every vacancy the applicant may see)", async () => {
-    await get(`/api/applicant/vacancies?search=cash&jobRoleId=${ROLE_ID}&employmentType=Full-time`);
-    const facetQueries = queries.filter((q) => !q.sql.includes("left(v.job_description, 200)") && !q.sql.includes("count(*)::int as total"));
-    expect(facetQueries).toHaveLength(4); // provinces, totals, roles, types (no province → no cities)
-    for (const q of facetQueries) expect(q.params).toEqual(["open", USER_ID, FAILED]);
+  it("employment type: only the fixed list, exact (decision 63); anything else is refused; empty = no filter", async () => {
+    for (const bad of ["full-time", "Full time", "Probationary"]) {
+      const res = await get(`/api/applicant/vacancies?employmentType=${encodeURIComponent(bad)}`);
+      expect(res.status).toBe(400);
+      expect(JSON.stringify(res.body)).toContain("Unknown employment type");
+    }
+    expect((await get("/api/applicant/vacancies?employmentType=")).status).toBe(200);
+    expect(count().params[7]).toBeNull();
+    for (const type of EMPLOYMENT_TYPES) expect((await get(`/api/applicant/vacancies?employmentType=${type}`)).status).toBe(200);
+  });
+});
+
+// Decision 63: the list, its total and every count use ONE filter. Each count applies every other active filter and
+// leaves its own out, so a count = the list total after that choice. The api tests have no database (pool.query is
+// mocked), so "count = list total" is shown by construction: the same WHERE text, and the count's parameters are the
+// parameters the list gets once that value is chosen.
+describe("decision 63: faceted counts = the list total for that selection", () => {
+  const PAMPANGA = "0305400000";
+  const OTHER_ROLE = "44444444-4444-4444-8444-444444444442";
+  const FULL = { search: "cash", provinceCode: BULACAN, cityCodes: [BALIWAG, MALOLOS], jobRoleId: ROLE_ID, employmentType: "Full-time" };
+  const SQL = {
+    list: "left(v.job_description, 200)",
+    total: "count(*)::int as total",
+    provinces: 'c.province_code as "code"',
+    cities: 'c.city_code as "code"',
+    totals: 'count(*)::int as "total"',
+    jobRoles: 'r.job_role_id as "jobRoleId"',
+    employmentTypes: 'v.employment_type as "value"',
+  };
+  const find = (name) => queries.find((q) => q.sql.includes(SQL[name]));
+  const url = (filters) => {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(filters)) {
+      if (Array.isArray(value) ? value.length > 0 : value) query.set(key, Array.isArray(value) ? value.join(",") : value);
+    }
+    return `/api/applicant/vacancies?${query}`;
+  };
+  // the one filter = everything after "where" in the list total
+  const filterText = () => find("total").sql.slice(find("total").sql.indexOf(" where ") + " where ".length);
+  // the list parameters ($1–$8) for these filters, as the list and its total receive them
+  async function listParamsFor(filters) {
+    queries = [];
+    expect((await get(url(filters))).status).toBe(200);
+    const text = filterText();
+    expect(find("list").sql).toContain(`where ${text} order by`);
+    return { params: find("total").params, text };
+  }
+
+  it("the list, its total and all five counts share the same filter text, parameters $1–$8 in the same places", async () => {
+    const { params, text } = await listParamsFor(FULL);
+    expect(params).toEqual(["open", "%cash%", USER_ID, FAILED, BULACAN, [BALIWAG, MALOLOS], ROLE_ID, "Full-time"]);
+    expect(text).toMatch(/^v\.status = \$1 and not exists \(/); // visibility first: open, not blocked (RANK-06)
+    for (const name of ["provinces", "cities", "totals", "jobRoles", "employmentTypes"]) {
+      const q = find(name);
+      expect(q.sql).toContain(text);
+      expect(q.params.slice(0, 4)).toEqual(["open", "%cash%", USER_ID, FAILED]);
+    }
+    expect(queries).toHaveLength(7);
+  });
+
+  it("province: leaves out province and cities (choosing a province clears the cities); = the list for that province", async () => {
+    const { text } = await listParamsFor(FULL);
+    const facet = find("provinces");
+    expect(facet.sql).toContain(`where ${text} group by c.province_code`);
+    expect(facet.params).toEqual(["open", "%cash%", USER_ID, FAILED, null, null, ROLE_ID, "Full-time"]);
+    expect(find("totals").params).toEqual(facet.params); // anyLocation and "All provinces" too
+
+    const chosen = await listParamsFor({ ...FULL, provinceCode: PAMPANGA, cityCodes: [] });
+    expect(chosen.text).toBe(text);
+    expect(chosen.params).toEqual(facet.params.with(4, PAMPANGA));
+  });
+
+  it("city: leaves out the cities only (the province stays); = the list for that city", async () => {
+    const { text } = await listParamsFor(FULL);
+    const facet = find("cities");
+    expect(facet.sql).toContain(`where ${text} and c.province_code = $5::text group by c.city_code`);
+    expect(facet.params).toEqual(["open", "%cash%", USER_ID, FAILED, BULACAN, null, ROLE_ID, "Full-time"]);
+
+    const chosen = await listParamsFor({ ...FULL, cityCodes: [MALOLOS] });
+    expect(chosen.text).toBe(text);
+    expect(chosen.params).toEqual(facet.params.with(5, [MALOLOS]));
+  });
+
+  it("job role: leaves out the job role; = the list for that role; the chosen role stays listed even at 0", async () => {
+    const { text } = await listParamsFor(FULL);
+    const facet = find("jobRoles");
+    expect(facet.sql).toContain(`with matched as (select v.job_role_id from public.job_vacancy v where ${text})`);
+    expect(facet.sql).toContain("left join matched m on m.job_role_id = r.job_role_id");
+    expect(facet.sql).toContain("where m.job_role_id is not null or r.job_role_id = $9::uuid");
+    expect(facet.params).toEqual(["open", "%cash%", USER_ID, FAILED, BULACAN, [BALIWAG, MALOLOS], null, "Full-time", ROLE_ID]);
+
+    const chosen = await listParamsFor({ ...FULL, jobRoleId: OTHER_ROLE });
+    expect(chosen.text).toBe(text);
+    expect(chosen.params).toEqual(facet.params.slice(0, 8).with(6, OTHER_ROLE));
+
+    // no role chosen: $9 is null, so only roles with vacancies are listed
+    await listParamsFor({ ...FULL, jobRoleId: "" });
+    expect(find("jobRoles").params[8]).toBeNull();
+  });
+
+  it("employment type: leaves out the type; = the list for that type; only the fixed list, in its order", async () => {
+    const { text } = await listParamsFor(FULL);
+    const facet = find("employmentTypes");
+    expect(facet.sql).toContain(`where ${text} and v.employment_type = any($9::text[]) group by v.employment_type`);
+    expect(facet.sql).toContain("order by array_position($9::text[], v.employment_type)");
+    expect(facet.params).toEqual(["open", "%cash%", USER_ID, FAILED, BULACAN, [BALIWAG, MALOLOS], ROLE_ID, null, [...EMPLOYMENT_TYPES]]);
+
+    const chosen = await listParamsFor({ ...FULL, employmentType: "Seasonal" });
+    expect(chosen.text).toBe(text);
+    expect(chosen.params).toEqual(facet.params.slice(0, 8).with(7, "Seasonal"));
+  });
+
+  it("place counts add the vacancies open to any location (counted once; a place without a row = anyLocation)", async () => {
+    const res = await get(url(FULL));
+    const { facets } = res.body.meta;
+    expect(facets.anyLocation).toBe(2);
+    expect(facets.provinces.map((p) => p.count)).toEqual([3 + 2]);
+    expect(facets.cities.map((c) => c.count)).toEqual([2 + 2, 1 + 2]);
+    expect(facets.jobRoles).toEqual(FACET_ROWS.jobRoles); // no any-location addition outside places
+    expect(facets.employmentTypes).toEqual(FACET_ROWS.employmentTypes);
+    const totals = find("totals");
+    expect(totals.sql).toContain(`(count(*) filter (where not exists (select 1 from public.job_vacancy_city c where c.job_vacancy_id = v.job_vacancy_id)))::int as "anyLocation"`);
+  });
+
+  it("rule 4: with every filter on, no query reads the company and the response has no company field", async () => {
+    const res = await get(url(FULL));
+    expect(res.status).toBe(200);
+    expect(queries).toHaveLength(7);
+    for (const { sql } of queries) expectNoCompanyData(sql);
+    expect(JSON.stringify(res.body)).not.toMatch(COMPANY_KEY);
   });
 
   it("never exposes the company in the rows, the counts or any query", async () => {
