@@ -398,7 +398,7 @@ export const supabase = createClient(import.meta.env.VITE_SUPABASE_URL, import.m
 - HR creation (admin): `supabaseAdmin.auth.admin.createUser({ email, password, email_confirm: true, app_metadata: { vera_role: 'hr' }, user_metadata: { full_name } })`.
 - Seed accounts: `pnpm --filter api seed:admin` runs `scripts/seed-admin.js` and creates or updates the admin (`ADMIN_EMAIL` / `ADMIN_PASSWORD` / `ADMIN_FULL_NAME`, `vera_role: 'admin'`) and one HR account (`HR_EMAIL` / `HR_PASSWORD` / `HR_FULL_NAME`, `vera_role: 'hr'`). Idempotent: an existing auth user gets its role and name fixed (password unchanged) and its `user_account` row upserted. Sprint replacement for the User Management UI.
 - `authenticate` responses: no/invalid token or no `user_account` → `401 UNAUTHENTICATED`; `account_status = inactive` → `403 FORBIDDEN`.
-- Rate limit: 20 req/min per IP on `/api/applicant/resume/parse` and `/api/applicant/applications`.
+- Rate limit: 20 req/min per IP on `/api/applicant/resume/parse` and `/api/applicant/applications` (and 10/min on the Google callback, §6.3). *(Dec 11, 2026, item T: `app.set("trust proxy", "loopback")` in `src/app.js`. Through the tunnel (Cloudflare → cloudflared → vite's `/api` proxy → the API) the "IP" is the visitor address Cloudflare appends to `X-Forwarded-For`, so each tester has their own limit; only loopback hops are trusted, so a browser's own header cannot choose the key. Without a tunnel (no header) the key is the loopback address, as before.)*
 
 ---
 

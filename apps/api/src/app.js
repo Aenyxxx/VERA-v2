@@ -11,6 +11,13 @@ import { routes } from "./routes.js";
 
 export const app = express();
 
+// Through the tunnel (Cloudflare → cloudflared → vite's /api proxy → here) every request comes from a loopback hop,
+// with the visitor's address appended to X-Forwarded-For by Cloudflare. Trusting ONLY loopback hops makes req.ip that
+// address: one rate-limit key per visitor, the real IP in consent_record, and a header the browser sends itself cannot
+// choose the key (the walk stops at the rightmost untrusted address). Never `true` (anyone could pick their key).
+export const TRUST_PROXY = "loopback";
+app.set("trust proxy", TRUST_PROXY);
+
 app.use(helmet());
 app.use(cors({ origin: env.WEB_ORIGIN, credentials: true }));
 app.use(express.json({ limit: "1mb" }));
