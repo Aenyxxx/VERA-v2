@@ -419,6 +419,7 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 ### 49 — Confirmation dialog on every submission; declaration on profile save (p3, p5)
 
 **Status: Part A built (Dec 2, 2026); Part B built (Dec 2, 2026).**
+- *(Item 72, Dec 12, 2026, post-team-test revisions; web only, no API change: the vacancy form (new + draft), the company form, the email template editor, the footer dialog and applicant Setup keep an unsaved draft in sessionStorage per user and record and offer it with **Restore draft?** (Restore / Discard). Restore only fills the fields: every confirm and the declaration above still ask before anything is saved, and the server checks the save as before. Cleared on a successful save, on Discard and on every sign-out path. FINAL_DESIGN_DECISIONS row 72.)*
 - **Part B:**
   - Profile confirm, profile save and apply send `declarationAccepted: true`.
   - Without it the API answers **400** ("Confirm the declaration first."), nothing written.

@@ -12,6 +12,7 @@ vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 const { api } = await import("@/lib/apiClient");
 const { VacancyForm } = await import("./VacancyForm");
+const { startValues } = await import("./schemas");
 
 // Decision 50 Part A: the skills bank the picker shows (active skills, ordered by category then name).
 const BANK = [
@@ -1024,5 +1025,105 @@ describe("decision 67: employment type and job role", () => {
     renderForm({ mode: "draft", vacancy: saved(null) });
     expect(screen.getByLabelText("Employment type")).toHaveValue("");
     expect(screen.queryByText(/Saved as/)).not.toBeInTheDocument();
+  });
+});
+
+// Item 72: the form hands its draft to the page (VacancyEdit stores it) and fills a restored draft.
+describe("item 72: form draft", () => {
+  const restoredValues = () => ({
+    ...startValues(DEFAULTS, null),
+    companyId: "co-1",
+    jobRoleId: "r1",
+    jobTitle: "Cashier (draft)",
+    employmentType: "Full-time",
+    jobDescription: "Handles payments.",
+    keyResponsibilities: "Process payments",
+    skillIds: ["s9"],
+    slotsNeeded: "2",
+    applicationCap: "50",
+    endorsementCount: "2",
+    passingScore: "75",
+    weights: { A: "30", B: "30", C: "40" },
+  });
+
+  it("every change hands a getter: the values, the chosen skills with names and the template id", async () => {
+    const onDraftChange = vi.fn();
+    const { user, onSubmit } = renderForm({ onDraftChange, createdFromTemplateId: "t1" });
+    await set(user, "Job title", "Cashier");
+    await user.click(await screen.findByRole("button", { name: "Cash handling" }));
+
+    await waitFor(() => expect(onDraftChange.mock.lastCall[0]().skills).toEqual([{ skillId: "s1", name: "Cash handling" }]));
+    const data = onDraftChange.mock.lastCall[0]();
+    expect(data.values).toMatchObject({ jobTitle: "Cashier", skillIds: ["s1"], applicationCap: "8", slotsNeeded: "1" });
+    expect(data.createdFromTemplateId).toBe("t1");
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("back to the start values → the getter gives null (the draft is removed)", async () => {
+    const onDraftChange = vi.fn();
+    const { user } = renderForm({ onDraftChange });
+    await set(user, "Job title", "Cashier");
+    expect(onDraftChange.mock.lastCall[0]()).not.toBeNull();
+    await set(user, "Job title", "");
+    expect(onDraftChange.mock.lastCall[0]()).toBeNull();
+  });
+
+  it("a draft vacancy: null when the fields equal the saved vacancy again", async () => {
+    const onDraftChange = vi.fn();
+    const vacancy = {
+      companyId: "co-1", jobRoleId: "r1", jobRoleName: "Cashier", jobTitle: "Cashier", jobDescription: "x", keyResponsibilities: "x",
+      employmentType: "Full-time", skillsLinked: true, skills: [{ skillId: "s1", name: "Cash handling", isActive: true }],
+      experienceRequirement: null, minAge: null, maxAge: null, genderRequirement: "any", minEducationLevel: null, minHeightCm: null,
+      slotsNeeded: 2, applicationCap: 16, endorsementCount: 3, matchingThreshold: 40, passingScore: 75, sectionWeights: [],
+    };
+    const { user } = renderForm({ mode: "draft", vacancy, onDraftChange });
+    await set(user, "Job title", "Senior cashier");
+    expect(onDraftChange.mock.lastCall[0]().values.jobTitle).toBe("Senior cashier");
+    await set(user, "Job title", "Cashier");
+    expect(onDraftChange.mock.lastCall[0]()).toBeNull();
+  });
+
+  it("restored: fills the fields and the stored skill names; nothing is sent", async () => {
+    const restored = { values: restoredValues(), skills: [{ skillId: "s9", name: "Barcode scanning", isActive: true }] };
+    const { onSubmit } = renderForm({ restored });
+
+    await waitFor(() => expect(screen.getByLabelText("Job title")).toHaveValue("Cashier (draft)"));
+    expect(screen.getByLabelText("Company")).toHaveValue("co-1");
+    expect(screen.getByLabelText("Application cap")).toHaveValue(50);
+    expect(within(screen.getByRole("list", { name: "Chosen skills" })).getByText("Barcode scanning")).toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "Total 100%" })).toBeInTheDocument();
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("restored: the cap and endorsement count keep the restored numbers when the slots change (they are changed fields)", async () => {
+    const { user } = renderForm({ restored: { values: restoredValues(), skills: [] } });
+    await waitFor(() => expect(screen.getByLabelText("Application cap")).toHaveValue(50));
+    await set(user, "Slots needed", "3");
+    expect(screen.getByLabelText("Application cap")).toHaveValue(50);
+    expect(screen.getByLabelText("Endorsement count")).toHaveValue(2);
+  });
+
+  it("without a restore the cap still follows the slots (unchanged)", async () => {
+    const { user } = renderForm({ onDraftChange: vi.fn() });
+    await set(user, "Slots needed", "3");
+    expect(screen.getByLabelText("Application cap")).toHaveValue(24);
+    expect(screen.getByLabelText("Endorsement count")).toHaveValue(3);
+  });
+
+  it("restored: Save and publish still asks first; Cancel sends nothing", async () => {
+    const restored = { values: restoredValues(), skills: [{ skillId: "s9", name: "Barcode scanning", isActive: true }] };
+    const { user, onSubmit } = renderForm({ restored });
+    await waitFor(() => expect(screen.getByLabelText("Job title")).toHaveValue("Cashier (draft)"));
+
+    await user.click(screen.getByRole("button", { name: "Save and publish" }));
+    const dialog = await screen.findByRole("dialog", { name: "Publish Cashier (draft)?" });
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Save and publish" }));
+    await confirmIn(user, "Publish Cashier (draft)?", "Save and publish");
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ jobTitle: "Cashier (draft)", skillIds: ["s9"], applicationCap: 50 });
+    expect(onSubmit.mock.calls[0][1]).toEqual({ publish: true, sendForApproval: false });
   });
 });

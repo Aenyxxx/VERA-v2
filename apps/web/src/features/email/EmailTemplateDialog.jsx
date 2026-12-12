@@ -1,9 +1,10 @@
 import { DEFAULT_EMAIL_TEMPLATE, EMAIL_PLACEHOLDERS, emailTemplateErrors } from "@vera/shared";
 import { RotateCcw, Save } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
+import { DraftBanner } from "@/components/shared/DraftBanner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -11,6 +12,8 @@ import { Label } from "@/components/ui/label";
 import { SheetContent } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import { useDebounce } from "@/hooks/useDebounce";
+import { useFormDraft } from "@/hooks/useFormDraft";
+import { DRAFT_FORMS } from "@/lib/formDrafts";
 import { PHONE_QUERY, useMediaQuery } from "@/lib/useMediaQuery";
 
 import { useEmailPreview, useResetEmailTemplate, useSaveEmailTemplate } from "./api";
@@ -45,6 +48,13 @@ export function EmailTemplateDialog({ template, onClose }) {
   const errors = emailTemplateErrors(draft);
   // the API saves trimmed text, so spaces alone are not a change
   const changed = draft.subject.trim() !== template.subject || draft.body.trim() !== template.body;
+
+  // Item 72: the unsaved text is kept in this tab (Cancel keeps it); Restore fills the fields, Save still asks first.
+  const kept = useFormDraft(DRAFT_FORMS.emailTemplate, template.templateKey);
+  const keep = kept.save;
+  useEffect(() => {
+    keep(() => (changed ? { subject: draft.subject, body: draft.body } : null));
+  }, [keep, draft, changed]);
   const atDefault = template.subject === DEFAULT_EMAIL_TEMPLATE.subject && template.body === DEFAULT_EMAIL_TEMPLATE.body;
 
   const shown = useDebounce(draft, PREVIEW_DELAY_MS);
@@ -79,6 +89,7 @@ export function EmailTemplateDialog({ template, onClose }) {
         { templateKey: template.templateKey, ...draft },
         {
           onSuccess: (result) => {
+            kept.clear(); // item 72
             if (result?.changed === false) toast.info("No changes to save.");
             else toast.success("Email template saved");
             onClose();
@@ -88,6 +99,7 @@ export function EmailTemplateDialog({ template, onClose }) {
     } else {
       reset.mutate(template.templateKey, {
         onSuccess: () => {
+          kept.clear(); // item 72
           toast.success("Email template restored to the default text");
           onClose();
         },
@@ -106,6 +118,16 @@ export function EmailTemplateDialog({ template, onClose }) {
           {" {first_name}"} the applicant&apos;s first name, {"{link}"} the link to VERA.
         </DialogDescription>
       </DialogHeader>
+
+      {kept.saved && (
+        <DraftBanner
+          onRestore={() => {
+            const data = kept.restore();
+            if (typeof data.subject === "string" && typeof data.body === "string") setDraft({ subject: data.subject, body: data.body });
+          }}
+          onDiscard={kept.discard}
+        />
+      )}
 
       {!template.isActive && (
         <p className="rounded-md bg-warning-soft px-3 py-2 text-body-sm text-warning">

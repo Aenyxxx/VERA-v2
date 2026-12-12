@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 
+import { DraftBanner } from "@/components/shared/DraftBanner";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Button } from "@/components/ui/button";
@@ -21,7 +22,9 @@ import {
 } from "@/features/vacancies/api";
 import { NewVacancyStart } from "@/features/vacancies/NewVacancyStart";
 import { VacancyForm } from "@/features/vacancies/VacancyForm";
+import { useFormDraft } from "@/hooks/useFormDraft";
 import { api, ApiError } from "@/lib/apiClient";
+import { DRAFT_FORMS } from "@/lib/formDrafts";
 
 // The send-for-approval 409 when the company has no active client account (vacancies.service.js sendForApproval;
 // the text is pinned by apps/api/tests/vacancies-approval.test.js). Decision 68 links it to Add client account.
@@ -43,6 +46,9 @@ export default function VacancyEdit() {
   const create = useCreateVacancy();
   const update = useUpdateVacancy(id);
   const [chosen, setChosen] = useState(null); // new vacancy: { start, createdFromTemplateId } once step 1 is done
+  // Item 72: the unsaved form (new or draft) is kept in this tab; Restore fills the form, the save still asks as before.
+  const draft = useFormDraft(DRAFT_FORMS.vacancy, id ?? "new");
+  const [restored, setRestored] = useState(null);
 
   const queries = [defaults, competencies, companies, jobRoles, ...(id ? [vacancy] : [])];
   const failed = queries.find((q) => q.isError);
@@ -76,10 +82,27 @@ export default function VacancyEdit() {
     );
   }
 
-  if (mode === "new" && !chosen) return <NewVacancyStart jobRoles={jobRoles.data} onStart={setChosen} />;
+  const drafting = mode === "new" || mode === "draft"; // a published vacancy keeps no draft (owner, item 72)
+
+  function restoreDraft() {
+    const data = draft.restore();
+    setRestored(data);
+    if (mode === "new") setChosen({ start: null, createdFromTemplateId: data.createdFromTemplateId ?? null });
+  }
+  const banner = drafting && draft.saved && <DraftBanner className="mb-6" onRestore={restoreDraft} onDiscard={draft.discard} />;
+
+  if (mode === "new" && !chosen) {
+    return (
+      <>
+        {banner}
+        <NewVacancyStart jobRoles={jobRoles.data} onStart={setChosen} />
+      </>
+    );
+  }
 
   async function submit(payload, { publish, sendForApproval }) {
     const saved = id ? await update.mutateAsync(payload) : await create.mutateAsync(payload);
+    draft.clear(); // item 72: saved on the server (also when the publish or send below fails)
     const detailPath = `/admin/vacancies/${saved.vacancyId}`;
     if (sendForApproval) {
       // Decision 68: the draft is saved first (its own request, as publish), then sent. If the send fails the draft stays
@@ -119,14 +142,24 @@ export default function VacancyEdit() {
         description={id ? vacancy.data.companyName : undefined}
         actions={
           mode === "new" && (
-            <Button variant="ghost" onClick={() => setChosen(null)}>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setChosen(null);
+                setRestored(null);
+              }}
+            >
               <ArrowLeft aria-hidden="true" />
               Back to templates
             </Button>
           )
         }
       />
+      {banner}
       <VacancyForm
+        key={restored ? "restored" : "saved"}
+        restored={restored}
+        onDraftChange={drafting ? draft.save : undefined}
         mode={mode}
         vacancy={vacancy.data}
         defaults={defaults.data}

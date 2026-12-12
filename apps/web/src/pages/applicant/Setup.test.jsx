@@ -1,6 +1,6 @@
 // First-time setup: upload → pre-filled card (TC-12) → confirm (TC-13).
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -26,6 +26,9 @@ const { DECLARATION_AGREE } = await import("@/components/shared/DeclarationDialo
 const { preparePhoto } = await import("@/features/profile/photo");
 const { toast } = await import("sonner");
 const { PHOTO_ERRORS } = await import("@vera/shared");
+const { AuthContext } = await import("@/hooks/authContext");
+const { DRAFT_FORMS, draftKey, readDraft, writeDraft } = await import("@/lib/formDrafts");
+const { RESUME_NOT_FOUND, SETUP_DRAFT_TEXT } = await import("./Setup");
 
 const PREPARED = { blob: new Blob(["jpg"], { type: "image/jpeg" }), previewUrl: "blob:photo-preview" };
 const photoFile = (bytes = 200, type = "image/png") => new File([new Uint8Array(bytes)], "me.png", { type });
@@ -54,7 +57,8 @@ const PARSED = {
   yearsExperience: 0,
 };
 
-function renderSetup() {
+// Item 72: `userId` provides the signed-in session the draft is keyed by; without it the page keeps no draft.
+function renderSetup({ userId } = {}) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const router = createMemoryRouter(
     [
@@ -63,11 +67,12 @@ function renderSetup() {
     ],
     { initialEntries: ["/applicant/setup"] },
   );
-  render(
+  const page = (
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  render(userId ? <AuthContext.Provider value={{ session: { user: { id: userId } }, loading: false }}>{page}</AuthContext.Provider> : page);
   return { router, queryClient };
 }
 
@@ -643,5 +648,191 @@ describe("decision 44: the skills as chips on the review step", () => {
     await screen.findByLabelText("First name");
     expect(screen.queryByRole("list", { name: "Skills" })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Add a skill")).not.toBeInTheDocument();
+  });
+});
+
+// Item 72: the parse answer and the review are kept in this tab (sessionStorage), so a reload returns to the step the
+// applicant was on. Restoring sends nothing; only Confirm saves (rule 5). The photo and the file are never kept.
+describe("item 72: Setup draft", () => {
+  const KEY = draftKey("u1", DRAFT_FORMS.setup, "profile");
+  const STORED = { parsed: PARSED, checked: false, skills: null, jobs: null, profile: null };
+  const banner = () => screen.queryByRole("region", { name: "Restore draft?" });
+  /** A reload: the page is gone, the tab's sessionStorage stays. */
+  function reload() {
+    cleanup();
+    return renderSetup({ userId: "u1" });
+  }
+  async function confirmWithDeclaration(user) {
+    await user.click(screen.getByRole("button", { name: "Confirm profile" }));
+    const declaration = await screen.findByRole("dialog", { name: "Declaration" });
+    await user.click(within(declaration).getByRole("checkbox", { name: DECLARATION_AGREE }));
+    await user.click(within(declaration).getByRole("button", { name: "Confirm and save" }));
+  }
+
+  beforeEach(() => {
+    sessionStorage.clear();
+    localStorage.clear();
+    vi.clearAllMocks();
+    api.get.mockImplementation(
+      async (path) => geoResponse(path) ?? { userId: "u1", email: "juan@vera.test", role: "applicant", hasProfile: false },
+    );
+  });
+
+  it("after the parse the answer and the edits are stored; after a reload Restore returns to the review; Confirm still asks and then clears it", async () => {
+    api.post.mockResolvedValueOnce(PARSED);
+    const user = userEvent.setup();
+    renderSetup({ userId: "u1" });
+    await user.upload(screen.getByLabelText("Choose your resume file"), resumePdf());
+    const firstName = await screen.findByLabelText("First name");
+    await waitFor(() => expect(readDraft(KEY)).toMatchObject({ parsed: PARSED, checked: false, skills: null, jobs: null }));
+    await user.clear(firstName);
+    await user.type(firstName, "Juan");
+    await waitFor(() => expect(readDraft(KEY).profile).toMatchObject({ firstName: "Juan", lastName: "DELA CRUZ" }));
+    expect(JSON.stringify(readDraft(KEY))).not.toContain("blob:"); // no photo, no file
+
+    reload();
+    expect(banner()).toHaveTextContent(SETUP_DRAFT_TEXT);
+    expect(screen.getByLabelText("Choose your resume file")).toBeInTheDocument(); // never restored by itself
+    await user.click(within(banner()).getByRole("button", { name: "Restore" }));
+    expect(await screen.findByLabelText("First name")).toHaveValue("Juan");
+    expect(screen.getByLabelText("Last name")).toHaveValue("DELA CRUZ");
+    expect(screen.getByText(/no dates found in experience/)).toBeInTheDocument();
+    expect(screen.getByText("JD")).toBeInTheDocument(); // the photo is not kept: initials again
+    expect(banner()).not.toBeInTheDocument();
+    expect(api.post).toHaveBeenCalledTimes(1); // the first parse only: restoring sends nothing
+
+    api.post.mockResolvedValueOnce({ applicantId: "a1" });
+    await completeAddress(user);
+    await user.click(screen.getByRole("button", { name: "Confirm profile" }));
+    const declaration = await screen.findByRole("dialog", { name: "Declaration" }); // decision 49 still asks
+    expect(api.post).toHaveBeenCalledTimes(1);
+    await user.click(within(declaration).getByRole("checkbox", { name: DECLARATION_AGREE }));
+    await user.click(within(declaration).getByRole("button", { name: "Confirm and save" }));
+    await waitFor(() => expect(api.post).toHaveBeenLastCalledWith("/applicant/profile/confirm", expect.objectContaining({ firstName: "Juan", declarationAccepted: true })));
+    await waitFor(() => expect(sessionStorage.getItem(KEY)).toBeNull());
+    expect(api.put).not.toHaveBeenCalled(); // no photo upload
+  });
+
+  it("a reload on the Capture check returns to the Capture check", async () => {
+    const capture = {
+      fileName: "resume-photo.png", fileSizeBytes: 300_000, mimeType: "image/png", source: "ocr", pageCount: 1, text: "JUAN DELA CRUZ",
+      ocr: { meanConfidence: 74, lowConfidenceWords: [] }, found: { personalInfo: true, education: true, experience: true, skills: false },
+    };
+    writeDraft(KEY, { ...STORED, parsed: { ...PARSED, capture } });
+    const user = userEvent.setup();
+    renderSetup({ userId: "u1" });
+    await user.click(within(banner()).getByRole("button", { name: "Restore" }));
+    expect(await screen.findByRole("heading", { name: "Check your file" })).toBeInTheDocument();
+    expect(screen.getByText("resume-photo.png")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Review extracted details" }));
+    expect(await screen.findByLabelText("First name")).toHaveValue("JUAN");
+    await waitFor(() => expect(readDraft(KEY).checked).toBe(true));
+  });
+
+  it("the reviewed skills and jobs come back with it and go with Confirm", async () => {
+    const read = [{ jobTitle: "Cashier", employer: "Test Store", startMonth: "2022-01", endMonth: "2023-06", reasonForLeaving: null, reasonDetail: null, duties: null }];
+    const reviewed = [{ ...read[0], jobTitle: "Senior cashier" }];
+    writeDraft(KEY, { ...STORED, parsed: { ...PARSED, skills: ["Cash handling"], jobs: read }, skills: ["Cash handling", "Inventory"], jobs: reviewed });
+    const user = userEvent.setup();
+    renderSetup({ userId: "u1" });
+    await user.click(within(banner()).getByRole("button", { name: "Restore" }));
+    await screen.findByLabelText("First name");
+    expect(within(screen.getByRole("list", { name: "Skills" })).getByText("Inventory")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Work history" })).toBeInTheDocument();
+    expect(screen.getAllByText(/Senior cashier/).length).toBeGreaterThan(0);
+
+    api.post.mockResolvedValueOnce({ applicantId: "a1" });
+    await completeAddress(user);
+    await confirmWithDeclaration(user);
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/applicant/profile/confirm", expect.objectContaining({ skills: ["Cash handling", "Inventory"], jobs: reviewed })));
+  });
+
+  it("Discard removes it and stays on the upload", async () => {
+    writeDraft(KEY, STORED);
+    const user = userEvent.setup();
+    renderSetup({ userId: "u1" });
+    await user.click(within(banner()).getByRole("button", { name: "Discard" }));
+    expect(sessionStorage.getItem(KEY)).toBeNull();
+    expect(banner()).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Choose your resume file")).toBeInTheDocument();
+  });
+
+  it("a new upload replaces the old draft (it described the replaced resume) and closes the banner", async () => {
+    writeDraft(KEY, { ...STORED, parsed: { ...PARSED, profile: { ...PARSED.profile, firstName: "OLDER" } } });
+    api.post.mockResolvedValueOnce(PARSED);
+    const user = userEvent.setup();
+    renderSetup({ userId: "u1" });
+    expect(banner()).toBeInTheDocument();
+    await user.upload(screen.getByLabelText("Choose your resume file"), resumePdf());
+    expect(await screen.findByLabelText("First name")).toHaveValue("JUAN");
+    expect(banner()).not.toBeInTheDocument();
+    await waitFor(() => expect(readDraft(KEY).parsed.profile.firstName).toBe("JUAN"));
+  });
+
+  it("Upload a different resume removes it", async () => {
+    writeDraft(KEY, STORED);
+    const user = userEvent.setup();
+    renderSetup({ userId: "u1" });
+    await user.click(within(banner()).getByRole("button", { name: "Restore" }));
+    await waitFor(() => expect(readDraft(KEY)).not.toBeNull());
+    await user.click(await screen.findByRole("button", { name: "Upload a different resume" }));
+    await waitFor(() => expect(sessionStorage.getItem(KEY)).toBeNull());
+  });
+
+  it("422 'Upload your resume first.' (no uploaded resume waiting): the draft is deleted, back to the upload with a plain message", async () => {
+    writeDraft(KEY, STORED);
+    api.post.mockRejectedValueOnce(new ApiError(422, "BUSINESS_RULE", "Upload your resume first."));
+    const user = userEvent.setup();
+    const { router } = renderSetup({ userId: "u1" });
+    await user.click(within(banner()).getByRole("button", { name: "Restore" }));
+    await screen.findByLabelText("First name");
+    await completeAddress(user);
+    await confirmWithDeclaration(user);
+
+    expect(await screen.findByText(RESUME_NOT_FOUND)).toBeInTheDocument();
+    expect(RESUME_NOT_FOUND).toBe("We could not find the resume you uploaded. Upload it again to continue.");
+    expect(screen.getByLabelText("Choose your resume file")).toBeInTheDocument();
+    expect(screen.queryByLabelText("First name")).not.toBeInTheDocument();
+    expect(sessionStorage.getItem(KEY)).toBeNull();
+    expect(router.state.location.pathname).toBe("/applicant/setup");
+    await new Promise((resolve) => setTimeout(resolve, 700)); // no late write brings it back
+    expect(sessionStorage.getItem(KEY)).toBeNull();
+  });
+
+  it.each([
+    ["another 422", new ApiError(422, "BUSINESS_RULE", "Something else is not allowed.")],
+    ["a 400", new ApiError(400, "VALIDATION_ERROR", "Some fields are invalid")],
+  ])("%s keeps the draft and the review, with the API's message", async (_label, error) => {
+    writeDraft(KEY, STORED);
+    api.post.mockRejectedValueOnce(error);
+    const user = userEvent.setup();
+    renderSetup({ userId: "u1" });
+    await user.click(within(banner()).getByRole("button", { name: "Restore" }));
+    await screen.findByLabelText("First name");
+    await completeAddress(user);
+    await confirmWithDeclaration(user);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(error.message);
+    expect(screen.getByLabelText("First name")).toHaveValue("JUAN");
+    expect(screen.queryByText(RESUME_NOT_FOUND)).not.toBeInTheDocument();
+    expect(readDraft(KEY)).not.toBeNull();
+  });
+
+  it.each([
+    ["bad JSON", "{\"v\":1,"],
+    ["another format version", JSON.stringify({ v: 2, data: STORED })],
+  ])("%s: no banner, the value is deleted", (_label, raw) => {
+    sessionStorage.setItem(KEY, raw);
+    renderSetup({ userId: "u1" });
+    expect(banner()).not.toBeInTheDocument();
+    expect(sessionStorage.getItem(KEY)).toBeNull();
+  });
+
+  it("another user's draft is never read or touched", () => {
+    const other = draftKey("u2", DRAFT_FORMS.setup, "profile");
+    writeDraft(other, STORED);
+    renderSetup({ userId: "u1" });
+    expect(banner()).not.toBeInTheDocument();
+    expect(readDraft(other)).toEqual(STORED);
   });
 });

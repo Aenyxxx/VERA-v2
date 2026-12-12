@@ -6,6 +6,12 @@ vi.mock("./supabase", () => ({
 
 const { supabase } = await import("./supabase");
 const { api, ApiError } = await import("./apiClient");
+const { DRAFT_FORMS, draftKey, readDraft, writeDraft } = await import("./formDrafts");
+
+beforeEach(() => {
+  sessionStorage.clear();
+  localStorage.clear();
+});
 
 const respond = (status, body) => vi.fn().mockResolvedValue({ ok: status < 400, status, json: async () => body });
 
@@ -51,6 +57,33 @@ describe("apiClient", () => {
     vi.stubGlobal("fetch", respond(401, { error: { code: "UNAUTHENTICATED", message: "Your session has expired." } }));
     await expect(api.get("/me")).rejects.toMatchObject({ status: 401 });
     expect(supabase.auth.signOut).toHaveBeenCalledOnce();
+  });
+
+  it("item 72: a 401 removes every form draft before signing out", async () => {
+    const keys = Object.values(DRAFT_FORMS).flatMap((form) => [draftKey("u1", form, "new"), draftKey("u2", form, "r1")]);
+    keys.forEach((key) => writeDraft(key, { typed: true }));
+    sessionStorage.setItem("sb-session", "token");
+    let draftsAtSignOut = null;
+    supabase.auth.signOut.mockImplementation(async () => {
+      draftsAtSignOut = keys.filter((key) => sessionStorage.getItem(key) !== null);
+    });
+    vi.stubGlobal("fetch", respond(401, { error: { code: "UNAUTHENTICATED", message: "Your session has expired." } }));
+
+    await expect(api.get("/applicant/profile")).rejects.toMatchObject({ status: 401 });
+    expect(supabase.auth.signOut).toHaveBeenCalledOnce();
+    expect(draftsAtSignOut).toEqual([]);
+    keys.forEach((key) => expect(sessionStorage.getItem(key)).toBeNull());
+    expect(sessionStorage.getItem("sb-session")).toBe("token"); // only the drafts
+  });
+
+  it.each([403, 409, 422, 500])("item 72: a %i keeps the form drafts and the session", async (status) => {
+    const key = draftKey("u1", DRAFT_FORMS.company, "new");
+    writeDraft(key, { companyName: "Kabayan Mart" });
+    vi.stubGlobal("fetch", respond(status, { error: { code: "X", message: "No." } }));
+
+    await expect(api.post("/admin/companies", {})).rejects.toMatchObject({ status });
+    expect(readDraft(key)).toEqual({ companyName: "Kabayan Mart" });
+    expect(supabase.auth.signOut).not.toHaveBeenCalled();
   });
 
   it("turns a network failure into a readable ApiError", async () => {

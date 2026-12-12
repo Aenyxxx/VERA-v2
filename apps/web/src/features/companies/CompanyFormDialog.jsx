@@ -1,9 +1,11 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { AlertCircle, Building2, Loader2, Save, UserRound } from "lucide-react";
+import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
+import { DraftBanner } from "@/components/shared/DraftBanner";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { FieldError } from "@/components/shared/FieldError";
 import { useConfirmedSubmit } from "@/components/shared/useConfirmedSubmit";
@@ -13,7 +15,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
+import { sameValues, useFormDraft } from "@/hooks/useFormDraft";
 import { ApiError } from "@/lib/apiClient";
+import { DRAFT_FORMS } from "@/lib/formDrafts";
 import { cn } from "@/lib/utils";
 
 import { useCompany, useCreateCompany, useUpdateCompany } from "./api";
@@ -77,13 +81,33 @@ function CompanyForm({ company, onDone, onCreated }) {
   const create = useCreateCompany();
   const update = useUpdateCompany(company?.companyId);
   const mutation = company ? update : create;
+  // Item 72: the unsaved form is kept in this tab (Cancel / close keeps it); Restore fills it, Save still asks first.
+  const draft = useFormDraft(DRAFT_FORMS.company, company?.companyId ?? "new");
+  const [baseline] = useState(() => toFormValues(company));
 
   const {
     register,
     handleSubmit,
     setError,
+    reset,
+    subscribe,
+    getValues,
     formState: { errors },
-  } = useForm({ resolver: zodResolver(companySchema), defaultValues: toFormValues(company) });
+  } = useForm({ resolver: zodResolver(companySchema), defaultValues: baseline });
+
+  const saveDraft = draft.save;
+  useEffect(
+    () =>
+      subscribe({
+        formState: { values: true },
+        callback: () => saveDraft(() => (sameValues(getValues(), baseline) ? null : getValues())),
+      }),
+    [subscribe, getValues, baseline, saveDraft],
+  );
+
+  function restoreDraft() {
+    reset(draft.restore(), { keepDefaultValues: true });
+  }
   const confirm = useConfirmedSubmit(submit);
   const confirmName = confirm.values?.companyName?.trim() || "this company";
 
@@ -97,6 +121,7 @@ function CompanyForm({ company, onDone, onCreated }) {
   function submit(values) {
     mutation.mutate(values, {
       onSuccess: (saved) => {
+        draft.clear(); // item 72
         toast.success(company ? "Company updated" : "Company added");
         onDone();
         if (!company) onCreated?.(saved); // decision 70: offer the client account for the new company
@@ -120,6 +145,8 @@ function CompanyForm({ company, onDone, onCreated }) {
         <DialogHeader>
           <DialogTitle>{company ? "Edit company" : "Add company"}</DialogTitle>
         </DialogHeader>
+
+        {draft.saved && <DraftBanner onRestore={restoreDraft} onDiscard={draft.discard} />}
 
         <div className={GROUP_CLASS}>
           <fieldset className="grid grid-cols-1 gap-4 sm:grid-cols-2">

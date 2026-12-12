@@ -20,7 +20,7 @@ import {
   ShieldAlert,
   SlidersHorizontal,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
 
@@ -35,6 +35,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { VacancyReapplySection } from "@/features/reapply/VacancyReapplySection";
 import { useSaveTemplate } from "@/features/templates/api";
+import { sameValues } from "@/hooks/useFormDraft";
 import { ApiError } from "@/lib/apiClient";
 import { cn } from "@/lib/utils";
 
@@ -98,8 +99,24 @@ function Section({ title, icon: Icon, description, locked, children, className }
  * template or a past posting chosen on New vacancy; never a company or slots) and sends `createdFromTemplateId`.
  * "Save as a new template" (new and draft) saves the form's role, posting text, experience, education, weights and
  * skills as a template; never the company or slots.
+ * Item 72 (new and draft only): `onDraftChange(getData)` is called on every change; getData() = { values, skills,
+ * createdFromTemplateId } or null when the form is back to its saved / start values. `restored` (a draft's data, the
+ * parent remounts the form with it) fills the fields over the saved values, which stay the baseline (changed fields
+ * are dirty, so the cap and endorsement count keep the restored numbers).
  */
-export function VacancyForm({ mode, vacancy, defaults, rubric, companies, jobRoles = [], start, createdFromTemplateId, onSubmit }) {
+export function VacancyForm({
+  mode,
+  vacancy,
+  defaults,
+  rubric,
+  companies,
+  jobRoles = [],
+  start,
+  createdFromTemplateId,
+  onSubmit,
+  restored = null,
+  onDraftChange,
+}) {
   const published = mode === "published";
   const [formError, setFormError] = useState("");
   const [sending, setSending] = useState(false); // a confirmed save runs outside handleSubmit's isSubmitting
@@ -107,6 +124,11 @@ export function VacancyForm({ mode, vacancy, defaults, rubric, companies, jobRol
   const [templateName, setTemplateName] = useState(null); // the "Save as a new template" dialog's name, null = closed
   const [templateError, setTemplateError] = useState("");
   const saveTemplate = useSaveTemplate();
+  const [baseline] = useState(() => (vacancy ? toFormValues(vacancy) : startValues(defaults, start)));
+  const chosenSkills = useRef([]); // item 72: the chosen skills with names (SkillPicker), for the draft
+  const rememberSkills = useCallback((skills) => {
+    chosenSkills.current = skills;
+  }, []);
 
   const {
     register,
@@ -116,11 +138,29 @@ export function VacancyForm({ mode, vacancy, defaults, rubric, companies, jobRol
     setValue,
     setError,
     getFieldState,
+    reset,
+    subscribe,
     formState: { errors, isSubmitting },
   } = useForm({
     resolver: zodResolver(published ? publishedFormSchema(vacancy.applicationCap) : vacancyFormSchema),
-    defaultValues: vacancy ? toFormValues(vacancy) : startValues(defaults, start),
+    defaultValues: baseline,
   });
+
+  // Item 72: a restored draft fills the fields; the saved / start values stay the defaults (dirty = changed).
+  useEffect(() => {
+    if (restored) reset(restored.values, { keepDefaultValues: true });
+  }, [restored, reset]);
+
+  // Item 72: every change hands the parent a getter; the draft is read when it is written (after the delay).
+  useEffect(() => {
+    if (!onDraftChange) return undefined;
+    const getData = () => {
+      const values = getValues();
+      if (sameValues(values, baseline)) return null;
+      return { values, skills: chosenSkills.current, createdFromTemplateId: createdFromTemplateId ?? null };
+    };
+    return subscribe({ formState: { values: true }, callback: () => onDraftChange(getData) });
+  }, [onDraftChange, subscribe, getValues, baseline, createdFromTemplateId]);
 
   const slots = useWatch({ control, name: "slotsNeeded" });
   const companyId = useWatch({ control, name: "companyId" });
@@ -329,7 +369,11 @@ export function VacancyForm({ mode, vacancy, defaults, rubric, companies, jobRol
                 <SkillList skills={vacancy.skills ?? []} text={vacancy.requiredSkills} />
               </>
             ) : (
-              <SkillPicker control={control} initialSkills={vacancy?.skills ?? start?.skills ?? []} />
+              <SkillPicker
+                control={control}
+                initialSkills={[...(vacancy?.skills ?? start?.skills ?? []), ...(restored?.skills ?? [])]}
+                onChosenSkills={rememberSkills}
+              />
             )}
           </div>
           <Field id="experienceRequirement" label="Experience requirement (optional)" error={error("experienceRequirement")}>

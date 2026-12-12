@@ -16,6 +16,8 @@ vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 const { api, ApiError } = await import("@/lib/apiClient");
 const { toast } = await import("sonner");
 const { default: Companies } = await import("./Companies");
+const { AuthContext } = await import("@/hooks/authContext");
+const { DRAFT_FORMS, draftKey, readDraft, writeDraft } = await import("@/lib/formDrafts");
 
 const KABAYAN_ROW = {
   companyId: "c1",
@@ -37,7 +39,8 @@ const KABAYAN = {
 
 let rows;
 
-function renderAt(path = "/admin/companies") {
+// Item 72: `userId` signs a user in (form drafts need one); without it the page runs as before.
+function renderAt(path = "/admin/companies", { userId } = {}) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const router = createMemoryRouter(
     [
@@ -47,11 +50,12 @@ function renderAt(path = "/admin/companies") {
     ],
     { initialEntries: [path] },
   );
-  render(
+  const page = (
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  render(userId ? <AuthContext.Provider value={{ session: { user: { id: userId } }, loading: false }}>{page}</AuthContext.Provider> : page);
   return router;
 }
 
@@ -495,5 +499,154 @@ describe("Client account offer after Add company (decision 70)", () => {
     expect(offer).toHaveAttribute("data-side", "bottom");
     expect(within(offer).getByRole("button", { name: "Yes" })).toBeInTheDocument();
     expect(within(offer).getByRole("button", { name: "Not now" })).toBeInTheDocument();
+  });
+});
+
+// Item 72: the company form's draft (add + edit) in sessionStorage, per user and record; Cancel keeps it.
+describe("item 72: company form draft", () => {
+  const KEY_NEW = draftKey("u1", DRAFT_FORMS.company, "new");
+  const KEY_C1 = draftKey("u1", DRAFT_FORMS.company, "c1");
+  const EMPTY = {
+    companyName: "",
+    industry: "",
+    description: "",
+    website: "",
+    contactPersonName: "",
+    contactPersonPosition: "",
+    contactEmail: "",
+    contactNumber: "",
+  };
+  const TYPED = { ...EMPTY, companyName: "Test Grocery", industry: "Retail", contactPersonName: "Test Person", contactEmail: "test@example.com" };
+  const SAVED_C1 = {
+    companyName: "Kabayan Mart",
+    industry: "Retail",
+    description: "Grocery chain in Bulacan",
+    website: "https://kabayanmart.com",
+    contactPersonName: "Liza Santos",
+    contactPersonPosition: "HR Manager",
+    contactEmail: "liza@kabayanmart.com",
+    contactNumber: "0917-555-0101",
+  };
+  const banner = () => screen.queryByRole("region", { name: "Restore draft?" });
+
+  beforeEach(() => {
+    sessionStorage.clear();
+    localStorage.clear();
+    vi.clearAllMocks();
+    rows = [KABAYAN_ROW, SARI_ROW];
+    api.list.mockImplementation(async () => ({ data: rows, meta: { page: 1, pageSize: 100, total: rows.length } }));
+    api.get.mockResolvedValue(KABAYAN);
+  });
+
+  async function openAdd(user) {
+    await user.click((await screen.findAllByRole("button", { name: "Add company" }))[0]);
+    return screen.findByRole("dialog", { name: "Add company" });
+  }
+
+  it("typing writes the form's fields after the delay (Add company: the new key)", async () => {
+    const user = userEvent.setup();
+    renderAt(undefined, { userId: "u1" });
+    await openAdd(user);
+    await fillCompany(user, { "Company name": "Test Grocery", Industry: "Retail" });
+    await waitFor(() => expect(readDraft(KEY_NEW)).toEqual({ ...EMPTY, companyName: "Test Grocery", industry: "Retail" }));
+    expect(sessionStorage.getItem(KEY_C1)).toBeNull();
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it("Cancel keeps it; opening Add company again offers it; Restore fills the fields and Save still asks first", async () => {
+    writeDraft(KEY_NEW, TYPED);
+    api.post.mockResolvedValue({ ...KABAYAN, companyId: "c3", companyName: "Test Grocery" });
+    const user = userEvent.setup();
+    renderAt(undefined, { userId: "u1" });
+    let dialog = await openAdd(user);
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(readDraft(KEY_NEW)).toEqual(TYPED);
+
+    dialog = await openAdd(user);
+    const region = within(dialog).getByRole("region", { name: "Restore draft?" });
+    expect(within(dialog).getByLabelText("Company name")).toHaveValue("");
+    await user.click(within(region).getByRole("button", { name: "Restore" }));
+    expect(within(dialog).getByLabelText("Company name")).toHaveValue("Test Grocery");
+    expect(within(dialog).getByLabelText("Email")).toHaveValue("test@example.com");
+    expect(banner()).not.toBeInTheDocument();
+    expect(api.post).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole("button", { name: "Save company" }));
+    const confirm = await screen.findByRole("dialog", { name: "Add Test Grocery?" });
+    expect(api.post).not.toHaveBeenCalled();
+    await user.click(within(confirm).getByRole("button", { name: "Save company" }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledOnce());
+    expect(api.post.mock.calls[0][1]).toMatchObject({ companyName: "Test Grocery", industry: "Retail", contactEmail: "test@example.com" });
+    await waitFor(() => expect(sessionStorage.getItem(KEY_NEW)).toBeNull()); // cleared on a successful save
+  });
+
+  it("Discard removes it and keeps the empty form", async () => {
+    writeDraft(KEY_NEW, TYPED);
+    const user = userEvent.setup();
+    renderAt(undefined, { userId: "u1" });
+    const dialog = await openAdd(user);
+    await user.click(within(dialog).getByRole("button", { name: "Discard" }));
+    expect(sessionStorage.getItem(KEY_NEW)).toBeNull();
+    expect(banner()).not.toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Company name")).toHaveValue("");
+  });
+
+  it("a failed save keeps the draft", async () => {
+    api.post.mockRejectedValue(new ApiError(409, "CONFLICT", "A company with this name already exists.", [{ path: "companyName", message: "A company with this name already exists." }]));
+    writeDraft(KEY_NEW, TYPED);
+    const user = userEvent.setup();
+    renderAt(undefined, { userId: "u1" });
+    const dialog = await openAdd(user);
+    await user.click(within(dialog).getByRole("button", { name: "Restore" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save company" }));
+    await confirmSave(user, "Add Test Grocery?");
+    expect(await within(dialog).findByText("A company with this name already exists.")).toBeInTheDocument();
+    expect(readDraft(KEY_NEW)).toEqual(TYPED);
+  });
+
+  it("Edit company: the company's own key; Restore fills the changed field over the saved record", async () => {
+    writeDraft(KEY_C1, { ...SAVED_C1, industry: "Supermarket" });
+    const user = userEvent.setup();
+    renderAt(undefined, { userId: "u1" });
+    await user.click(await screen.findByRole("button", { name: "Edit Kabayan Mart" }));
+    expect(await screen.findByLabelText("Industry")).toHaveValue("Retail");
+    await user.click(screen.getByRole("button", { name: "Restore" }));
+    expect(screen.getByLabelText("Industry")).toHaveValue("Supermarket");
+    expect(screen.getByLabelText("Description")).toHaveValue("Grocery chain in Bulacan");
+    expect(api.patch).not.toHaveBeenCalled();
+  });
+
+  it("Edit company: changing a field back to the saved value removes the draft", async () => {
+    const user = userEvent.setup();
+    renderAt(undefined, { userId: "u1" });
+    await user.click(await screen.findByRole("button", { name: "Edit Kabayan Mart" }));
+    await screen.findByLabelText("Description");
+    await fillCompany(user, { Industry: "Supermarket" });
+    await waitFor(() => expect(readDraft(KEY_C1)).toEqual({ ...SAVED_C1, industry: "Supermarket" }));
+    await fillCompany(user, { Industry: "Retail" });
+    await waitFor(() => expect(sessionStorage.getItem(KEY_C1)).toBeNull());
+  });
+
+  it.each([
+    ["bad JSON", "not json"],
+    ["another format version", JSON.stringify({ v: 9, data: { companyName: "Test Grocery" } })],
+  ])("%s: no banner, the value is deleted", async (_label, raw) => {
+    sessionStorage.setItem(KEY_NEW, raw);
+    const user = userEvent.setup();
+    renderAt(undefined, { userId: "u1" });
+    await openAdd(user);
+    expect(banner()).not.toBeInTheDocument();
+    expect(sessionStorage.getItem(KEY_NEW)).toBeNull();
+  });
+
+  it("another user's draft is never read or touched", async () => {
+    const other = draftKey("u2", DRAFT_FORMS.company, "new");
+    writeDraft(other, TYPED);
+    const user = userEvent.setup();
+    renderAt(undefined, { userId: "u1" });
+    const dialog = await openAdd(user);
+    expect(banner()).not.toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Company name")).toHaveValue("");
+    expect(readDraft(other)).toEqual(TYPED);
   });
 });

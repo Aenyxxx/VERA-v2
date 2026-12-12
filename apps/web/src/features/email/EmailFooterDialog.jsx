@@ -1,15 +1,18 @@
 import { DEFAULT_EMAIL_TEMPLATE, EMAIL_FOOTER, EMAIL_FOOTER_MAX, emailFooterErrors } from "@vera/shared";
 import { RotateCcw, Save } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
+import { DraftBanner } from "@/components/shared/DraftBanner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { SheetContent } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import { useDebounce } from "@/hooks/useDebounce";
+import { useFormDraft } from "@/hooks/useFormDraft";
+import { DRAFT_FORMS } from "@/lib/formDrafts";
 import { PHONE_QUERY, useMediaQuery } from "@/lib/useMediaQuery";
 
 import { useEmailPreview, useResetEmailFooter, useSaveEmailFooter } from "./api";
@@ -35,6 +38,13 @@ export function EmailFooterDialog({ footer, sample, onClose }) {
   const errors = emailFooterErrors(draft);
   const changed = draft.trim() !== footer.footer;
 
+  // Item 72: the unsaved footer is kept in this tab (Cancel keeps it); Restore fills it, Save still asks first.
+  const kept = useFormDraft(DRAFT_FORMS.emailFooter, "email_footer");
+  const keep = kept.save;
+  useEffect(() => {
+    keep(() => (changed ? { footer: draft } : null));
+  }, [keep, draft, changed]);
+
   const shown = useDebounce(draft, PREVIEW_DELAY_MS);
   const template = sample ?? DEFAULT_EMAIL_TEMPLATE;
   const preview = useEmailPreview(
@@ -53,6 +63,7 @@ export function EmailFooterDialog({ footer, sample, onClose }) {
     if (confirm === "save") {
       save.mutate(draft, {
         onSuccess: (result) => {
+          kept.clear(); // item 72
           if (result?.changed === false) toast.info("No changes to save.");
           else toast.success("Email footer saved");
           onClose();
@@ -61,6 +72,7 @@ export function EmailFooterDialog({ footer, sample, onClose }) {
     } else {
       reset.mutate(undefined, {
         onSuccess: () => {
+          kept.clear(); // item 72
           toast.success("Email footer restored to the default text");
           onClose();
         },
@@ -78,6 +90,16 @@ export function EmailFooterDialog({ footer, sample, onClose }) {
           placeholders, and never the client company.
         </DialogDescription>
       </DialogHeader>
+
+      {kept.saved && (
+        <DraftBanner
+          onRestore={() => {
+            const data = kept.restore();
+            if (typeof data.footer === "string") setDraft(data.footer);
+          }}
+          onDiscard={kept.discard}
+        />
+      )}
 
       <div className="flex flex-col gap-1.5">
         <Label htmlFor="email-footer">Footer</Label>

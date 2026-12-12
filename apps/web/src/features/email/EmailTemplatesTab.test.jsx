@@ -21,6 +21,8 @@ const { api, ApiError } = await import("@/lib/apiClient");
 const { toast } = await import("sonner");
 const { default: Settings } = await import("@/pages/admin/Settings");
 const { turnedOffMessage } = await import("./messages");
+const { AuthContext } = await import("@/hooks/authContext");
+const { DRAFT_FORMS, draftKey, readDraft, writeDraft } = await import("@/lib/formDrafts");
 
 const TEMPLATES = [
   { templateKey: "application_submitted", label: "Application received", ...DEFAULT_EMAIL_TEMPLATE, isActive: true, isDefault: true, updatedAt: "2026-12-02T01:00:00.000Z", updatedByName: null },
@@ -55,15 +57,17 @@ beforeEach(() => {
   api.patch.mockImplementation(async (_path, body) => ({ ...TEMPLATES[1], ...body, changed: true, pendingNotSent: body.isActive ? 0 : 2 }));
 });
 
-function renderTab() {
+// Item 72: `userId` signs a user in (form drafts need one); without it the tab runs as before.
+function renderTab({ userId } = {}) {
   const user = userEvent.setup({ delay: null });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   const router = createMemoryRouter([{ path: "/admin/settings", element: <Settings /> }], { initialEntries: ["/admin/settings?tab=email-templates"] });
-  render(
+  const page = (
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  render(userId ? <AuthContext.Provider value={{ session: { user: { id: userId } }, loading: false }}>{page}</AuthContext.Provider> : page);
   return user;
 }
 const rowOf = async (label) => (await screen.findByRole("cell", { name: label })).closest("tr");
@@ -368,5 +372,204 @@ describe("Email templates tab: the footer", () => {
     await user.click(within(confirm).getByRole("button", { name: "Restore default" }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith("/admin/email-footer/reset", {}));
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Email footer restored to the default text"));
+  });
+});
+
+// ---------------------------------------------------------------- item 72: drafts of the editor and the footer
+
+describe("item 72: email template draft", () => {
+  const KEY = draftKey("u1", DRAFT_FORMS.emailTemplate, "interview_scheduled");
+  const SAVED = { subject: "VERA: {title}", body: "Hi {first_name},\n\n{message}\n\n{link}" };
+  const TYPED = { subject: "Update: {title}", body: "Hello {first_name},\n\n{message}\n\n{link}" };
+  const bannerIn = (dialog) => within(dialog).queryByRole("region", { name: "Restore draft?" });
+
+  beforeEach(() => {
+    sessionStorage.clear();
+    localStorage.clear();
+  });
+
+  it("typing writes the subject and body under this template's key after the delay", async () => {
+    const user = renderTab({ userId: "u1" });
+    const dialog = await openEditor(user);
+    await user.type(within(dialog).getByLabelText("Subject"), "!");
+    await waitFor(() => expect(readDraft(KEY)).toEqual({ ...SAVED, subject: "VERA: {title}!" }));
+    expect(sessionStorage.getItem(draftKey("u1", DRAFT_FORMS.emailFooter, "email_footer"))).toBeNull();
+    expect(api.put).not.toHaveBeenCalled();
+  });
+
+  it("Cancel keeps it; reopening offers it; Restore fills the fields and the preview; Save still asks, then the draft is removed", async () => {
+    writeDraft(KEY, TYPED);
+    const user = renderTab({ userId: "u1" });
+    let dialog = await openEditor(user);
+    expect(within(dialog).getByLabelText("Subject")).toHaveValue(SAVED.subject);
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Edit email: Interview scheduled" })).not.toBeInTheDocument());
+    expect(readDraft(KEY)).toEqual(TYPED);
+
+    dialog = await openEditor(user);
+    await user.click(within(bannerIn(dialog)).getByRole("button", { name: "Restore" }));
+    expect(within(dialog).getByLabelText("Subject")).toHaveValue(TYPED.subject);
+    expect(within(dialog).getByLabelText("Body")).toHaveValue(TYPED.body);
+    expect(bannerIn(dialog)).not.toBeInTheDocument();
+    await waitFor(() => expect(api.post).toHaveBeenLastCalledWith("/admin/email-templates/interview_scheduled/preview", TYPED));
+    expect(api.put).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    const confirm = await screen.findByRole("dialog", { name: 'Save the email for "Interview scheduled"?' });
+    expect(api.put).not.toHaveBeenCalled();
+    await user.click(within(confirm).getByRole("button", { name: "Save email" }));
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith("/admin/email-templates/interview_scheduled", TYPED));
+    await waitFor(() => expect(sessionStorage.getItem(KEY)).toBeNull());
+  });
+
+  it("Discard removes it and keeps the saved text", async () => {
+    writeDraft(KEY, TYPED);
+    const user = renderTab({ userId: "u1" });
+    const dialog = await openEditor(user);
+    await user.click(within(bannerIn(dialog)).getByRole("button", { name: "Discard" }));
+    expect(sessionStorage.getItem(KEY)).toBeNull();
+    expect(within(dialog).getByLabelText("Subject")).toHaveValue(SAVED.subject);
+  });
+
+  it("a failed Save keeps it; Restore default removes it", async () => {
+    api.put.mockRejectedValueOnce(new ApiError(400, "VALIDATION_ERROR", "Unknown placeholder {x}. Use {title}, {message}, {first_name} or {link}."));
+    writeDraft(KEY, TYPED);
+    const user = renderTab({ userId: "u1" });
+    const dialog = await openEditor(user);
+    await user.click(within(bannerIn(dialog)).getByRole("button", { name: "Restore" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    let confirm = await screen.findByRole("dialog", { name: 'Save the email for "Interview scheduled"?' });
+    await user.click(within(confirm).getByRole("button", { name: "Save email" }));
+    expect(await within(confirm).findByRole("alert")).toHaveTextContent("Unknown placeholder {x}.");
+    expect(readDraft(KEY)).toEqual(TYPED);
+    await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
+
+    await user.click(within(dialog).getByRole("button", { name: "Restore default" }));
+    confirm = await screen.findByRole("dialog", { name: 'Restore the default text of "Interview scheduled"?' });
+    await user.click(within(confirm).getByRole("button", { name: "Restore default" }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/admin/email-templates/interview_scheduled/reset", {}));
+    await waitFor(() => expect(sessionStorage.getItem(KEY)).toBeNull());
+  });
+
+  it("back to the saved text → the draft is removed", async () => {
+    const user = renderTab({ userId: "u1" });
+    const dialog = await openEditor(user);
+    const subject = within(dialog).getByLabelText("Subject");
+    await user.type(subject, "!");
+    await waitFor(() => expect(readDraft(KEY)).not.toBeNull());
+    await user.type(subject, "{Backspace}");
+    await waitFor(() => expect(sessionStorage.getItem(KEY)).toBeNull());
+  });
+
+  it.each([
+    ["bad JSON", "{"],
+    ["another format version", JSON.stringify({ v: 0, data: TYPED })],
+  ])("%s: no banner, the value is deleted", async (_label, raw) => {
+    sessionStorage.setItem(KEY, raw);
+    const user = renderTab({ userId: "u1" });
+    const dialog = await openEditor(user);
+    expect(bannerIn(dialog)).not.toBeInTheDocument();
+    expect(sessionStorage.getItem(KEY)).toBeNull();
+  });
+
+  it("another user's draft is never read or touched", async () => {
+    const other = draftKey("u2", DRAFT_FORMS.emailTemplate, "interview_scheduled");
+    writeDraft(other, TYPED);
+    const user = renderTab({ userId: "u1" });
+    const dialog = await openEditor(user);
+    expect(bannerIn(dialog)).not.toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Subject")).toHaveValue(SAVED.subject);
+    expect(readDraft(other)).toEqual(TYPED);
+  });
+});
+
+describe("item 72: email footer draft", () => {
+  const KEY = draftKey("u1", DRAFT_FORMS.emailFooter, "email_footer");
+  const TYPED = { footer: "Confiable Manpower Solutions Inc.\nMain office" };
+  const bannerIn = (dialog) => within(dialog).queryByRole("region", { name: "Restore draft?" });
+
+  beforeEach(() => {
+    sessionStorage.clear();
+    localStorage.clear();
+  });
+
+  it("typing writes the footer after the delay", async () => {
+    const user = renderTab({ userId: "u1" });
+    const dialog = await openFooter(user);
+    await user.type(within(dialog).getByLabelText("Footer"), "!");
+    await waitFor(() => expect(readDraft(KEY)).toEqual({ footer: `${EMAIL_FOOTER}!` }));
+    expect(api.put).not.toHaveBeenCalled();
+  });
+
+  it("Cancel keeps it; reopening offers it; Restore fills it; Save still asks, then the draft is removed", async () => {
+    writeDraft(KEY, TYPED);
+    const user = renderTab({ userId: "u1" });
+    let dialog = await openFooter(user);
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Edit the email footer" })).not.toBeInTheDocument());
+    expect(readDraft(KEY)).toEqual(TYPED);
+
+    dialog = await openFooter(user);
+    expect(within(dialog).getByLabelText("Footer")).toHaveValue(EMAIL_FOOTER);
+    await user.click(within(bannerIn(dialog)).getByRole("button", { name: "Restore" }));
+    expect(within(dialog).getByLabelText("Footer")).toHaveValue(TYPED.footer);
+    expect(api.put).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    const confirm = await screen.findByRole("dialog", { name: "Save the email footer?" });
+    expect(api.put).not.toHaveBeenCalled();
+    await user.click(within(confirm).getByRole("button", { name: "Save footer" }));
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith("/admin/email-footer", { footer: TYPED.footer }));
+    await waitFor(() => expect(sessionStorage.getItem(KEY)).toBeNull());
+  });
+
+  it("Discard removes it and keeps the saved footer", async () => {
+    writeDraft(KEY, TYPED);
+    const user = renderTab({ userId: "u1" });
+    const dialog = await openFooter(user);
+    await user.click(within(bannerIn(dialog)).getByRole("button", { name: "Discard" }));
+    expect(sessionStorage.getItem(KEY)).toBeNull();
+    expect(within(dialog).getByLabelText("Footer")).toHaveValue(EMAIL_FOOTER);
+  });
+
+  it("a failed Save keeps it; Restore default removes it", async () => {
+    footer = SAVED_FOOTER;
+    api.put.mockRejectedValueOnce(new ApiError(400, "VALIDATION_ERROR", "The footer cannot name the client company."));
+    writeDraft(KEY, TYPED);
+    const user = renderTab({ userId: "u1" });
+    const dialog = await openFooter(user);
+    await user.click(within(bannerIn(dialog)).getByRole("button", { name: "Restore" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    let confirm = await screen.findByRole("dialog", { name: "Save the email footer?" });
+    await user.click(within(confirm).getByRole("button", { name: "Save footer" }));
+    expect(await within(confirm).findByRole("alert")).toHaveTextContent("The footer cannot name the client company.");
+    expect(readDraft(KEY)).toEqual(TYPED);
+    await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
+
+    await user.click(within(dialog).getByRole("button", { name: "Restore default" }));
+    confirm = await screen.findByRole("dialog", { name: "Restore the default footer?" });
+    await user.click(within(confirm).getByRole("button", { name: "Restore default" }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/admin/email-footer/reset", {}));
+    await waitFor(() => expect(sessionStorage.getItem(KEY)).toBeNull());
+  });
+
+  it.each([
+    ["bad JSON", "]["],
+    ["another format version", JSON.stringify({ v: 3, data: TYPED })],
+  ])("%s: no banner, the value is deleted", async (_label, raw) => {
+    sessionStorage.setItem(KEY, raw);
+    const user = renderTab({ userId: "u1" });
+    const dialog = await openFooter(user);
+    expect(bannerIn(dialog)).not.toBeInTheDocument();
+    expect(sessionStorage.getItem(KEY)).toBeNull();
+  });
+
+  it("another user's draft is never read or touched", async () => {
+    const other = draftKey("u2", DRAFT_FORMS.emailFooter, "email_footer");
+    writeDraft(other, TYPED);
+    const user = renderTab({ userId: "u1" });
+    const dialog = await openFooter(user);
+    expect(bannerIn(dialog)).not.toBeInTheDocument();
+    expect(readDraft(other)).toEqual(TYPED);
   });
 });

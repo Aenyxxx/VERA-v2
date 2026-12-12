@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { AuthContext } from "@/hooks/authContext";
+import { clearAllDrafts } from "@/lib/formDrafts";
 import { supabase } from "@/lib/supabase";
 
 export function AuthProvider({ children }) {
@@ -15,14 +16,18 @@ export function AuthProvider({ children }) {
       setLoading(false);
     });
 
-    const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    const { data } = supabase.auth.onAuthStateChange((event, nextSession) => {
       setSession(nextSession);
       if (!nextSession) queryClient.clear(); // never show the previous user's data
+      // Item 72: the session ended outside VERA's own Log out (refresh rejected, another tab signed out). Only
+      // SIGNED_OUT: a reload (INITIAL_SESSION) or a token refresh never wipes a draft.
+      if (event === "SIGNED_OUT") clearAllDrafts();
     });
     return () => data.subscription.unsubscribe();
   }, [queryClient]);
 
   const signOut = useCallback(async () => {
+    clearAllDrafts(); // item 72: Log out and the refused account (RequireAuth) drop every form draft first
     await supabase.auth.signOut();
     queryClient.clear();
   }, [queryClient]);

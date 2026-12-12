@@ -1,5 +1,5 @@
 import { Check, Plus, Search } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useController } from "react-hook-form";
 
 import { Chip } from "@/components/shared/Chip";
@@ -31,9 +31,10 @@ function groupByCategory(options) {
  * - The chosen skills, in order, sit above as removable chips; the order is the order matching reads.
  * - "+ Add a skill to the bank" opens the skill panel; the new skill is added to the vacancy.
  * The form field is `skillIds` (API errors land on it); the API writes required_skills from the names.
- * `initialSkills` = the vacancy's stored skills (names for the chosen chips).
+ * `initialSkills` = the vacancy's stored skills (names for the chosen chips). Item 72: `onChosenSkills(skills)` gets the
+ * chosen skills with their names ({ skillId, name, isActive }) whenever they change, so a form draft can show them.
  */
-export function SkillPicker({ control, initialSkills = [] }) {
+export function SkillPicker({ control, initialSkills = [], onChosenSkills }) {
   const { field, fieldState } = useController({ control, name: "skillIds" });
   const [known, setKnown] = useState(() => new Map(initialSkills.map((s) => [s.skillId, s])));
   const [search, setSearch] = useState("");
@@ -55,6 +56,14 @@ export function SkillPicker({ control, initialSkills = [] }) {
     }
   }
   const nameOf = (id) => known.get(id)?.name ?? list.find((s) => s.skillId === id)?.name ?? "Skill";
+
+  const chosenIds = field.value;
+  const loaded = options.data?.data;
+  useEffect(() => {
+    if (!onChosenSkills) return;
+    const named = (id) => known.get(id) ?? (loaded ?? []).find((s) => s.skillId === id);
+    onChosenSkills((chosenIds ?? []).map((id) => ({ skillId: id, name: named(id)?.name ?? "Skill", isActive: named(id)?.isActive })));
+  }, [chosenIds, known, loaded, onChosenSkills]);
 
   return (
     <div className="flex flex-col gap-3">

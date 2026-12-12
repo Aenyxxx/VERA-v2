@@ -1,9 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { TriangleAlert } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
+import { DraftBanner } from "@/components/shared/DraftBanner";
 import { FileDropzone } from "@/components/shared/FileDropzone";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Button } from "@/components/ui/button";
@@ -15,9 +16,20 @@ import { JobsEditor } from "@/features/employment/JobsEditor";
 import { SkillChips } from "@/features/extracted/SkillChips";
 import { CaptureCheck } from "@/features/resume/CaptureCheck";
 import { useAuth } from "@/hooks/useAuth";
+import { useFormDraft } from "@/hooks/useFormDraft";
 import { useMe } from "@/hooks/useMe";
+import { ApiError } from "@/lib/apiClient";
 import { RESUME_UPLOAD } from "@/lib/files";
+import { DRAFT_FORMS } from "@/lib/formDrafts";
 import { cn } from "@/lib/utils";
+
+export const SETUP_DRAFT_TEXT =
+  "You were reviewing your resume in this tab. Restore it to continue where you left off. Your profile photo was not kept; choose it again.";
+export const RESUME_NOT_FOUND = "We could not find the resume you uploaded. Upload it again to continue.";
+
+// Confirm's 422 when no uploaded resume is waiting (applicant-profile.service.js confirmProfile; the text is pinned by
+// apps/api/tests/profile.confirm.test.js).
+const noResumeDraft = (error) => error instanceof ApiError && error.status === 422 && error.message === "Upload your resume first.";
 
 function Step({ number, label, active }) {
   return (
@@ -60,14 +72,59 @@ export default function Setup() {
   const profile = parsed?.profile ?? null; // filled from the resume only (decision 42 owner change 2: no sign-up pre-fill)
   const reviewing = Boolean(parsed) && (checked || !parsed.capture); // an older API answer has no capture: straight to review
 
+  // Item 72: the parse answer and the review are kept in this tab, so a reload can return to the Capture check or the
+  // review (Restore draft?). Never the file or the photo. Restoring saves nothing: only Confirm writes (rule 5).
+  const draft = useFormDraft(DRAFT_FORMS.setup, "profile");
+  const [restoredValues, setRestoredValues] = useState(null); // the ProfileForm values of a restored draft
+  const [notice, setNotice] = useState(""); // shown on the upload step (the uploaded resume was not found)
+  const profileValues = useRef(null);
+  const keep = draft.save;
+  const draftData = useCallback(
+    () => (parsed ? { parsed, checked, skills, jobs, profile: profileValues.current } : null),
+    [parsed, checked, skills, jobs],
+  );
+  useEffect(() => keep(draftData), [keep, draftData]);
+  const profileChanged = useCallback(
+    (values) => {
+      profileValues.current = values;
+      keep(draftData);
+    },
+    [keep, draftData],
+  );
+
+  function restoreDraft() {
+    const data = draft.restore();
+    profileValues.current = data.profile ?? null;
+    setRestoredValues(data.profile ?? null);
+    setParsed(data.parsed ?? null);
+    setChecked(Boolean(data.checked));
+    setSkills(data.skills ?? null);
+    setJobs(data.jobs ?? null);
+  }
+
   function startOver() {
     setParsed(null);
     setChecked(false);
     setSkills(null);
     setJobs(null);
     setPhoto(null);
+    setRestoredValues(null);
+    setNotice("");
+    profileValues.current = null;
     parse.reset();
     confirm.reset();
+  }
+
+  function upload(file) {
+    setNotice("");
+    parse.mutate(file, {
+      onSuccess: (result) => {
+        draft.discard(); // an older draft described the resume this upload replaced
+        setRestoredValues(null);
+        profileValues.current = null;
+        setParsed(result);
+      },
+    });
   }
 
   function handleConfirm(values) {
@@ -77,7 +134,15 @@ export default function Setup() {
     const reviewedJobs = jobs ?? parsed?.jobs;
     const body = { ...values, ...(reviewedSkills ? { skills: reviewedSkills } : {}), ...(reviewedJobs ? { jobs: reviewedJobs } : {}) };
     confirm.mutate(body, {
+      onError: (error) => {
+        // Item 72: the uploaded resume is no longer waiting (e.g. a restored draft after it was used or removed).
+        if (!noResumeDraft(error)) return;
+        draft.clear();
+        startOver();
+        setNotice(RESUME_NOT_FOUND);
+      },
       onSuccess: async () => {
+        draft.clear(); // item 72
         queryClient.setQueryData(["me", session.user.id], (current) => ({ ...current, hasProfile: true }));
         toast.success("Profile confirmed");
         if (photo) {
@@ -98,6 +163,7 @@ export default function Setup() {
         title="Set up your profile"
         description="Upload your resume to get started."
       />
+      {draft.saved && <DraftBanner className="mb-6" description={SETUP_DRAFT_TEXT} onRestore={restoreDraft} onDiscard={draft.discard} />}
       <ol className="mb-6 flex flex-wrap gap-6" aria-label="Setup steps">
         <Step number={1} label="Upload resume" active={!parsed} />
         <Step number={2} label="Check your file" active={Boolean(parsed) && !reviewing} />
@@ -112,8 +178,8 @@ export default function Setup() {
             description="Your resume in English. A scan or a phone photo works too."
             busy={parse.isPending}
             busyText="Reading your resume…"
-            error={parse.error?.message}
-            onFile={(file) => parse.mutate(file, { onSuccess: setParsed })}
+            error={parse.error?.message ?? (notice || undefined)}
+            onFile={upload}
           />
         ) : !reviewing ? (
           <CaptureCheck capture={parsed.capture} onReplace={startOver} onContinue={() => setChecked(true)} />
@@ -168,6 +234,8 @@ export default function Setup() {
             )}
             <ProfileForm
               profile={profile}
+              restoredValues={restoredValues}
+              onValuesChange={profileChanged}
               email={me?.email}
               onSubmit={handleConfirm}
               submitting={confirm.isPending || uploadPhoto.isPending}

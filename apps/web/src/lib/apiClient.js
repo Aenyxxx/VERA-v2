@@ -1,5 +1,6 @@
 // The only way the web talks to VERA data: REST calls to apps/api with the Supabase access token.
 // Responses are { data } (lists: { data, meta }); errors are { error: { code, message, details? } } (TRD §4).
+import { clearAllDrafts } from "./formDrafts";
 import { supabase } from "./supabase";
 
 const BASE_URL = import.meta.env.VITE_API_URL ?? "http://localhost:5000/api";
@@ -39,8 +40,11 @@ async function request(method, path, body, { raw = false } = {}) {
 
   if (!response.ok) {
     const error = payload?.error ?? {};
-    // Expired or unknown session: sign out so the guards send the user to /login.
-    if (response.status === 401) await supabase.auth.signOut();
+    // Expired or unknown session: sign out so the guards send the user to /login. Item 72: the form drafts go first.
+    if (response.status === 401) {
+      clearAllDrafts();
+      await supabase.auth.signOut();
+    }
     throw new ApiError(
       response.status,
       error.code ?? "INTERNAL",

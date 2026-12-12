@@ -577,6 +577,14 @@ Response deadline 3 days · max 2 reschedule requests · default matching thresh
    - **Reopen is not guarded:** a closed vacancy can be reopened without a new approval (it was published before).
    - The client gets **in-app notices only** (no email).
 
+### 4.25 Unsaved form drafts: "Restore draft?" (HR, Admin and Applicant; v2, item 72)
+1. **Which forms:** the vacancy form (Create job vacancy and editing a draft; not a published vacancy), Add / Edit company, the email template editor and the email footer (System Settings → Email templates), and the applicant's **Set up your profile**.
+2. **What is kept:** what was typed, in this browser tab only, for the signed-in user and that record. Closing the tab ends it. Never a password, a file or a profile photo. On Setup it also keeps what VERA read from the resume, so a reload can go back to **Check your file** or the review.
+3. **Reopening the form** (after a reload, Cancel or closing the dialog) shows **Restore draft?** with **Restore** and **Discard**. Nothing is filled in until you choose Restore, and nothing new is kept until you answer. For a new vacancy the question shows on the New vacancy chooser too.
+4. **Saving is unchanged:** Restore only fills the fields. Every save still asks its question (and the declaration on Setup), and VERA checks it again, so an old draft can still be refused.
+5. **Removed** after a successful save (also Restore default on an email or the footer), on **Discard**, when the form is back to its saved values, and on every sign-out (Log out, an expired session, a deactivated account). On Setup, a new upload or **Upload a different resume** removes it; if the uploaded resume is no longer waiting when you confirm, Setup says "We could not find the resume you uploaded. Upload it again to continue." and starts at the upload.
+6. **Known limitation:** if an applicant uploads again in another tab, a draft restored in the first tab is about the older file, while VERA keeps the newer one.
+
 ## 5. Scoring in plain words
 
 ### 5.1 Matching score (0–100)

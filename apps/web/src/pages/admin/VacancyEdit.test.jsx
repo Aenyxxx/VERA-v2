@@ -2,7 +2,7 @@
 // sidebar, and VacancyForm's own 2–3 column grids lay the fields out (UI_REDESIGN §6).
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { VACANCY_STATUS } from "@vera/shared";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -33,11 +33,26 @@ vi.mock("@/features/vacancies/NewVacancyStart", () => ({
 }));
 vi.mock("@/features/vacancies/VacancyForm", () => ({
   // decision 68: a stand-in for the confirmed Save and send for approval (the real form is tested in VacancyForm.test)
-  VacancyForm: ({ mode, jobRoles, onSubmit }) => (
-    <form aria-label="Vacancy form" data-mode={mode} data-roles={jobRoles.length}>
+  // item 72: it shows what was restored and hands the page a draft getter ("Type stand-in")
+  VacancyForm: ({ mode, jobRoles, onSubmit, restored, onDraftChange, createdFromTemplateId }) => (
+    <form
+      aria-label="Vacancy form"
+      data-mode={mode}
+      data-roles={jobRoles.length}
+      data-restored={restored ? JSON.stringify(restored) : ""}
+      data-template={createdFromTemplateId ?? ""}
+    >
       <button type="button" onClick={() => onSubmit({ jobTitle: "Cashier" }, { publish: false, sendForApproval: true })}>
         Send stand-in
       </button>
+      <button type="button" onClick={() => onSubmit({ jobTitle: "Cashier" }, { publish: false, sendForApproval: false }).catch(() => {})}>
+        Save stand-in
+      </button>
+      {onDraftChange && (
+        <button type="button" onClick={() => onDraftChange(() => ({ values: { jobTitle: "Typed" }, skills: [], createdFromTemplateId: null }))}>
+          Type stand-in
+        </button>
+      )}
     </form>
   ),
 }));
@@ -45,8 +60,11 @@ vi.mock("@/features/vacancies/VacancyForm", () => ({
 const { api, ApiError } = await import("@/lib/apiClient");
 const { toast } = await import("sonner");
 const { default: VacancyEdit } = await import("./VacancyEdit");
+const { AuthContext } = await import("@/hooks/authContext");
+const { DRAFT_FORMS, draftKey, readDraft, writeDraft } = await import("@/lib/formDrafts");
 
-function renderAt(path) {
+// Item 72: `userId` signs a user in (drafts need one); without it the page runs as before.
+function renderAt(path, { userId } = {}) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const router = createMemoryRouter(
     [
@@ -56,11 +74,12 @@ function renderAt(path) {
     ],
     { initialEntries: [path] },
   );
-  render(
+  const page = (
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  render(userId ? <AuthContext.Provider value={{ session: { user: { id: userId } }, loading: false }}>{page}</AuthContext.Provider> : page);
   return router;
 }
 
@@ -138,5 +157,121 @@ describe("decision 68: Save and send for approval on a draft", () => {
     await userEvent.click(screen.getByRole("button", { name: "Send stand-in" }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/admin/vacancies/v1"));
     expect(router.state.location.state).toEqual({ sendError: { vacancyId: "v1", message: "Already waiting for the client.", addFor: null } });
+  });
+});
+
+// Item 72: the vacancy form's draft (new + draft edit) in sessionStorage, per user and record; Restore / Discard.
+describe("item 72: vacancy form draft", () => {
+  const KEY_NEW = draftKey("u1", DRAFT_FORMS.vacancy, "new");
+  const KEY_V1 = draftKey("u1", DRAFT_FORMS.vacancy, "v1");
+  const STORED = { values: { jobTitle: "Cashier (draft)" }, skills: [{ skillId: "s1", name: "Cash handling" }], createdFromTemplateId: "t1" };
+  const banner = () => screen.queryByRole("region", { name: "Restore draft?" });
+  const form = () => screen.getByRole("form", { name: "Vacancy form" });
+
+  beforeEach(() => {
+    sessionStorage.clear();
+    localStorage.clear();
+    vi.clearAllMocks();
+    mocks.update.mockResolvedValue({ vacancyId: "v1", companyId: "co-1", jobTitle: "Cashier", companyName: "Kabayan Mart" });
+    mocks.create.mockResolvedValue({ vacancyId: "v2", companyId: "co-1", jobTitle: "Cashier", companyName: "Kabayan Mart" });
+  });
+
+  it("new: the banner shows on New vacancy; Restore opens the form with the draft and its template; nothing is sent", async () => {
+    writeDraft(KEY_NEW, STORED);
+    renderAt("/admin/vacancies/new", { userId: "u1" });
+    expect(banner()).toHaveTextContent("You have changes on this form that were not saved.");
+    await userEvent.click(within(banner()).getByRole("button", { name: "Restore" }));
+
+    expect(JSON.parse(form().dataset.restored)).toEqual(STORED);
+    expect(form()).toHaveAttribute("data-template", "t1");
+    expect(banner()).not.toBeInTheDocument();
+    expect(mocks.create).not.toHaveBeenCalled();
+    expect(readDraft(KEY_NEW)).toEqual(STORED); // kept until it is saved or replaced
+  });
+
+  it("new: Discard removes the draft and stays on New vacancy", async () => {
+    writeDraft(KEY_NEW, STORED);
+    renderAt("/admin/vacancies/new", { userId: "u1" });
+    await userEvent.click(within(banner()).getByRole("button", { name: "Discard" }));
+    expect(sessionStorage.getItem(KEY_NEW)).toBeNull();
+    expect(banner()).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Start blank" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Start blank" }));
+    expect(form()).toHaveAttribute("data-restored", "");
+  });
+
+  it("draft edit: the banner shows above the form; Restore fills it", async () => {
+    writeDraft(KEY_V1, STORED);
+    renderAt("/admin/vacancies/v1/edit", { userId: "u1" });
+    expect(form()).toHaveAttribute("data-restored", "");
+    await userEvent.click(within(banner()).getByRole("button", { name: "Restore" }));
+    expect(JSON.parse(form().dataset.restored)).toEqual(STORED);
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+
+  it("writes the form's draft after the delay, under this user's key for this record", async () => {
+    renderAt("/admin/vacancies/v1/edit", { userId: "u1" });
+    await userEvent.click(screen.getByRole("button", { name: "Type stand-in" }));
+    await waitFor(() =>
+      expect(JSON.parse(sessionStorage.getItem(KEY_V1))).toEqual({ v: 1, data: { values: { jobTitle: "Typed" }, skills: [], createdFromTemplateId: null } }),
+    );
+    expect(sessionStorage.getItem(KEY_NEW)).toBeNull();
+  });
+
+  it("while the banner waits for an answer, nothing overwrites the stored draft", async () => {
+    writeDraft(KEY_V1, STORED);
+    renderAt("/admin/vacancies/v1/edit", { userId: "u1" });
+    await userEvent.click(screen.getByRole("button", { name: "Type stand-in" }));
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(readDraft(KEY_V1)).toEqual(STORED);
+  });
+
+  it("a successful save removes the draft", async () => {
+    writeDraft(KEY_V1, STORED);
+    const router = renderAt("/admin/vacancies/v1/edit", { userId: "u1" });
+    await userEvent.click(within(banner()).getByRole("button", { name: "Restore" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save stand-in" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/admin/vacancies/v1"));
+    expect(sessionStorage.getItem(KEY_V1)).toBeNull();
+  });
+
+  it("a failed save keeps the draft", async () => {
+    mocks.update.mockRejectedValue(new ApiError(409, "CONFLICT", "Someone else changed this vacancy."));
+    writeDraft(KEY_V1, STORED);
+    renderAt("/admin/vacancies/v1/edit", { userId: "u1" });
+    await userEvent.click(within(banner()).getByRole("button", { name: "Restore" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save stand-in" }));
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledOnce());
+    expect(readDraft(KEY_V1)).toEqual(STORED);
+  });
+
+  it("saved but the send for approval failed: the draft is on the server, so the local one is removed", async () => {
+    api.post.mockRejectedValue(new ApiError(409, "CONFLICT", "Already waiting for the client."));
+    writeDraft(KEY_V1, STORED);
+    const router = renderAt("/admin/vacancies/v1/edit", { userId: "u1" });
+    await userEvent.click(within(banner()).getByRole("button", { name: "Restore" }));
+    await userEvent.click(screen.getByRole("button", { name: "Send stand-in" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/admin/vacancies/v1"));
+    expect(sessionStorage.getItem(KEY_V1)).toBeNull();
+  });
+
+  it.each([
+    ["bad JSON", "{oops"],
+    ["another format version", JSON.stringify({ v: 2, data: STORED })],
+  ])("%s: no banner, the value is deleted", (_label, raw) => {
+    sessionStorage.setItem(KEY_V1, raw);
+    renderAt("/admin/vacancies/v1/edit", { userId: "u1" });
+    expect(banner()).not.toBeInTheDocument();
+    expect(sessionStorage.getItem(KEY_V1)).toBeNull();
+  });
+
+  it("another user's draft is never read or touched", async () => {
+    const other = draftKey("u2", DRAFT_FORMS.vacancy, "v1");
+    writeDraft(other, STORED);
+    renderAt("/admin/vacancies/v1/edit", { userId: "u1" });
+    expect(banner()).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Type stand-in" }));
+    await waitFor(() => expect(readDraft(KEY_V1)).toEqual({ values: { jobTitle: "Typed" }, skills: [], createdFromTemplateId: null }));
+    expect(readDraft(other)).toEqual(STORED);
   });
 });

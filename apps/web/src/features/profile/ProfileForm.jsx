@@ -1,6 +1,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { EDUCATION_LEVEL_LABELS, EDUCATION_LEVELS } from "@vera/shared";
 import { Loader2 } from "lucide-react";
+import { useEffect } from "react";
 import { useForm, useWatch } from "react-hook-form";
 
 import { DeclarationDialog } from "@/components/shared/DeclarationDialog";
@@ -46,6 +47,8 @@ function Section({ title, children }) {
  * `readOnly` shows the same fields disabled, without the action footer.
  * Decision 49: the submit opens the declaration first; `onSubmit` runs only after **Confirm and save**, with
  * `declarationAccepted: true` (Part B: the API requires it and stores it).
+ * Item 72 (Setup only): `restoredValues` = form values from a restored draft (used instead of the profile's);
+ * `onValuesChange(values)` gets the form values on every change.
  */
 export function ProfileForm({
   profile,
@@ -56,14 +59,23 @@ export function ProfileForm({
   submitLabel = "Confirm profile",
   serverError,
   secondaryAction,
+  restoredValues = null,
+  onValuesChange,
 }) {
   const {
     register,
     handleSubmit,
     control,
     setValue,
+    subscribe,
+    getValues,
     formState: { errors },
-  } = useForm({ resolver: zodResolver(profileSchema), defaultValues: toFormValues(profile) });
+  } = useForm({ resolver: zodResolver(profileSchema), defaultValues: restoredValues ?? toFormValues(profile) });
+
+  useEffect(() => {
+    if (!onValuesChange) return undefined;
+    return subscribe({ formState: { values: true }, callback: () => onValuesChange(getValues()) });
+  }, [subscribe, getValues, onValuesChange]);
   // Decision 49 Part B: the ticked declaration goes with the save; the API stores it (consent_record).
   const declaration = useConfirmedSubmit((values) => onSubmit({ ...values, declarationAccepted: true }));
 
