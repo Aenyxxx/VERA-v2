@@ -1,7 +1,8 @@
 // SQL for Recruitment Reports (decision 57; HR and admin). Read-only. One whitelisted query per report type; the text
 // is built ONLY from the constants below (the base query of the type + the group map), never from the request, and
 // every value is a $n parameter (rule 9). Staff only, so the client company may show (rule 4); no applicant name,
-// email, contact number or address is ever selected. Dates are Philippine calendar days.
+// email, contact number or address is ever selected, except the Deployed list's DEPLOYED_LIST_COLUMNS (decision 64:
+// the applicant's full name, nothing else personal). Dates are Philippine calendar days.
 import {
   ACCOUNT_STATUS,
   APPLICATION_STATUS,
@@ -131,12 +132,12 @@ function filterValues({ companyId, jobRoleId, cityCode }) {
 }
 
 /**
- * The text and values of one report query: `type` counted per combination of `keys` (the group first, then any
- * split column), with the filters. Exported for the tests.
+ * The FROM, WHERE and values of one report type with the filters (its own conditions, the date range when dated, then
+ * the shared filters). The count (reportQuery) and the Deployed list (deployedListQuery) both use it, so the list has
+ * exactly the records the Deployed count counts (decision 64). Exported for the tests.
  */
-export function reportQuery(type, filters, keys) {
+export function reportBase(type, filters) {
   const t = TYPES[type];
-  const dims = keys.map((key) => dimension(key, t.event));
   let n = t.fixed.length + 1;
   let range = "";
   const values = [...t.fixed];
@@ -148,16 +149,53 @@ export function reportQuery(type, filters, keys) {
     n += 2;
   }
   values.push(...filterValues(filters));
+  return { from: t.from, where: `${t.where}${range}${filterSql(n)}`, values };
+}
+
+/**
+ * The text and values of one report query: `type` counted per combination of `keys` (the group first, then any
+ * split column), with the filters. Exported for the tests.
+ */
+export function reportQuery(type, filters, keys) {
+  const t = TYPES[type];
+  const dims = keys.map((key) => dimension(key, t.event));
+  const base = reportBase(type, filters);
   const sql = `select ${[...dims.map((d) => d.select), t.measures].join(", ")}
-     from ${t.from}
-    where ${t.where}${range}${filterSql(n)}
+     from ${base.from}
+    where ${base.where}
     group by ${dims.map((d) => d.groupBy).join(", ")}`;
-  return { sql, values };
+  return { sql, values: base.values };
 }
 
 /** Runs one report query → rows of the group keys + count (+ finalCents for endorsed). */
 export async function countReport(type, filters, keys, db = pool) {
   const { sql, values } = reportQuery(type, filters, keys);
+  const { rows } = await db.query(sql, values);
+  return rows;
+}
+
+// Decision 64: the ONLY applicant data the reports select (Deployed list; HR and admin). The full name as the email log
+// writes it, the job title, the client and the Philippine day of the deployment; no email, phone, address or ids.
+const DEPLOYED_LIST_COLUMNS = `trim(concat_ws(' ', p.first_name, p.middle_name, p.last_name, p.suffix)) as "applicantName",
+           v.job_title as "jobTitle", c.company_name as "client",
+           to_char(a.status_changed_at at time zone 'Asia/Manila', 'YYYY-MM-DD') as "deployedOn"`;
+
+/**
+ * The Deployed list (decision 64): one row per application the Deployed count counts (the same FROM, WHERE and values,
+ * from reportBase), newest deployment first. Exported for the tests.
+ */
+export function deployedListQuery(filters) {
+  const base = reportBase(T.HIRES, filters);
+  const sql = `select ${DEPLOYED_LIST_COLUMNS}
+     from ${base.from}
+    where ${base.where}
+    order by a.status_changed_at desc, a.application_id`;
+  return { sql, values: base.values };
+}
+
+/** Runs the Deployed list → [{ applicantName, jobTitle, client, deployedOn }]. */
+export async function listDeployed(filters, db = pool) {
+  const { sql, values } = deployedListQuery(filters);
   const { rows } = await db.query(sql, values);
   return rows;
 }

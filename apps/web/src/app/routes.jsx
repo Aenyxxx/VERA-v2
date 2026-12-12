@@ -27,6 +27,7 @@ import EndorsementVacancy from "@/pages/admin/EndorsementVacancy";
 import InterviewEvaluation from "@/pages/admin/InterviewEvaluation";
 import Interviews from "@/pages/admin/Interviews";
 import Screening from "@/pages/admin/Screening";
+import ReportPrint from "@/pages/admin/ReportPrint";
 import Reports from "@/pages/admin/Reports";
 import ResumeHistory from "@/pages/admin/ResumeHistory";
 import ScheduleInterview from "@/pages/admin/ScheduleInterview";
@@ -139,6 +140,8 @@ export const routes = [
           { path: "/admin/endorsements/:vacancyId/print/:endorsementId", element: <EndorsementPrint /> },
           // Decision 56 (p11): the competency score sheet, also without the admin layout (Print shows only the sheet).
           { path: "/admin/interviews/:vacancyId/:applicationId/score-sheet", element: <ScoreSheet /> },
+          // Decision 64: the printable report (any type; the Deployed one with names), also without the admin layout.
+          { path: "/admin/reports/print", element: <ReportPrint /> },
         ],
       },
       {

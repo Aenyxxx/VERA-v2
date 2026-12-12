@@ -1,6 +1,7 @@
 // Recruitment Reports (decision 57, panel p12; A15, A24, A34): the report types, groups and columns. ONE list, used by
 // the API (the zod whitelist, the SQL map keys, the CSV header) and the web (the builder and the table).
-// Cut line A24: no saved reports, no PDF export.
+// Cut line A24: no saved reports, no PDF export. Decision 64 (Deployed report only): a list of the deployed applicants
+// (name, job title, client, deployed date) on screen, in its own CSV and in the print view (browser Save as PDF).
 
 /** What a report counts (one whitelisted SQL each, apps/api/src/modules/reports/reports.repository.js). */
 export const REPORT_TYPE = Object.freeze({
@@ -84,3 +85,19 @@ export const REPORT_NONE = "none";
 export const NO_JOB_ROLE_LABEL = "No job role"; // vacancies made before decision 51
 export const NO_CLIENT_LABEL = "No client"; // a pool entry whose applicant has no application row
 export const NO_CITY_LABEL = "No city on profile"; // profiles made before decision 46
+
+/** Decision 64: the Deployed list's columns (the API's field → the header on screen, in print and in its CSV). */
+export const DEPLOYED_LIST_LABELS = Object.freeze({
+  applicantName: "Applicant",
+  jobTitle: "Job title",
+  client: "Client",
+  deployedOn: "Deployed on",
+});
+
+const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** A Philippine calendar day "2026-12-05" → "Dec 5, 2026" (plain text: no time zone involved). */
+export function dayLabel(day) {
+  const [year, month, date] = day.split("-");
+  return `${MONTH_NAMES[Number(month) - 1]} ${Number(date)}, ${year}`;
+}

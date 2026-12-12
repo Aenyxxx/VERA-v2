@@ -1,7 +1,10 @@
 // Decision 57 (panel p12; A15, A24, A34): Recruitment Reports. Runs the four report queries with the same filters and
 // group, merges them by group, and computes the totals, the tiles and the chart. Read-only: nothing is stored (no
 // saved reports, A24). The CSV export has the same numbers as the screen (lib/csv.js: BOM, quoting, formula guard).
+// Decision 64: the Deployed list (names) and its own CSV; the report and its CSV above never contain applicant data.
 import {
+  dayLabel,
+  DEPLOYED_LIST_LABELS,
   NO_CITY_LABEL,
   NO_CLIENT_LABEL,
   NO_JOB_ROLE_LABEL,
@@ -17,7 +20,7 @@ import {
 
 import { toCsv } from "../../lib/csv.js";
 
-import { countReport } from "./reports.repository.js";
+import { countReport, listDeployed } from "./reports.repository.js";
 
 // The id field of each group key (rows are merged on these) and the label field shown for it.
 const KEY_ID = { [G.JOB_ROLE]: "jobRoleId", [G.CLIENT]: "companyId", [G.CITY]: "cityCode", [G.MONTH]: "month" };
@@ -175,5 +178,27 @@ export async function exportReport(query) {
   return {
     fileName: `vera-report-${query.type}-${query.from}-to-${query.to}.csv`,
     csv: toCsv(header, [...body, total]),
+  };
+}
+
+/**
+ * GET /api/admin/reports/deployed → { rows, total } (decision 64): every deployed applicant of the report's range and
+ * filters (type, group and columns do not apply), so total = the Deployed tile for the same filters. No cap.
+ */
+export async function deployedList(query) {
+  const rows = await listDeployed(query);
+  return { rows, total: rows.length };
+}
+
+/** GET /api/admin/reports/deployed.csv → { fileName, csv }: every row of the list, the day as "Dec 5, 2026". */
+export async function exportDeployed(query) {
+  const rows = await listDeployed(query);
+  const fields = Object.keys(DEPLOYED_LIST_LABELS);
+  return {
+    fileName: `vera-deployed-applicants-${query.from}-to-${query.to}.csv`,
+    csv: toCsv(
+      fields.map((field) => DEPLOYED_LIST_LABELS[field]),
+      rows.map((row) => fields.map((field) => (field === "deployedOn" ? dayLabel(row.deployedOn) : row[field]))),
+    ),
   };
 }

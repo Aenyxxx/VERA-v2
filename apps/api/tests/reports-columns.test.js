@@ -1,7 +1,7 @@
 // Decision 57: the report SQL is only run against mocks in reports.test.js, which cannot catch a column that does not
 // exist (it once read c.name; the column is company.company_name). This static test reads the repository's SQL, takes
 // every alias.column it names and checks each column is created by a migration (helpers/migrationColumns.js, shared
-// with email-log-columns.test.js).
+// with email-log-columns.test.js). Decision 64: the Deployed list's columns are checked the same way.
 import { describe, expect, it } from "vitest";
 
 import { aliasColumnsIn, columnsOf } from "./helpers/migrationColumns.js";
@@ -41,6 +41,13 @@ describe("every column the report SQL names exists in the migrations", () => {
         "tp.availability",
         "u.account_status",
         "u.talent_pool_opt_in",
+        // decision 64: the Deployed list's select and order
+        "p.first_name",
+        "p.middle_name",
+        "p.last_name",
+        "p.suffix",
+        "v.job_title",
+        "a.application_id",
       ]),
     );
   });

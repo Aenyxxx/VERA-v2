@@ -2,7 +2,18 @@
 // date presets that replace decision 40-4's Week / Month / Year selector.
 import { describe, expect, it } from "vitest";
 
-import { activePreset, manilaToday, monthLabel, presetRange, rangeLabel, readReport, reportQueryString, reportSearchParams } from "./params";
+import {
+  activePreset,
+  ALL_TIME_FROM,
+  manilaToday,
+  monthLabel,
+  PRESETS,
+  presetRange,
+  rangeLabel,
+  readReport,
+  reportQueryString,
+  reportSearchParams,
+} from "./params";
 
 const SAT = new Date("2026-12-05T02:00:00Z"); // Saturday Dec 5, 2026, 10:00 in Manila
 const read = (query, now = SAT) => readReport(new URLSearchParams(query), now);
@@ -25,6 +36,23 @@ describe("Philippine dates and presets", () => {
     expect(activePreset({ from: "2026-12-01", to: "2026-12-05" }, SAT)).toBe("month");
     expect(activePreset({ from: "2026-11-30", to: "2026-12-05" }, SAT)).toBe("week");
     expect(activePreset({ from: "2026-11-01", to: "2026-11-30" }, SAT)).toBeNull();
+  });
+
+  it("decision 64: All time = the fixed 2025-01-01 → today (Manila), after This year; never the same range as This year", () => {
+    expect(ALL_TIME_FROM).toBe("2025-01-01");
+    expect(PRESETS.map((p) => p.label)).toEqual(["This week", "This month", "This year", "All time"]);
+    expect(presetRange("all", SAT)).toEqual({ from: "2025-01-01", to: "2026-12-05" });
+    expect(presetRange("all", new Date("2026-12-31T16:30:00Z"))).toEqual({ from: "2025-01-01", to: "2027-01-01" }); // Manila day
+    expect(activePreset({ from: "2025-01-01", to: "2026-12-05" }, SAT)).toBe("all");
+    expect(activePreset({ from: "2026-01-01", to: "2026-12-05" }, SAT)).toBe("year");
+    expect(presetRange("all", SAT)).not.toEqual(presetRange("year", SAT));
+    expect(rangeLabel(ALL_TIME_FROM, "2026-12-05")).toBe("Jan 1, 2025 to Dec 5, 2026");
+  });
+
+  it("an All time URL is kept as is (the page sends the real From and To; this month stays the default)", () => {
+    expect(read("from=2025-01-01&to=2026-12-05")).toMatchObject({ from: "2025-01-01", to: "2026-12-05" });
+    expect(reportQueryString(read("type=hires&from=2025-01-01&to=2026-12-05"))).toContain("from=2025-01-01&to=2026-12-05");
+    expect(read("")).toMatchObject({ from: "2026-12-01", to: "2026-12-05" });
   });
 
   it("labels: 'Dec 2026'; one-year and two-year ranges", () => {

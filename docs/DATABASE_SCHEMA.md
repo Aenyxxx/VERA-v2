@@ -688,6 +688,16 @@ select <group>, count(*)::int as "count"
 - `endorsement_item` has no `created_at`; its batch's `sent_at` is written in the same Notify transaction (decision 39-3).
 - City = the applicant's `city_code` (decision 46), so each record is in one group; null = "No city on profile". `job_role_id` null = "No job role" (vacancies before 51); a pool entry without an application has no vacancy, so it is "No job role" / "No client".
 - `tests/reports-columns.test.js` checks every column named here against the migrations.
+- **Deployed list** (decision 64; HR and admin; the only report query that selects applicant data). `reportBase(type, filters)` returns the type's FROM, WHERE (its own conditions + the PH range + `<filters>`) and values; the counts and this list both use it, so the list has exactly the rows the Deployed count counts:
+```sql
+select trim(concat_ws(' ', p.first_name, p.middle_name, p.last_name, p.suffix)) as "applicantName",
+       v.job_title as "jobTitle", c.company_name as "client",
+       to_char(a.status_changed_at at time zone 'Asia/Manila', 'YYYY-MM-DD') as "deployedOn"
+  from public.application a (+ the Deployed joins)
+ where a.status = $1 ('hired') and <PH range on a.status_changed_at> and <filters>
+ order by a.status_changed_at desc, a.application_id;
+```
+  No email, phone, address or ids. The inner joins are on NOT NULL keys and the job role is a LEFT join (one row per application), and `hired` is final (decision 37C), so `status_changed_at` is the deployment time.
 
 ## 7. Applying this schema to your existing Supabase project
 

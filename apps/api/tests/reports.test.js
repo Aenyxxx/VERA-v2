@@ -3,10 +3,16 @@
 // pool mocked: merging, the empty groups, totals = tiles, the average from the sums of the scored items, the whole-
 // percent "% of endorsed" (also above 100), ordering, the CSV (BOM, quoting, formula guard, no applicant data), roles
 // and the 400s. reports-columns.test.js checks every column against the migrations (mocks cannot).
+// Decision 64: the Deployed list (names) and its CSV: the same FROM / WHERE / values as the Deployed count, so its rows
+// = the Deployed total; no other report runs it or returns a name. Every name here is fake.
+import { readFileSync } from "node:fs";
+
 import {
   ACCOUNT_STATUS,
   APPLICATION_STATUS,
   BLOCKS_APPLYING_STATUSES,
+  dayLabel,
+  DEPLOYED_LIST_LABELS,
   ENDORSEMENT_STATUS,
   NO_CITY_LABEL,
   NO_CLIENT_LABEL,
@@ -32,7 +38,7 @@ vi.mock("../src/lib/supabaseAdmin.js", () => ({ supabaseAdmin: { auth: { getUser
 
 const { pool } = await import("../src/db/pool.js");
 const { supabaseAdmin } = await import("../src/lib/supabaseAdmin.js");
-const { reportQuery } = await import("../src/modules/reports/reports.repository.js");
+const { deployedListQuery, reportBase, reportQuery } = await import("../src/modules/reports/reports.repository.js");
 const { averageFinal, percentOfEndorsed } = await import("../src/modules/reports/reports.service.js");
 const { freePoolEntry } = await import("../src/domain/pool.js");
 const { app } = await import("../src/app.js");
@@ -46,10 +52,17 @@ const norm = (sql) => sql.replace(/\s+/g, " ").trim();
 let role;
 let results; // the four report types, as the main grouping returns them
 let chartResults; // the chart queries (by job role), when the main grouping is something else
+let deployedRows; // decision 64: what the Deployed list query returns
 let queries;
 
-/** The report type of a query, read from its own base text. */
+const DEPLOYED_LIST = "deployed_list";
+// Fake people (never real data): an accent for the BOM check, a formula start for the guard.
+const PENA = { applicantName: "Juana Peña Dela Cruz", jobTitle: "Cashier", client: "Kabayan Mart", deployedOn: "2026-12-05" };
+const FORMULA = { applicantName: "=Test Applicant", jobTitle: "Store Crew", client: 'Clay "Go" Inc.', deployedOn: "2026-12-02" };
+
+/** The report type of a query, read from its own base text (the Deployed list first: it shares the Deployed base). */
 function typeOf(sql) {
+  if (sql.includes('as "applicantName"')) return DEPLOYED_LIST;
   if (sql.includes("public.endorsement_item ei")) return REPORT_TYPE.ENDORSED;
   if (sql.includes("public.talent_pool tp")) return REPORT_TYPE.PROSPECT_POOL;
   if (sql.includes("a.status = $1::public.application_status")) return REPORT_TYPE.HIRES;
@@ -62,12 +75,14 @@ beforeEach(() => {
   role = "hr";
   results = {};
   chartResults = null;
+  deployedRows = [PENA, FORMULA];
   queries = [];
   supabaseAdmin.auth.getUser.mockResolvedValue({ data: { user: { id: USER_ID } }, error: null });
   pool.query.mockImplementation(async (sql, params) => {
     if (sql.includes("from public.user_account\n") && sql.includes("where user_account_id = $1")) return { rows: [account({ role })] };
     const type = typeOf(sql);
     queries.push({ sql: norm(sql), params, type });
+    if (type === DEPLOYED_LIST) return { rows: deployedRows };
     const source = isChart(sql) && chartResults ? chartResults : results;
     return { rows: source[type] ?? [] };
   });
@@ -95,6 +110,15 @@ describe("@vera/shared report constants", () => {
     expect(REPORT_TYPE_MEASURE).toEqual({ endorsed: "endorsed", prospect_pool: "prospectPool", hires: "hired", applications: "applications" });
     expect(REPORT_DEFAULTS).toEqual({ type: "endorsed", groupBy: "jobRole", columns: ["endorsed", "prospectPool", "hired", "avgFinal"] });
     expect([NO_JOB_ROLE_LABEL, NO_CLIENT_LABEL, NO_CITY_LABEL]).toEqual(["No job role", "No client", "No city on profile"]);
+  });
+
+  it("decision 64: the Deployed list's four columns in order; dayLabel writes a Philippine day as 'Dec 5, 2026'", () => {
+    expect(DEPLOYED_LIST_LABELS).toEqual({ applicantName: "Applicant", jobTitle: "Job title", client: "Client", deployedOn: "Deployed on" });
+    expect(Object.keys(DEPLOYED_LIST_LABELS)).toEqual(["applicantName", "jobTitle", "client", "deployedOn"]);
+    expect(dayLabel("2026-12-05")).toBe("Dec 5, 2026");
+    expect(dayLabel("2026-01-01")).toBe("Jan 1, 2026");
+    expect(dayLabel("2026-10-31")).toBe("Oct 31, 2026");
+    expect(dayLabel("2027-02-28")).toBe("Feb 28, 2027");
   });
 });
 
@@ -213,6 +237,73 @@ describe("report SQL: each type × each group (whitelisted text, every value a p
         expect(text).not.toMatch(/email|first_name|last_name|middle_name|contact_number|address_line|barangay|zip_code/);
       }
     }
+  });
+});
+
+// ---------------------------------------------------------------- decision 64: the Deployed list SQL
+
+const HIRES_FROM = TYPE_SQL[REPORT_TYPE.HIRES].from[0];
+const HIRES_WHERE = TYPE_SQL[REPORT_TYPE.HIRES].where;
+const LIST_SELECT = `select trim(concat_ws(' ', p.first_name, p.middle_name, p.last_name, p.suffix)) as "applicantName", v.job_title as "jobTitle", c.company_name as "client", to_char(a.status_changed_at at time zone 'Asia/Manila', 'YYYY-MM-DD') as "deployedOn"`;
+
+/** The WHERE part of a normalized query (between "where " and the group by / order by). */
+const whereOf = (sql) => norm(sql).match(/ where (.*?) (group|order) by /)[1];
+
+// The filter combinations of the proof; each one a valid report query (from ≤ to).
+const COMBOS = [
+  ["no filter", FILTERS],
+  ["a client", { ...FILTERS, companyId: COMPANY }],
+  ["a job role", { ...FILTERS, jobRoleId: ROLE }],
+  ["No job role", { ...FILTERS, jobRoleId: "none" }],
+  ["a city", { ...FILTERS, cityCode: CITY }],
+  ["No city on profile", { ...FILTERS, cityCode: "none" }],
+  ["every filter together", { ...FILTERS, companyId: COMPANY, jobRoleId: ROLE, cityCode: CITY }],
+  ["one day", { from: "2026-12-05", to: "2026-12-05" }],
+  ["all time (the web preset's From)", { from: "2025-01-01", to: "2026-12-12" }],
+];
+
+describe("Deployed list SQL (decision 64): the Deployed count's own FROM / WHERE / values, names only here", () => {
+  it("the exact text: four allow-listed columns, the Deployed base, newest deployment first; every value a parameter", () => {
+    const { sql, values } = deployedListQuery(FILTERS);
+    expect(norm(sql)).toBe(`${LIST_SELECT} ${HIRES_FROM} ${HIRES_WHERE} order by a.status_changed_at desc, a.application_id`);
+    expect(values).toEqual(TYPE_SQL[REPORT_TYPE.HIRES].values);
+    expect(sql).not.toContain("2026-12");
+  });
+
+  it("selects no email, phone, address, birthdate, photo or id", () => {
+    const select = norm(deployedListQuery(FILTERS).sql).split(" from ")[0];
+    expect(select).not.toMatch(/email|contact_number|address_line|barangay|zip_code|city_code|birth|photo|_id\b|resume/);
+    expect([...select.matchAll(/as "(\w+)"/g)].map((m) => m[1])).toEqual(Object.keys(DEPLOYED_LIST_LABELS));
+  });
+
+  it.each(COMBOS)("%s: the list's FROM, WHERE and values = the Deployed count's, for every group (so rows = total)", (_, filters) => {
+    const list = deployedListQuery(filters);
+    const base = reportBase(REPORT_TYPE.HIRES, filters);
+    expect(list.values).toEqual(base.values);
+    expect(norm(list.sql)).toContain(`from ${norm(base.from)} where ${norm(base.where)} order by`);
+    for (const group of Object.values(REPORT_GROUP)) {
+      const count = reportQuery(REPORT_TYPE.HIRES, filters, [group]);
+      expect(count.values).toEqual(list.values);
+      expect(whereOf(count.sql)).toBe(whereOf(list.sql));
+      expect(norm(count.sql)).toContain(norm(base.from));
+    }
+  });
+
+  it("reportBase is the base of every report type (the counts' text is unchanged by the split)", () => {
+    for (const type of Object.values(REPORT_TYPE)) {
+      const base = reportBase(type, FILTERS);
+      const count = reportQuery(type, FILTERS, ["jobRole"]);
+      expect(count.values).toEqual(base.values);
+      expect(norm(count.sql)).toContain(`from ${norm(base.from)} where ${norm(base.where)} group by`);
+    }
+  });
+
+  it("names are selected in ONE place of the repository: DEPLOYED_LIST_COLUMNS", () => {
+    const source = readFileSync(new URL("../src/modules/reports/reports.repository.js", import.meta.url), "utf8");
+    for (const column of ["first_name", "middle_name", "last_name", "suffix"]) expect(source.split(column)).toHaveLength(2);
+    const block = source.slice(source.indexOf("const DEPLOYED_LIST_COLUMNS"), source.indexOf("/**", source.indexOf("const DEPLOYED_LIST_COLUMNS")));
+    expect(block).toContain("p.first_name, p.middle_name, p.last_name, p.suffix");
+    expect(source.match(/DEPLOYED_LIST_COLUMNS/g)).toHaveLength(3); // the header comment, the constant, its one use
   });
 });
 
@@ -473,25 +564,152 @@ describe("GET /api/admin/reports/export.csv", () => {
   });
 });
 
+// ---------------------------------------------------------------- decision 64: the Deployed list
+
+describe("GET /api/admin/reports/deployed (decision 64)", () => {
+  it("every row in the query's order, total = the number of rows; ONE read-only query, the Deployed base", async () => {
+    const res = await call(`/api/admin/reports/deployed?${RANGE}`);
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({ rows: [PENA, FORMULA], total: 2 });
+    expect(queries).toHaveLength(1);
+    expect(queries[0].type).toBe(DEPLOYED_LIST);
+    expect(queries[0].sql).toBe(norm(deployedListQuery(FILTERS).sql));
+    expect(queries[0].params).toEqual(TYPE_SQL[REPORT_TYPE.HIRES].values);
+  });
+
+  it("type, group and columns do not change the list (the report's query string works as is)", async () => {
+    await call(`/api/admin/reports/deployed?${RANGE}&type=endorsed&groupBy=month&columns=applications`);
+    expect(queries).toHaveLength(1);
+    expect(queries[0].sql).toBe(norm(deployedListQuery(FILTERS).sql));
+  });
+
+  it.each([
+    ["no filter", ""],
+    ["a client and a job role", `companyId=${COMPANY}&jobRoleId=${ROLE}`],
+    ["No job role and No city on profile", "jobRoleId=none&cityCode=none"],
+    ["a city", `cityCode=${CITY}`],
+  ])("%s: the list gets the Deployed count's exact parameters, and its total = the Deployed tile", async (_, filter) => {
+    const query = `${RANGE}${filter ? `&${filter}` : ""}`;
+    results = { hires: [{ jobRoleId: ROLE, jobRole: "Cashier", count: 1 }, { jobRoleId: null, jobRole: null, count: 1 }] };
+    const report = await reportOf(`type=hires&${filter}`);
+    const list = (await call(`/api/admin/reports/deployed?${query}`)).body.data;
+    const countQuery = queries.find((q) => q.type === REPORT_TYPE.HIRES);
+    const listQuery = queries.find((q) => q.type === DEPLOYED_LIST);
+    expect(listQuery.params).toEqual(countQuery.params);
+    expect(whereOf(listQuery.sql)).toBe(whereOf(countQuery.sql));
+    expect(list.total).toBe(report.tiles.hired);
+    expect(list.rows).toHaveLength(report.totals.hired);
+  });
+
+  it("All time (the web preset: from 2025-01-01 to today) is accepted and includes a deployment from an earlier month", async () => {
+    const october = { applicantName: "Pedro Test Santos", jobTitle: "Bagger", client: "Kabayan Mart", deployedOn: "2026-10-14" };
+    deployedRows = [PENA, october];
+    const res = await call("/api/admin/reports/deployed?from=2025-01-01&to=2026-12-12");
+    expect(res.status).toBe(200);
+    expect(res.body.data.rows).toContainEqual(october);
+    expect(res.body.data.total).toBe(2);
+    expect(queries[0].params.slice(1, 3)).toEqual(["2025-01-01", "2026-12-12"]);
+  });
+
+  it("no cap on the span: a range of many years is accepted (the schema has no minimum date or maximum span)", async () => {
+    expect((await call("/api/admin/reports/deployed?from=2000-01-01&to=2026-12-12")).status).toBe(200);
+    expect((await call("/api/admin/reports?from=2000-01-01&to=2026-12-12")).status).toBe(200);
+  });
+
+  it("an empty list → rows [] and total 0", async () => {
+    deployedRows = [];
+    expect((await call(`/api/admin/reports/deployed?${RANGE}`)).body.data).toEqual({ rows: [], total: 0 });
+  });
+
+  it.each(["/deployed", "/deployed.csv"])("400 on a bad filter or range on %s; nothing read", async (path) => {
+    for (const query of [`${RANGE}&companyId=not-a-uuid`, `${RANGE}&cityCode=Baliuag`, "from=2026-12-07&to=2026-12-06", "to=2026-12-06"]) {
+      const res = await call(`/api/admin/reports${path}?${query}`);
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe("VALIDATION_ERROR");
+    }
+    expect(queries).toHaveLength(0);
+  });
+});
+
+describe("GET /api/admin/reports/deployed.csv (decision 64)", () => {
+  it("BOM, the four headers, every row with the day as 'Dec 5, 2026', quoted cells, formula guard, CRLF, file name, no-store", async () => {
+    const res = await call(`/api/admin/reports/deployed.csv?${RANGE}`);
+    expect(res.status).toBe(200);
+    expect(res.headers["content-type"]).toBe("text/csv; charset=utf-8");
+    expect(res.headers["content-disposition"]).toBe('attachment; filename="vera-deployed-applicants-2026-12-01-to-2026-12-06.csv"');
+    expect(res.headers["cache-control"]).toBe("no-store");
+    expect(res.text.charCodeAt(0)).toBe(0xfeff);
+    expect(res.text).toBe(
+      "﻿" +
+        [
+          '"Applicant","Job title","Client","Deployed on"',
+          '"Juana Peña Dela Cruz","Cashier","Kabayan Mart","Dec 5, 2026"',
+          '"\'=Test Applicant","Store Crew","Clay ""Go"" Inc.","Dec 2, 2026"',
+        ].join("\r\n") +
+        "\r\n",
+    );
+    expect(queries.map((q) => q.type)).toEqual([DEPLOYED_LIST]);
+  });
+
+  it("the file name shows the real From and To (All time: from 2025-01-01)", async () => {
+    const res = await call("/api/admin/reports/deployed.csv?from=2025-01-01&to=2026-12-12");
+    expect(res.headers["content-disposition"]).toBe('attachment; filename="vera-deployed-applicants-2025-01-01-to-2026-12-12.csv"');
+  });
+
+  it("an empty list: the BOM and the header only", async () => {
+    deployedRows = [];
+    const res = await call(`/api/admin/reports/deployed.csv?${RANGE}`);
+    expect(res.text).toBe('﻿"Applicant","Job title","Client","Deployed on"\r\n');
+  });
+});
+
+describe("the report and its CSV return no applicant data for any type, Deployed included (only /deployed* has names)", () => {
+  const combos = Object.values(REPORT_TYPE).flatMap((type) => Object.values(REPORT_GROUP).map((group) => [type, group]));
+
+  it.each(combos)("%s by %s: the report and its CSV never run the list query and contain no name", async (type, group) => {
+    const query = `${RANGE}&type=${type}&groupBy=${group}&columns=${Object.values(REPORT_COLUMN).join(",")}`;
+    const report = await call(`/api/admin/reports?${query}`);
+    const csv = await call(`/api/admin/reports/export.csv?${query}`);
+    expect(report.status).toBe(200);
+    expect(csv.status).toBe(200);
+    expect(queries.some((q) => q.type === DEPLOYED_LIST)).toBe(false);
+    for (const text of [JSON.stringify(report.body), csv.text]) {
+      expect(text).not.toContain(PENA.applicantName);
+      expect(text).not.toContain("Test Applicant");
+      expect(text).not.toMatch(/applicantName|deployedOn/);
+    }
+  });
+
+  it("the aggregate CSV of the Deployed report is unchanged: counts only, no list section", async () => {
+    results = { hires: [{ jobRoleId: ROLE, jobRole: "Cashier", count: 2 }] };
+    const res = await call(`/api/admin/reports/export.csv?${RANGE}&type=hires&columns=hired`);
+    expect(res.text).toBe('﻿"Job role","Deployed"\r\n"Cashier","2"\r\n"Total","2"\r\n');
+  });
+});
+
 // ---------------------------------------------------------------- roles
 
 describe("roles (HR and admin; rule 4 is staff-only here)", () => {
-  it.each(["hr", "admin"])("%s → 200 on the report and the export", async (r) => {
+  // Decision 64: the Deployed list and its CSV have the same roles as the report.
+  const PATHS = ["", "/export.csv", "/deployed", "/deployed.csv"];
+
+  it.each(["hr", "admin"])("%s → 200 on the report, the export, the Deployed list and its CSV", async (r) => {
     role = r;
-    expect((await call(`/api/admin/reports?${RANGE}`)).status).toBe(200);
-    expect((await call(`/api/admin/reports/export.csv?${RANGE}`)).status).toBe(200);
+    for (const path of PATHS) expect((await call(`/api/admin/reports${path}?${RANGE}`)).status).toBe(200);
   });
 
-  it("applicant → 403 on both; nothing read", async () => {
-    role = "applicant";
-    expect((await call(`/api/admin/reports?${RANGE}`)).status).toBe(403);
-    expect((await call(`/api/admin/reports/export.csv?${RANGE}`)).status).toBe(403);
+  it.each(["applicant", "client"])("%s → 403 on all four; nothing read", async (r) => {
+    role = r;
+    for (const path of PATHS) {
+      const res = await call(`/api/admin/reports${path}?${RANGE}`);
+      expect(res.status).toBe(403);
+      expect(res.text).not.toContain(PENA.applicantName);
+    }
     expect(queries).toHaveLength(0);
   });
 
-  it("no token → 401", async () => {
-    const res = await request(app).get(`/api/admin/reports?${RANGE}`);
-    expect(res.status).toBe(401);
+  it("no token → 401 on all four; nothing read", async () => {
+    for (const path of PATHS) expect((await request(app).get(`/api/admin/reports${path}?${RANGE}`)).status).toBe(401);
     expect(queries).toHaveLength(0);
   });
 });

@@ -1,7 +1,9 @@
 // Recruitment Reports (decision 57, p12; HR and admin): real data from GET /api/admin/reports, replacing the decision
 // 34 / 40-4 sample preview. The builder writes the report into the URL and the page reads it back; the tiles, the
 // "Endorsed and prospect pool by job role" chart and the table with its Total row come from the API; Export CSV
-// downloads the same report. Cut line A24: no saved reports, no PDF (and no Excel: the CSV replaces it).
+// downloads the same report. Cut line A24: no saved reports, no PDF download (and no Excel: the CSV replaces it).
+// Decision 64: the Deployed report lists the deployed applicants (fake names here) with Export names (CSV); Print / Save
+// as PDF opens /admin/reports/print with the same report; the All time preset.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -46,7 +48,12 @@ const EMPTY = {
   totals: { endorsed: 0, prospectPool: 0, hired: 0, applications: 0, avgFinal: null },
 };
 
+// Decision 64: fake deployed applicants
+const PENA = { applicantName: "Juana Peña Dela Cruz", jobTitle: "Cashier", client: "Kabayan Mart", deployedOn: "2026-12-05" };
+const OCTOBER = { applicantName: "Pedro Test Santos", jobTitle: "Bagger", client: "Kabayan Mart", deployedOn: "2026-10-14" };
+
 let report;
+let deployedList;
 
 function LocationProbe() {
   const location = useLocation();
@@ -67,6 +74,7 @@ function renderPage(path = "/admin/reports") {
 }
 
 const reportCalls = () => api.get.mock.calls.map(([path]) => path).filter((p) => p.startsWith("/admin/reports?"));
+const deployedCalls = () => api.get.mock.calls.map(([path]) => path).filter((p) => p.startsWith("/admin/reports/deployed"));
 const tile = (label) => {
   const number = within(screen.getByRole("region", { name: "Totals" })).getByText(label).nextElementSibling;
   return { value: number.textContent, caption: number.nextElementSibling?.textContent };
@@ -78,8 +86,10 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-12-05T02:00:00Z")); // Saturday Dec 5, 2026, 10:00 in Manila
   report = REPORT;
+  deployedList = { rows: [PENA], total: 1 };
   api.get.mockImplementation(async (path) => {
     if (path.startsWith("/admin/reports?")) return report;
+    if (path.startsWith("/admin/reports/deployed?")) return deployedList;
     if (path === "/admin/job-roles?status=all") return [{ jobRoleId: ROLE, name: "Cashier", isActive: true }];
     if (path === "/geo/provinces") return [{ code: PROVINCE, name: "Bulacan" }];
     if (path === `/geo/provinces/${PROVINCE}/cities`) return [{ code: CITY, name: "City of Baliwag" }];
@@ -319,13 +329,15 @@ describe("Recruitment Reports (decision 57)", () => {
     await waitFor(() => expect(tile("Deployed")).toEqual({ value: "3", caption: "150% of endorsed" }));
   });
 
-  it("Export CSV downloads the same report and saves the file; no Export PDF / Export Excel (A24)", async () => {
+  it("Export CSV downloads the same report and saves the file; no Export PDF / Export Excel download (A24); decision 64: Print / Save as PDF is a link to the print view", async () => {
     const user = userEvent.setup();
     renderPage();
     await screen.findByText("Cashier", { selector: "td *" });
     expect(screen.queryByRole("button", { name: /Export PDF/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Export Excel/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Export PDF|Export Excel/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Save report/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Print / Save as PDF" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Export CSV" }));
     expect(api.download).toHaveBeenCalledWith(`/admin/reports/export.csv?${DEFAULT_QUERY}`);
     await waitFor(() => expect(saveFile).toHaveBeenCalledWith({ blob: expect.any(Blob), filename: "vera-report-endorsed-2026-12-01-to-2026-12-05.csv" }));
@@ -383,5 +395,111 @@ describe("Recruitment Reports (decision 57)", () => {
     expect(screen.getByRole("button", { name: "Export CSV" })).toHaveClass("w-full", "sm:w-auto");
     expect(within(builder).getByRole("button", { name: "Run report" })).toHaveClass("w-full");
     expect(screen.getByRole("table").parentElement).toHaveClass("overflow-x-auto"); // the table scrolls in its card
+    expect(screen.getByRole("link", { name: "Print / Save as PDF" })).toHaveClass("w-full", "sm:w-auto");
+  });
+});
+
+describe("decision 64: the Deployed list, Export names (CSV), Print / Save as PDF, All time", () => {
+  const HIRES_QUERY = "type=hires&from=2026-12-01&to=2026-12-05&groupBy=jobRole&columns=hired";
+  const deployedSection = () => screen.getByRole("region", { name: /^Deployed applicants/ });
+
+  it("the Deployed report lists every deployed applicant (name, job title, client, 'Dec 5, 2026'); the count = the Deployed tile", async () => {
+    report = { ...REPORT, tiles: { ...REPORT.tiles, hired: 2 }, totals: { ...REPORT.totals, hired: 2 } };
+    deployedList = { rows: [PENA, OCTOBER], total: 2 };
+    renderPage(`/admin/reports?${HIRES_QUERY}`);
+    expect(await screen.findByRole("heading", { name: "Deployed applicants (2)" })).toBeInTheDocument();
+    expect(deployedCalls()).toEqual([`/admin/reports/deployed?${HIRES_QUERY}`]); // the report's own query string
+    expect(reportCalls()).toEqual([`/admin/reports?${HIRES_QUERY}`]);
+    const table = within(deployedSection()).getByRole("table");
+    const [header, ...body] = within(table).getAllByRole("row");
+    expect(within(header).getAllByRole("columnheader").map((c) => c.textContent)).toEqual(["Applicant", "Job title", "Client", "Deployed on"]);
+    expect(body.map((r) => within(r).getAllByRole("cell").map((c) => c.textContent))).toEqual([
+      ["Juana Peña Dela Cruz", "Cashier", "Kabayan Mart", "Dec 5, 2026"],
+      ["Pedro Test Santos", "Bagger", "Kabayan Mart", "Oct 14, 2026"],
+    ]);
+    await waitFor(() => expect(tile("Deployed").value).toBe("2"));
+    expect(body).toHaveLength(Number(tile("Deployed").value));
+  });
+
+  it.each(["endorsed", "prospect_pool", "applications"])("%s: no list, no Export names (CSV), names never asked for", async (type) => {
+    renderPage(`/admin/reports?type=${type}&from=2026-12-01&to=2026-12-05`);
+    await screen.findByText("Cashier", { selector: "td *" });
+    expect(screen.queryByRole("region", { name: /^Deployed applicants/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Export names (CSV)" })).not.toBeInTheDocument();
+    expect(screen.queryByText(PENA.applicantName)).not.toBeInTheDocument();
+    expect(deployedCalls()).toEqual([]);
+  });
+
+  it("Export names (CSV) downloads the Deployed list of the same report and saves it; an error shows its message", async () => {
+    const user = userEvent.setup();
+    api.download.mockResolvedValue({ blob: new Blob(["x"]), filename: "vera-deployed-applicants-2026-12-01-to-2026-12-05.csv" });
+    renderPage(`/admin/reports?${HIRES_QUERY}`);
+    await within(await screen.findByRole("region", { name: /^Deployed applicants/ })).findByText(PENA.applicantName);
+    await user.click(screen.getByRole("button", { name: "Export names (CSV)" }));
+    expect(api.download).toHaveBeenCalledWith(`/admin/reports/deployed.csv?${HIRES_QUERY}`);
+    await waitFor(() =>
+      expect(saveFile).toHaveBeenCalledWith({ blob: expect.any(Blob), filename: "vera-deployed-applicants-2026-12-01-to-2026-12-05.csv" }),
+    );
+
+    api.download.mockRejectedValue(new ApiError(500, "INTERNAL", "Something went wrong. Please try again."));
+    await user.click(screen.getByRole("button", { name: "Export names (CSV)" }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Something went wrong. Please try again."));
+  });
+
+  it("an empty Deployed list: its empty state and Export names (CSV) disabled", async () => {
+    deployedList = { rows: [], total: 0 };
+    renderPage(`/admin/reports?${HIRES_QUERY}`);
+    expect(await screen.findByRole("heading", { name: "Deployed applicants (0)" })).toBeInTheDocument();
+    expect(within(deployedSection()).getByText("Nobody was deployed with these filters")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Export names (CSV)" })).toBeDisabled();
+  });
+
+  it("a Deployed list error shows the error state with Try again (the report table stays)", async () => {
+    const user = userEvent.setup();
+    api.get.mockImplementation(async (path) => {
+      if (path.startsWith("/admin/reports?")) return report;
+      if (path.startsWith("/admin/reports/deployed?")) throw new ApiError(500, "INTERNAL", "Something went wrong.");
+      return [];
+    });
+    renderPage(`/admin/reports?${HIRES_QUERY}`);
+    expect(await within(await screen.findByRole("region", { name: /^Deployed applicants/ })).findByText("This list could not be loaded")).toBeInTheDocument();
+    expect(screen.getByText("Cashier", { selector: "td *" })).toBeInTheDocument();
+    await user.click(within(deployedSection()).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(deployedCalls()).toHaveLength(2));
+  });
+
+  it("Print / Save as PDF opens the print view with the same report (province kept for the city name)", async () => {
+    const query = `type=hires&from=2026-11-01&to=2026-11-30&companyId=${COMPANY}&provinceCode=${PROVINCE}&cityCode=${CITY}&groupBy=client&columns=client%2Chired`;
+    renderPage(`/admin/reports?${query}`);
+    await waitFor(() => expect(reportCalls()).toHaveLength(1));
+    expect(screen.getByRole("link", { name: "Print / Save as PDF" })).toHaveAttribute("href", `/admin/reports/print?${query}`);
+  });
+
+  it("All time: From 2025-01-01 and To today (Manila); Run report sends them; the Deployed list includes an earlier month's deployment", async () => {
+    const user = userEvent.setup();
+    deployedList = { rows: [PENA, OCTOBER], total: 2 };
+    renderPage();
+    await screen.findByText("Cashier", { selector: "td *" });
+    const builder = screen.getByRole("form", { name: "Report builder" });
+    expect(within(builder).getByRole("button", { name: "This month" })).toHaveAttribute("aria-pressed", "true"); // still the default
+
+    await user.click(within(builder).getByRole("button", { name: "All time" }));
+    expect(within(builder).getByLabelText("From")).toHaveValue("2025-01-01");
+    expect(within(builder).getByLabelText("To")).toHaveValue("2026-12-05");
+    expect(within(builder).getByRole("button", { name: "All time" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(builder).getByRole("button", { name: "This year" })).toHaveAttribute("aria-pressed", "false");
+
+    await user.selectOptions(within(builder).getByLabelText("Report type"), "hires");
+    await user.click(within(builder).getByRole("button", { name: "Run report" }));
+    await waitFor(() => expect(searchOf().get("from")).toBe("2025-01-01"));
+    expect(searchOf().get("to")).toBe("2026-12-05");
+    await waitFor(() => expect(reportCalls()).toHaveLength(2));
+    expect(reportCalls()[1]).toContain("type=hires&from=2025-01-01&to=2026-12-05");
+    await waitFor(() => expect(deployedCalls()).toHaveLength(1));
+    expect(deployedCalls()[0]).toContain("from=2025-01-01&to=2026-12-05");
+    const list = await screen.findByRole("region", { name: /^Deployed applicants/ });
+    expect(await within(list).findByText("Pedro Test Santos")).toBeInTheDocument();
+    expect(within(list).getByText("Oct 14, 2026")).toBeInTheDocument();
+    expect(tile("Endorsed applicants").caption).toBe("Jan 1, 2025 to Dec 5, 2026"); // the real range
   });
 });

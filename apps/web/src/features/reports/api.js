@@ -17,3 +17,20 @@ export function useReport(queryString) {
 export function useExportReport() {
   return useMutation({ mutationFn: (queryString) => api.download(`/admin/reports/export.csv?${queryString}`) });
 }
+
+/**
+ * Decision 64: GET /api/admin/reports/deployed?… → { rows, total }, every deployed applicant of the report's range and
+ * filters (names; HR and admin). Only asked for when the report type is Deployed (`enabled`).
+ */
+export function useDeployedList(queryString, enabled) {
+  return useQuery({
+    queryKey: ["reports", "deployed", queryString],
+    queryFn: () => api.get(`/admin/reports/deployed?${queryString}`),
+    enabled,
+  });
+}
+
+/** Decision 64: GET /api/admin/reports/deployed.csv?… → { blob, filename } (every row of the Deployed list). */
+export function useExportDeployed() {
+  return useMutation({ mutationFn: (queryString) => api.download(`/admin/reports/deployed.csv?${queryString}`) });
+}

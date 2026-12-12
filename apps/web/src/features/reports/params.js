@@ -20,16 +20,28 @@ function isDay(text) {
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === text;
 }
 
-/** Decision 40-4's Week / Month / Year, now date-range presets (Philippine time, up to today). */
+/**
+ * Decision 64: All time starts on this fixed day. VERA's first record is newer (the first migration is Oct 6, 2026), and
+ * it is before Jan 1, 2026, so All time never equals This year (both would show as pressed). The API has no minimum date
+ * and no maximum span (reports.schemas.js), so the real From and To are sent and shown.
+ */
+export const ALL_TIME_FROM = "2025-01-01";
+
+/** Decision 40-4's Week / Month / Year, now date-range presets (Philippine time, up to today); decision 64: All time. */
 export const PRESETS = [
   { key: "week", label: "This week" },
   { key: "month", label: "This month" },
   { key: "year", label: "This year" },
+  { key: "all", label: "All time" },
 ];
 
-/** { from, to } of a preset: this week = Monday → today; this month = the 1st → today; this year = Jan 1 → today. */
+/**
+ * { from, to } of a preset: this week = Monday → today; this month = the 1st → today; this year = Jan 1 → today;
+ * all time = ALL_TIME_FROM → today.
+ */
 export function presetRange(key, now = new Date()) {
   const to = manilaToday(now);
+  if (key === "all") return { from: ALL_TIME_FROM, to };
   if (key === "year") return { from: `${to.slice(0, 4)}-01-01`, to };
   if (key === "week") {
     const day = new Date(`${to}T00:00:00Z`);
