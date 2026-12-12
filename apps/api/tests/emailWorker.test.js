@@ -19,6 +19,7 @@ import {
   shortError,
   startEmailWorker,
 } from "../src/jobs/emailWorker.js";
+import { EMAIL_FOOTER_SETTING } from "../src/lib/mailer.js";
 
 const NOW = new Date("2026-12-04T02:00:00.000Z");
 const TEMPLATE = { subject: "{title}", body: "Hello {first_name},\n\n{message}\n\nSee it in VERA: {link}" };
@@ -33,6 +34,7 @@ const pendingRow = (over = {}) => ({
   email: "ana@example.com",
   first_name: "Ana",
   ...TEMPLATE,
+  footer: null, // item 65: no saved footer (the default applies)
   ...over,
 });
 
@@ -76,6 +78,63 @@ describe("NEXT_PENDING_SQL", () => {
     expect(NEXT_PENDING_SQL).toMatch(/limit 1\s+for update of n skip locked/);
     expect(NEXT_PENDING_SQL).toMatch(/left join public\.email_template t on t\.template_key = n\.notification_type and t\.is_active/);
     expect(NEXT_PENDING_SQL).toMatch(/not \(n\.notification_id = any\(\$1::uuid\[\]\)\)/); // a row is tried once per run
+  });
+
+  it("item 65: reads the saved footer (system_setting email_footer, as text) with every row; no cache", () => {
+    expect(EMAIL_FOOTER_SETTING).toBe("email_footer");
+    expect(NEXT_PENDING_SQL).toMatch(
+      /\(select s\.setting_value #>> '\{\}' from public\.system_setting s where s\.setting_key = 'email_footer'\) as footer/,
+    );
+  });
+});
+
+// ---------------------------------------------------------------- item 65 (owner point 4): exactly what is sent
+
+describe("the edited subject, body and footer are exactly what the worker sends", () => {
+  const send = async (row) => {
+    const { pool } = fakePool([pendingRow(row)]);
+    const mailer = { send: vi.fn().mockResolvedValue({ messageId: "m1" }) };
+    const counts = await runEmailBatch({ pool, mailer, origin: "https://vera.example", now: NOW });
+    expect(counts.sent).toBe(1);
+    expect(mailer.send).toHaveBeenCalledOnce();
+    return mailer.send.mock.calls[0][0];
+  };
+
+  it("an edited template and a saved footer", async () => {
+    const email = await send({
+      subject: "VERA update: {title}",
+      body: "Good day {first_name},\n\n{message}\n\nOpen VERA: {link}\n\nThank you,\nThe recruitment team",
+      footer: "Confiable Manpower Solutions Inc.\nPlease do not reply to this email.",
+      link_path: "/applicant/documents",
+    });
+    expect(email).toEqual({
+      to: "ana@example.com",
+      subject: "VERA update: Application received",
+      text:
+        "Good day Ana,\n\nYour application for Cashier was received.\n\n" +
+        "Open VERA: https://vera.example/applicant/documents\n\nThank you,\nThe recruitment team\n\n" +
+        "--\nConfiable Manpower Solutions Inc.\nPlease do not reply to this email.\n",
+    });
+  });
+
+  it.each([null, "", "  \n  "])("a footer of %j (none saved, or blank) → the default footer, exactly", async (footer) => {
+    const email = await send({ footer });
+    expect(email).toEqual({
+      to: "ana@example.com",
+      subject: "Application received",
+      text:
+        "Hello Ana,\n\nYour application for Cashier was received.\n\nSee it in VERA: https://vera.example/applicant\n\n" +
+        "--\nThis is an automated message. Please do not reply to this email.\nConfiable Manpower Solutions Inc.\n",
+    });
+  });
+
+  it("a stored footer naming {client_name} is never sent (renderEmail refuses it; counted as a failed attempt)", async () => {
+    const { pool, clients } = fakePool([pendingRow({ footer: "For {client_name}" })]);
+    const mailer = { send: vi.fn() };
+    const counts = await runEmailBatch({ pool, mailer, origin: "https://vera.example", now: NOW });
+    expect(counts.retry).toBe(1);
+    expect(mailer.send).not.toHaveBeenCalled();
+    expect(updatesOf(clients[0])[0][1]).toEqual(["n1", "pending", 1, "SEND_FAILED"]);
   });
 });
 

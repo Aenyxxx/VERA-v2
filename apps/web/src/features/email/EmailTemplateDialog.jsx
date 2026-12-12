@@ -1,6 +1,6 @@
-import { DEFAULT_EMAIL_TEMPLATE, EMAIL_FOOTER, EMAIL_PLACEHOLDERS, emailTemplateErrors } from "@vera/shared";
-import { Eye, Loader2, RotateCcw, Save } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { DEFAULT_EMAIL_TEMPLATE, EMAIL_PLACEHOLDERS, emailTemplateErrors } from "@vera/shared";
+import { RotateCcw, Save } from "lucide-react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
@@ -10,17 +10,27 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SheetContent } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
+import { useDebounce } from "@/hooks/useDebounce";
 import { PHONE_QUERY, useMediaQuery } from "@/lib/useMediaQuery";
 
-import { usePreviewEmailTemplate, useResetEmailTemplate, useSaveEmailTemplate } from "./api";
+import { useEmailPreview, useResetEmailTemplate, useSaveEmailTemplate } from "./api";
+import { EmailPreview } from "./EmailPreview";
 
 const errorFor = (errors, path) => errors.filter((e) => e.path === path).map((e) => e.message);
+
+/** How long the draft must stay unchanged before the preview is asked for again. */
+export const PREVIEW_DELAY_MS = 400;
+
+/** Item 65 (owner point 3): why {message} is not edited here. */
+export const MESSAGE_HELP =
+  "{message} is the system notice (job, schedule, link). VERA writes it, and the in-app notice shows the same text, so it cannot be edited here.";
 
 /**
  * Decision 55 remainder: edit one applicant email (Settings → Email templates). The template only WRAPS the in-app
  * notice (Q29): subject and body may use {title} {message} {first_name} {link}; the body must keep {message}; never
- * {client_name} (rule 4). The footer is fixed. Preview = the server's renderEmail on this draft with sample values.
- * Save and Reset to default ask first. A bottom sheet on phones.
+ * {client_name} (rule 4). Item 65: the preview follows the draft (the server's renderEmail with sample values and the
+ * saved footer, so it is the email as sent); the footer is edited on the tab. Save and Restore default ask first.
+ * A bottom sheet on phones.
  */
 export function EmailTemplateDialog({ template, onClose }) {
   const phone = useMediaQuery(PHONE_QUERY);
@@ -31,22 +41,15 @@ export function EmailTemplateDialog({ template, onClose }) {
   const bodyRef = useRef(null);
   const save = useSaveEmailTemplate();
   const reset = useResetEmailTemplate();
-  const preview = usePreviewEmailTemplate();
 
   const errors = emailTemplateErrors(draft);
-  const changed = draft.subject !== template.subject || draft.body !== template.body;
+  // the API saves trimmed text, so spaces alone are not a change
+  const changed = draft.subject.trim() !== template.subject || draft.body.trim() !== template.body;
   const atDefault = template.subject === DEFAULT_EMAIL_TEMPLATE.subject && template.body === DEFAULT_EMAIL_TEMPLATE.body;
 
-  const runPreview = (text = draft) => {
-    if (emailTemplateErrors(text).length === 0) preview.mutate({ templateKey: template.templateKey, ...text });
-  };
-  // the first preview of the saved text, once
-  const started = useRef(false);
-  useEffect(() => {
-    if (started.current) return;
-    started.current = true;
-    runPreview({ subject: template.subject, body: template.body });
-  });
+  const shown = useDebounce(draft, PREVIEW_DELAY_MS);
+  const shownValid = emailTemplateErrors(shown).length === 0;
+  const preview = useEmailPreview(template.templateKey, { subject: shown.subject, body: shown.body }, shownValid);
 
   /** Inserts a placeholder at the cursor of the last field used (the body by default). */
   function insert(name) {
@@ -63,13 +66,21 @@ export function EmailTemplateDialog({ template, onClose }) {
     });
   }
 
+  /** Opens a confirm without the error of an earlier attempt. */
+  function ask(kind) {
+    save.reset();
+    reset.reset();
+    setConfirm(kind);
+  }
+
   function confirmed() {
     if (confirm === "save") {
       save.mutate(
         { templateKey: template.templateKey, ...draft },
         {
-          onSuccess: () => {
-            toast.success("Email template saved");
+          onSuccess: (result) => {
+            if (result?.changed === false) toast.info("No changes to save.");
+            else toast.success("Email template saved");
             onClose();
           },
         },
@@ -77,7 +88,7 @@ export function EmailTemplateDialog({ template, onClose }) {
     } else {
       reset.mutate(template.templateKey, {
         onSuccess: () => {
-          toast.success("Email template reset to the default text");
+          toast.success("Email template restored to the default text");
           onClose();
         },
       });
@@ -85,6 +96,7 @@ export function EmailTemplateDialog({ template, onClose }) {
   }
   const pending = confirm === "save" ? save : reset;
 
+  const bodyErrors = errorFor(errors, "body");
   const body = (
     <div className="flex flex-col gap-5">
       <DialogHeader>
@@ -94,6 +106,12 @@ export function EmailTemplateDialog({ template, onClose }) {
           {" {first_name}"} the applicant&apos;s first name, {"{link}"} the link to VERA.
         </DialogDescription>
       </DialogHeader>
+
+      {!template.isActive && (
+        <p className="rounded-md bg-warning-soft px-3 py-2 text-body-sm text-warning">
+          This email is off: applicants get only the notice in VERA until it is turned on.
+        </p>
+      )}
 
       <div className="flex flex-col gap-1.5">
         <Label htmlFor="email-subject">Subject</Label>
@@ -120,16 +138,19 @@ export function EmailTemplateDialog({ template, onClose }) {
           ref={bodyRef}
           rows={8}
           value={draft.body}
-          aria-invalid={errorFor(errors, "body").length ? true : undefined}
-          aria-describedby={errorFor(errors, "body").length ? "email-body-error" : undefined}
+          aria-invalid={bodyErrors.length ? true : undefined}
+          aria-describedby={bodyErrors.length ? "email-body-error email-body-help" : "email-body-help"}
           onFocus={() => (lastField.current = "body")}
           onChange={(e) => setDraft((d) => ({ ...d, body: e.target.value }))}
         />
-        {errorFor(errors, "body").length > 0 && (
+        {bodyErrors.length > 0 && (
           <p id="email-body-error" className="text-body-sm text-error">
-            {errorFor(errors, "body").join(" ")}
+            {bodyErrors.join(" ")}
           </p>
         )}
+        <p id="email-body-help" className="text-body-sm text-muted-foreground">
+          {MESSAGE_HELP}
+        </p>
         <div className="flex flex-wrap gap-2" role="group" aria-label="Insert a placeholder">
           {EMAIL_PLACEHOLDERS.map((name) => (
             <Button key={name} type="button" variant="secondary" size="sm" onClick={() => insert(name)}>
@@ -139,50 +160,23 @@ export function EmailTemplateDialog({ template, onClose }) {
         </div>
       </div>
 
-      <div className="flex flex-col gap-1.5">
-        <span className="text-label-sm font-semibold text-muted-foreground">Added to every email (cannot be edited)</span>
-        <pre aria-label="Fixed footer" className="rounded-md bg-surface-subtle p-3 font-sans text-body-sm whitespace-pre-wrap text-muted-foreground">
-          {`--\n${EMAIL_FOOTER}`}
-        </pre>
-      </div>
+      <p className="text-body-sm text-muted-foreground">
+        The footer under every email is shown in the preview. Change it with <span className="font-semibold">Edit footer</span> on the
+        Email templates tab.
+      </p>
 
-      <section aria-labelledby="email-preview-heading" className="flex flex-col gap-2">
-        <div className="flex items-center justify-between gap-2">
-          <h3 id="email-preview-heading" className="font-heading text-body font-bold text-heading">
-            Preview (sample values)
-          </h3>
-          <Button type="button" variant="secondary" size="sm" disabled={errors.length > 0 || preview.isPending} onClick={() => runPreview()}>
-            {preview.isPending ? <Loader2 className="animate-spin" aria-hidden="true" /> : <Eye aria-hidden="true" />}
-            Preview
-          </Button>
-        </div>
-        {preview.isError && (
-          <p role="alert" className="rounded-md bg-error-soft px-3 py-2 text-body-sm text-error">
-            {preview.error.message}
-          </p>
-        )}
-        {preview.data && (
-          <div className="flex flex-col gap-1 rounded-md ring-1 ring-border/80">
-            <p className="border-b border-border/70 px-3 py-2 text-body font-semibold text-heading" aria-label="Preview subject">
-              {preview.data.subject}
-            </p>
-            <pre aria-label="Preview message" className="px-3 py-2 font-sans text-body-sm whitespace-pre-wrap text-text">
-              {preview.data.text}
-            </pre>
-          </div>
-        )}
-      </section>
+      <EmailPreview preview={preview} blocked={errors.length > 0} updating={shown !== draft} />
 
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-between">
-        <Button type="button" variant="secondary" disabled={atDefault} onClick={() => setConfirm("reset")}>
+        <Button type="button" variant="secondary" disabled={atDefault} onClick={() => ask("reset")}>
           <RotateCcw aria-hidden="true" />
-          Reset to default
+          Restore default
         </Button>
         <div className="flex flex-col-reverse gap-2 sm:flex-row">
           <Button type="button" variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="button" disabled={!changed || errors.length > 0} onClick={() => setConfirm("save")}>
+          <Button type="button" disabled={!changed || errors.length > 0} onClick={() => ask("save")}>
             <Save aria-hidden="true" />
             Save
           </Button>
@@ -206,13 +200,13 @@ export function EmailTemplateDialog({ template, onClose }) {
         <ConfirmDialog
           open
           onOpenChange={(open) => !open && setConfirm(null)}
-          title={confirm === "save" ? `Save the email for "${template.label}"?` : `Reset "${template.label}" to the default text?`}
+          title={confirm === "save" ? `Save the email for "${template.label}"?` : `Restore the default text of "${template.label}"?`}
           description={
             confirm === "save"
-              ? "New emails of this type use this text. Emails already sent do not change."
-              : `Subject "${DEFAULT_EMAIL_TEMPLATE.subject}"; the body greets the applicant, then the notice and the link to VERA. Emails already sent do not change.`
+              ? "Emails of this type not sent yet, and new ones, use this text. Emails already sent do not change."
+              : `Subject "${DEFAULT_EMAIL_TEMPLATE.subject}"; the body greets the applicant, then the notice and the link to VERA. Emails not sent yet use it too; emails already sent do not change.`
           }
-          confirmLabel={confirm === "save" ? "Save email" : "Reset to default"}
+          confirmLabel={confirm === "save" ? "Save email" : "Restore default"}
           pending={pending.isPending}
           error={pending.error?.message}
           onConfirm={confirmed}

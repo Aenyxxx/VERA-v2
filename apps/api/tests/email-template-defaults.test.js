@@ -1,20 +1,25 @@
-// Decision 55 remainder: the template defaults and rules in @vera/shared. "Reset to default" restores
+// Decision 55 remainder: the template defaults and rules in @vera/shared. "Restore default" writes
 // DEFAULT_EMAIL_TEMPLATE, which must equal what migration 20261204010000 seeded; the labels cover exactly the 27 seeded
 // applicant types (= notify.js APPLICANT_EMAIL_TYPES); emailTemplateErrors is the rule the API and the editor share.
-import { readFileSync } from "node:fs";
+// Item 65: the footer rule (emailFooterErrors), the footer in use (emailFooterText), and the proof that its
+// system_setting key needs no migration.
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import {
   DEFAULT_EMAIL_TEMPLATE,
   EMAIL_FOOTER,
+  EMAIL_FOOTER_MAX,
   EMAIL_PLACEHOLDERS,
   EMAIL_TYPE_LABELS,
+  emailFooterErrors,
+  emailFooterText,
   emailTemplateErrors,
 } from "@vera/shared";
 import { describe, expect, it } from "vitest";
 
 import { APPLICANT_EMAIL_TYPES } from "../src/domain/notify.js";
-import { EMAIL_FOOTER as MAILER_FOOTER } from "../src/lib/mailer.js";
+import { EMAIL_FOOTER_SETTING, EMAIL_FOOTER as MAILER_FOOTER } from "../src/lib/mailer.js";
 
 const root = path.join(import.meta.dirname, "../../..");
 const seedSql = readFileSync(path.join(root, "supabase/migrations/20261204010000_v2_foundation.sql"), "utf8");
@@ -89,5 +94,74 @@ describe("emailTemplateErrors (the rule the API enforces and the editor shows)",
 
   it("braces that are not a placeholder ({ a b }, {}, {1x}) are plain text", () => {
     expect(emailTemplateErrors({ subject: "{title} {}", body: "{message} { see } {1x}" })).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------- item 65: the editable footer
+
+describe("emailFooterErrors (the footer rule the API enforces and the editor shows)", () => {
+  it("plain multi-line text is fine, and so is the default", () => {
+    expect(emailFooterErrors("Confiable Manpower Solutions Inc.\nBulacan office · Mon–Sat")).toEqual([]);
+    expect(emailFooterErrors(EMAIL_FOOTER)).toEqual([]);
+  });
+
+  it("lengths: 1–500 after trimming", () => {
+    expect(emailFooterErrors("  \n ")).toEqual([{ path: "footer", message: "Enter the footer, or use Restore default." }]);
+    expect(emailFooterErrors(undefined)).toEqual([{ path: "footer", message: "Enter the footer, or use Restore default." }]);
+    expect(emailFooterErrors("x".repeat(501))).toEqual([{ path: "footer", message: "Use at most 500 characters in the footer." }]);
+    expect(emailFooterErrors(` ${"x".repeat(500)} `)).toEqual([]);
+    expect(EMAIL_FOOTER_MAX).toBe(500);
+  });
+
+  it("{client_name} is refused (rule 4), with the templates' own message", () => {
+    expect(emailFooterErrors("Sent for {client_name}")).toEqual([
+      { path: "footer", message: "Emails never name the client company ({client_name})." },
+    ]);
+  });
+
+  it("no placeholders at all: {link}, {first_name} or any {word} is named once", () => {
+    expect(emailFooterErrors("Open {link} or {link}, {first_name}")).toEqual([
+      { path: "footer", message: "The footer is plain text: remove {link}." },
+      { path: "footer", message: "The footer is plain text: remove {first_name}." },
+    ]);
+  });
+
+  it("braces that are not a placeholder ({ a b }, {}, {1x}) are plain text", () => {
+    expect(emailFooterErrors("Office hours { 8–5 } {} {1x}")).toEqual([]);
+  });
+});
+
+describe("emailFooterText (the footer in use)", () => {
+  it("the saved text, trimmed", () => {
+    expect(emailFooterText("  Confiable Manpower\nBulacan \n")).toBe("Confiable Manpower\nBulacan");
+  });
+
+  it.each([null, undefined, "", "   ", 7, { text: "x" }])("%j → the default EMAIL_FOOTER", (stored) => {
+    expect(emailFooterText(stored)).toBe(EMAIL_FOOTER);
+  });
+});
+
+describe("the footer key needs no migration (item 65)", () => {
+  const migrationsDir = path.join(root, "supabase/migrations");
+  const files = readdirSync(migrationsDir).filter((f) => f.endsWith(".sql"));
+  const sql = Object.fromEntries(files.map((f) => [f, readFileSync(path.join(migrationsDir, f), "utf8")]));
+
+  it("system_setting has a free text key and a jsonb value, with no check constraint", () => {
+    const table = sql["20261006000000_initial_schema.sql"].match(/create table public\.system_setting \(([\s\S]*?)\n\);/)[1];
+    expect(table).toMatch(/setting_key\s+text primary key/);
+    expect(table).toMatch(/setting_value\s+jsonb not null/);
+    expect(table).not.toMatch(/check|references public\.system_setting/i);
+  });
+
+  it("no migration alters system_setting (only RLS on) or puts a trigger on it", () => {
+    for (const [file, text] of Object.entries(sql)) {
+      const alters = [...text.matchAll(/alter table (?:public\.)?system_setting\s+([^;]*);/gi)].map(([, rest]) => rest.trim());
+      for (const rest of alters) expect(`${file}: ${rest}`).toBe(`${file}: enable row level security`);
+      expect(text).not.toMatch(/on (?:public\.)?system_setting\b(?!\s*\()/i);
+    }
+  });
+
+  it("the key is email_footer (emailWorker.test.js checks the worker's SQL reads this key)", () => {
+    expect(EMAIL_FOOTER_SETTING).toBe("email_footer");
   });
 });

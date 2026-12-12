@@ -493,17 +493,23 @@ Response deadline 3 days · max 2 reschedule requests · default matching thresh
 1. The table has one row for each applicant notice that is emailed: **Notice**, **Subject**, **Status** (**Active** / **Off**) and **Last edited** ("Default text" until someone edits it).
 2. **Edit** opens the email. The email wraps the notice VERA already shows the applicant, so you edit only the text around it:
    - **Subject** and **Body** may use four placeholders: {title} (the notice title), {message} (the notice), {first_name} (the applicant's first name) and {link} (the link to VERA). Click a placeholder button to insert it at the cursor.
-   - The body must contain {message}.
+   - The body must contain {message}. {message} is the system notice (job, schedule, link): VERA writes it, and the in-app notice shows the same text, so it cannot be edited here.
    - {client_name} is never allowed, because applicants never see the client company. Any other {word} is refused too.
-   - The footer ("This is an automated message. Please do not reply to this email." / "Confiable Manpower Solutions Inc.") is added to every email and cannot be edited.
-   - **Preview** shows the email with sample values (first name "Juan").
-   - **Save** asks first: "New emails of this type use this text. Emails already sent do not change."
-   - **Reset to default** asks first, then puts back the default text.
+   - **Preview (as sent, with sample values)** updates by itself a moment after you stop typing (first name "Juan"). It is exactly the email VERA sends: subject, text, link and footer. While the text has an error, no preview is shown.
+   - An email that is turned off says so at the top of the editor.
+   - **Save** asks first: "Emails of this type not sent yet, and new ones, use this text. Emails already sent do not change."
+   - **Restore default** asks first, then puts back the default text (the email stays on or off as it was).
+   *(Item 65, Dec 12, 2026.)*
+2a. **Footer** (the card above the table): the text added under every email, after a "--" line. It shows **Default text** or who last edited it and when.
+   - **Edit footer** opens the footer: plain text, up to 500 characters, no placeholders, and never {client_name}. The preview shows the "Application received" email with your footer.
+   - **Save** asks first: every email not sent yet, and every new one, ends with this text.
+   - **Restore default** asks first, then goes back to "This is an automated message. Please do not reply to this email." / "Confiable Manpower Solutions Inc.".
+   - The footer is kept when the database is reset for a final test; use **Restore default** to bring back the original.
 3. **Turn off** asks first.
    - Applicants stop getting this email; the notice in VERA stays.
    - Emails of this type still waiting to be sent are not sent. The message says how many.
    - **Turn on** sends this email again, for new notices only.
-4. VERA records every edit, reset, turn off and turn on with your name and the time.
+4. VERA records every edit, restore, turn off and turn on (templates and the footer) with your name and the time.
 
 **Email log** (System Settings → **Email log**)
 1. Every queued applicant email, newest first: **Created**, **Sent**, **Applicant** (name and email address), **Job**, **Update** (the notice title), **Delivery** and **Attempts**.
@@ -615,8 +621,8 @@ Response deadline 3 days · max 2 reschedule requests · default matching thresh
 ---
 
 ## 6. Notifications
-All notices are in-app (bell and **Recent notifications**). *(v2, decision 55 core:)* every **applicant** notice below is also **emailed** from the agency Gmail (plain text, "Hello {first name},", the notice, a link to VERA, and a fixed no-reply footer; never the company) when the email sender is switched on; staff notices stay in-app. *(v2, decision 55 remainder:)* In **System Settings**, HR and the Admin can:
-- edit the text around each notice, or turn an email off, in **Email templates**;
+All notices are in-app (bell and **Recent notifications**). *(v2, decision 55 core:)* every **applicant** notice below is also **emailed** from the agency Gmail (plain text, "Hello {first name},", the notice, a link to VERA, and a no-reply footer; never the company) when the email sender is switched on; staff notices stay in-app. *(v2, decision 55 remainder:)* In **System Settings**, HR and the Admin can:
+- edit the text around each notice, edit the footer (item 65), or turn an email off, in **Email templates**;
 - see each email's delivery in **Email log** (§4.21). Applicant notices show the **job title only**: never the company, a score, or an internal reason. Staff notices go to **every active HR and Admin account**.
 
 ### 6.1 To the applicant
@@ -634,7 +640,7 @@ All notices are in-app (bell and **Recent notifications**). *(v2, decision 55 co
 | Did not pass (interview or reused ratings) | Application update: {job} |
 | Notified for endorsement (with the final interview; nothing to answer, decision 37B) | Selected for endorsement: {job} |
 | Removed from the endorsement by HR (decision 37B) | Application closed: {job} |
-| Endorsed to the client | Sent to the employer: {job} |
+| Endorsed to the client *(no longer sent since decision 37B: "Selected for endorsement" is the one notice; older records only, never emailed)* | Sent to the employer: {job} |
 | Not included in the endorsement, or vacancy filled/archived after passing | Kept in our applicant pool: {job} |
 | Vacancy filled/archived before the application finished | Job closed: {job} |
 | Final interview scheduled (only for an older Endorsed record) / changed (Change time) *(decision 39-3: Notify itself sends no separate schedule notice)* | Final interview scheduled: {job} / Final interview time changed: {job} |

@@ -22,10 +22,13 @@ export const MAX_AGE_MS = 24 * 60 * 60 * 1000; // owner: older pending rows are 
 export const INTERVAL_MS = 15_000;
 
 // The oldest pending row not yet tried in this run ($1). The template is left-joined: no active template → not sent.
+// Item 65: the saved footer (system_setting email_footer = mailer EMAIL_FOOTER_SETTING) is read with every email, in its
+// own transaction (no cache: a save applies to the next email sent); null (no row) → renderEmail adds the default.
 export const NEXT_PENDING_SQL = `
   select n.notification_id, n.title, n.message, n.link_path, n.email_attempts, n.created_at,
          n.notification_type, n.application_id,
-         u.email, a.first_name, t.subject, t.body
+         u.email, a.first_name, t.subject, t.body,
+         (select s.setting_value #>> '{}' from public.system_setting s where s.setting_key = 'email_footer') as footer
     from public.notification n
     join public.user_account u on u.user_account_id = n.user_account_id
     left join public.applicant a on a.user_account_id = n.user_account_id
@@ -186,6 +189,7 @@ export async function processOne({ pool, mailer, origin, now, tried, logger, org
         const email = renderEmail(
           { subject: row.subject, body: row.body },
           { title: row.title, message: row.message, firstName: row.first_name, link: `${origin}${row.link_path ?? "/applicant"}` },
+          row.footer,
         );
         await mailer.send({ to: row.email, ...email, ...(invite ? { icalEvent: invite } : {}) });
         await mark(client, row.notification_id, { email_status: "sent", email_sent_at: now, email_attempts: attempts, email_error: null });

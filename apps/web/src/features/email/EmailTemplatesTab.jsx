@@ -6,22 +6,63 @@ import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { DataTable } from "@/components/shared/DataTable";
 import { TONE_CLASSES } from "@/components/shared/tones";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-import { useEmailTemplates, useSetEmailTemplateStatus } from "./api";
+import { useEmailFooter, useEmailTemplates, useSetEmailTemplateStatus } from "./api";
+import { EmailFooterDialog, FOOTER_SAMPLE_TYPE } from "./EmailFooterDialog";
 import { EmailTemplateDialog } from "./EmailTemplateDialog";
 import { turnedOffMessage } from "./messages";
+
+/** Item 65: the footer under every email, with who last changed it, and Edit footer. */
+function FooterCard({ footer, onEdit }) {
+  return (
+    <section aria-labelledby="email-footer-title" className="flex min-w-0 flex-col gap-3 rounded-xl bg-card p-4 shadow-card ring-1 ring-border/80">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 id="email-footer-title" className="font-heading text-body font-bold text-heading">
+          Footer (under every email)
+        </h3>
+        <Button variant="secondary" size="sm" disabled={!footer.data} onClick={onEdit}>
+          Edit footer
+        </Button>
+      </div>
+      {footer.isPending ? (
+        <Skeleton className="h-12 w-full" aria-busy="true" />
+      ) : footer.isError ? (
+        <p role="alert" className="flex flex-wrap items-center gap-2 text-body-sm text-error">
+          The footer could not be loaded.
+          <Button variant="secondary" size="sm" onClick={() => footer.refetch()}>
+            Try again
+          </Button>
+        </p>
+      ) : (
+        <>
+          <pre aria-label="Current footer" className="rounded-md bg-surface-subtle p-3 font-sans text-body-sm whitespace-pre-wrap text-text">
+            {footer.data.footer}
+          </pre>
+          <p className="text-body-sm text-muted-foreground">
+            {footer.data.updatedAt
+              ? `Last edited ${formatDateTime(footer.data.updatedAt)}${footer.data.updatedByName ? ` · ${footer.data.updatedByName}` : ""}`
+              : "Default text"}
+          </p>
+        </>
+      )}
+    </section>
+  );
+}
 
 /**
  * System Settings → Email templates (decision 55 remainder; A14 HR and admin; A20). One row per applicant notice type
  * that is emailed: Edit the wrapper text, or turn the email Off / On (each asks first). Off = no email for that type;
- * the in-app notice stays, and emails of that type still waiting are not sent.
+ * the in-app notice stays, and emails of that type still waiting are not sent. Item 65: the footer card above the table.
  */
 export function EmailTemplatesTab() {
   const templates = useEmailTemplates();
+  const footer = useEmailFooter();
   const setStatus = useSetEmailTemplateStatus();
   const [editing, setEditing] = useState(null);
+  const [editingFooter, setEditingFooter] = useState(false);
   const [toggling, setToggling] = useState(null);
 
   function confirmToggle() {
@@ -91,8 +132,10 @@ export function EmailTemplatesTab() {
     <div className="flex flex-col gap-4">
       <p className="flex items-start gap-2 text-body-sm text-muted-foreground">
         <Mail className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
-        Each email repeats the notice the applicant sees in VERA. Edit the text around it; the notice itself and the footer are fixed.
+        Each email repeats the notice the applicant sees in VERA. Edit the text around it and the footer; the notice itself is written by
+        VERA.
       </p>
+      <FooterCard footer={footer} onEdit={() => setEditingFooter(true)} />
       <DataTable
         columns={columns}
         data={templates.data ?? []}
@@ -103,6 +146,13 @@ export function EmailTemplatesTab() {
         empty={{ title: "No email templates" }}
       />
       {editing && <EmailTemplateDialog key={editing.templateKey} template={editing} onClose={() => setEditing(null)} />}
+      {editingFooter && footer.data && (
+        <EmailFooterDialog
+          footer={footer.data}
+          sample={templates.data?.find((t) => t.templateKey === FOOTER_SAMPLE_TYPE)}
+          onClose={() => setEditingFooter(false)}
+        />
+      )}
       {toggling && (
         <ConfirmDialog
           open

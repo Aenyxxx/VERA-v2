@@ -23,10 +23,34 @@ let rows; // template_key → { subject, body, isActive, updatedBy }
 let audit; // captured audit_log rows
 let pending; // notification_type → pending email count
 let txSqls;
+let footerRow; // item 65: the system_setting email_footer row → { footer, updatedBy }, or null (no row: the default)
+let upserts; // item 65: the params of each footer upsert
 
 async function answer(sql, params = []) {
   const q = sql.replace(/\s+/g, " ").trim();
   if (q.includes("from public.user_account") && q.includes("where user_account_id = $1")) return { rows: [account({ role })] };
+  // item 65: the footer (always by its key)
+  if (q.includes("from public.system_setting")) expect(params[0]).toBe("email_footer");
+  if (q.includes("from public.system_setting s left join public.user_account u on u.user_account_id = s.updated_by")) {
+    return {
+      rows: footerRow
+        ? [{ footer: footerRow.footer, updatedAt: "2026-12-06T03:00:00.000Z", updatedByName: footerRow.updatedBy ? "Ana Reyes" : null }]
+        : [],
+    };
+  }
+  if (q.includes("from public.system_setting where setting_key = $1 for update")) return { rows: footerRow ? [{ footer: footerRow.footer }] : [] };
+  if (q.startsWith("insert into public.system_setting")) {
+    expect(params[0]).toBe("email_footer");
+    expect(q).toContain("values ($1, to_jsonb($2::text), $3, $4::uuid) on conflict (setting_key) do update");
+    upserts.push(params);
+    footerRow = { footer: params[1], updatedBy: params[3] };
+    return { rows: [], rowCount: 1 };
+  }
+  if (q === "delete from public.system_setting where setting_key = $1") {
+    expect(params[0]).toBe("email_footer");
+    footerRow = null;
+    return { rows: [], rowCount: 1 };
+  }
   if (q.includes("from public.email_template t left join public.user_account u")) {
     return {
       rows: params[0]
@@ -68,6 +92,8 @@ beforeEach(() => {
   audit = [];
   pending = {};
   txSqls = [];
+  footerRow = null;
+  upserts = [];
   supabaseAdmin.auth.getUser.mockResolvedValue({ data: { user: { id: USER_ID } }, error: null });
   pool.query.mockImplementation(answer);
   txClient.query.mockImplementation(async (sql, params) => {
@@ -77,7 +103,7 @@ beforeEach(() => {
 });
 
 const call = (method, path) => request(app)[method](path).set("Authorization", "Bearer t");
-const writes = () => txSqls.filter((q) => /^(insert|update)/.test(q));
+const writes = () => txSqls.filter((q) => /^(insert|update|delete)/.test(q));
 const INTERVIEW = "interview_scheduled";
 
 // ---------------------------------------------------------------- list
@@ -132,6 +158,27 @@ describe("roles", () => {
     const res = await call("put", `/api/admin/email-templates/${INTERVIEW}`).send({ subject: "VERA: {title}", body: DEFAULT_EMAIL_TEMPLATE.body });
     expect(res.status).toBe(200);
     expect(rows[INTERVIEW].subject).toBe("VERA: {title}");
+  });
+
+  // item 65: the footer routes have the same roles
+  it.each(["applicant", "client"])("%s → 403 on every footer route; nothing read or written", async (r) => {
+    role = r;
+    footerRow = { footer: "Saved footer", updatedBy: USER_ID };
+    expect((await call("get", "/api/admin/email-footer")).status).toBe(403);
+    expect((await call("put", "/api/admin/email-footer").send({ footer: "New footer" })).status).toBe(403);
+    expect((await call("post", "/api/admin/email-footer/reset").send({})).status).toBe(403);
+    expect(withTransaction).not.toHaveBeenCalled();
+    expect(pool.query.mock.calls.some(([sql]) => /system_setting/.test(sql))).toBe(false);
+    expect(footerRow).toEqual({ footer: "Saved footer", updatedBy: USER_ID });
+  });
+
+  it.each(["hr", "admin"])("%s reads, saves and restores the footer (200)", async (r) => {
+    role = r;
+    expect((await call("get", "/api/admin/email-footer")).status).toBe(200);
+    expect((await call("put", "/api/admin/email-footer").send({ footer: "New footer" })).status).toBe(200);
+    expect(footerRow).toEqual({ footer: "New footer", updatedBy: USER_ID });
+    expect((await call("post", "/api/admin/email-footer/reset").send({})).status).toBe(200);
+    expect(footerRow).toBeNull();
   });
 });
 
@@ -261,6 +308,7 @@ describe("POST /api/admin/email-templates/:key/preview", () => {
     expect(res.body.data.text).toMatch(/^Hi Juan,\n\n.*Ana Reyes.*https:\/\/meet\.google\.com\/abc-defg-hij/s);
     expect(res.body.data.text).toContain(`${env.WEB_ORIGIN}/applicant`);
     expect(res.body.data.text.trimEnd().endsWith(EMAIL_FOOTER)).toBe(true);
+    expect(res.body.data.text.endsWith(`\n\n--\n${EMAIL_FOOTER}\n`)).toBe(true); // no footer saved → the default
     expect(withTransaction).not.toHaveBeenCalled();
     expect(pool.query.mock.calls.some(([sql]) => /email_template/.test(sql))).toBe(false); // the draft, not the stored row
   });
@@ -278,5 +326,168 @@ describe("POST /api/admin/email-templates/:key/preview", () => {
     const res = await call("post", `/api/admin/email-templates/${INTERVIEW}/preview`).send({ subject: "{client_name}", body: "{message}" });
     expect(res.status).toBe(400);
     expect(res.body.error.details).toContainEqual({ path: "subject", message: "Emails never name the client company ({client_name})." });
+  });
+
+  // item 65: the preview is the email as sent: the saved footer, or the footer editor's draft; the type's own link
+  it("the saved footer ends the preview, exactly as the worker adds it", async () => {
+    footerRow = { footer: "Confiable Manpower Solutions Inc.\nBulacan office", updatedBy: USER_ID };
+    const res = await call("post", "/api/admin/email-templates/application_submitted/preview").send({ ...DEFAULT_EMAIL_TEMPLATE });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({
+      subject: "Application received",
+      text:
+        "Hello Juan,\n\nYour application for Cashier was received. You are in line for document review.\n\n" +
+        `See it in VERA: ${env.WEB_ORIGIN}/applicant\n\n--\nConfiable Manpower Solutions Inc.\nBulacan office\n`,
+    });
+  });
+
+  it("a footer draft (trimmed) replaces the saved one; nothing is written", async () => {
+    footerRow = { footer: "Saved footer", updatedBy: USER_ID };
+    const res = await call("post", "/api/admin/email-templates/application_submitted/preview").send({ ...DEFAULT_EMAIL_TEMPLATE, footer: "  Draft footer\nline 2 " });
+    expect(res.status).toBe(200);
+    expect(res.body.data.text.endsWith("\n\n--\nDraft footer\nline 2\n")).toBe(true);
+    expect(res.body.data.text).not.toContain("Saved footer");
+    expect(withTransaction).not.toHaveBeenCalled();
+    expect(footerRow).toEqual({ footer: "Saved footer", updatedBy: USER_ID });
+  });
+
+  it("a footer draft is checked like the save: {client_name} or {link} → 400 naming it (with the template's own problems)", async () => {
+    const res = await call("post", `/api/admin/email-templates/${INTERVIEW}/preview`).send({ subject: "{title}", body: "no notice", footer: "For {client_name} at {link}" });
+    expect(res.status).toBe(400);
+    expect(res.body.error.details).toEqual([
+      { path: "body", message: "The body must contain {message}, the notice itself." },
+      { path: "footer", message: "Emails never name the client company ({client_name})." },
+      { path: "footer", message: "The footer is plain text: remove {link}." },
+    ]);
+  });
+
+  it("document_requested links to My Documents, like the real notice (screening.service.js); others to /applicant", async () => {
+    const doc = await call("post", "/api/admin/email-templates/document_requested/preview").send({ ...DEFAULT_EMAIL_TEMPLATE });
+    expect(doc.body.data.text).toContain(`See it in VERA: ${env.WEB_ORIGIN}/applicant/documents\n`);
+    const hired = await call("post", "/api/admin/email-templates/hired/preview").send({ ...DEFAULT_EMAIL_TEMPLATE });
+    expect(hired.body.data.text).toContain(`See it in VERA: ${env.WEB_ORIGIN}/applicant\n`);
+  });
+});
+
+// ---------------------------------------------------------------- item 65: the footer
+
+describe("GET /api/admin/email-footer", () => {
+  it("no saved footer → the default text, isDefault, no editor", async () => {
+    const res = await call("get", "/api/admin/email-footer");
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({ footer: EMAIL_FOOTER, isDefault: true, updatedAt: null, updatedByName: null });
+  });
+
+  it("a saved footer → its text, who saved it and when", async () => {
+    footerRow = { footer: "Confiable Manpower Solutions Inc.", updatedBy: USER_ID };
+    const res = await call("get", "/api/admin/email-footer");
+    expect(res.body.data).toEqual({
+      footer: "Confiable Manpower Solutions Inc.",
+      isDefault: false,
+      updatedAt: "2026-12-06T03:00:00.000Z",
+      updatedByName: "Ana Reyes",
+    });
+  });
+});
+
+describe("PUT /api/admin/email-footer", () => {
+  it("saves the trimmed text (creating the key), sets updated_by, and writes one exact audit row", async () => {
+    const res = await call("put", "/api/admin/email-footer").send({ footer: "  Confiable Manpower Solutions Inc.\nBulacan office \n" });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({
+      footer: "Confiable Manpower Solutions Inc.\nBulacan office",
+      isDefault: false,
+      updatedAt: "2026-12-06T03:00:00.000Z",
+      updatedByName: "Ana Reyes",
+      changed: true,
+    });
+    expect(upserts).toEqual([
+      ["email_footer", "Confiable Manpower Solutions Inc.\nBulacan office", "Item 65: footer under every applicant email; no row = the default text", USER_ID],
+    ]);
+    expect(audit).toEqual([
+      {
+        area: "email_template",
+        actorId: USER_ID,
+        entityId: "email_footer",
+        action: "footer_updated",
+        before: { footer: EMAIL_FOOTER },
+        after: { footer: "Confiable Manpower Solutions Inc.\nBulacan office" },
+      },
+    ]);
+    expect(txSqls[0]).toContain("for update"); // the row (when there is one) is locked before it is written
+    expect(withTransaction.mock.calls[0][0]).toBe(USER_ID);
+  });
+
+  it("a second save: before = the saved text", async () => {
+    footerRow = { footer: "Old footer", updatedBy: null };
+    await call("put", "/api/admin/email-footer").send({ footer: "New footer" });
+    expect(audit).toEqual([expect.objectContaining({ action: "footer_updated", before: { footer: "Old footer" }, after: { footer: "New footer" } })]);
+  });
+
+  it.each([
+    ["the text in use", { footerRow: { footer: "Same footer", updatedBy: USER_ID }, footer: " Same footer " }],
+    ["the default while none is saved", { footerRow: null, footer: EMAIL_FOOTER }],
+  ])("no change (%s) → 200 with changed false, nothing written", async (_label, { footerRow: saved, footer }) => {
+    footerRow = saved;
+    const res = await call("put", "/api/admin/email-footer").send({ footer });
+    expect(res.status).toBe(200);
+    expect(res.body.data.changed).toBe(false);
+    expect(writes()).toEqual([]);
+    expect(audit).toEqual([]);
+  });
+
+  it.each([
+    ["empty", "  \n ", "Enter the footer, or use Restore default."],
+    ["over 500", "x".repeat(501), "Use at most 500 characters in the footer."],
+    ["{client_name} (rule 4)", "Sent for {client_name}", "Emails never name the client company ({client_name})."],
+    ["a placeholder", "Open {link}", "The footer is plain text: remove {link}."],
+  ])("%s → 400 VALIDATION_ERROR naming it; nothing written", async (_label, footer, message) => {
+    const res = await call("put", "/api/admin/email-footer").send({ footer });
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe("VALIDATION_ERROR");
+    expect(res.body.error.details).toContainEqual({ path: "footer", message });
+    expect(withTransaction).not.toHaveBeenCalled();
+    expect(footerRow).toBeNull();
+    expect(audit).toEqual([]);
+  });
+
+  it("a missing or non-text footer → 400", async () => {
+    expect((await call("put", "/api/admin/email-footer").send({})).status).toBe(400);
+    expect((await call("put", "/api/admin/email-footer").send({ footer: 5 })).status).toBe(400);
+    expect(withTransaction).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /api/admin/email-footer/reset (Restore default)", () => {
+  it("deletes the saved footer (the code default applies) with one exact footer_reset audit row", async () => {
+    footerRow = { footer: "Old footer", updatedBy: USER_ID };
+    const res = await call("post", "/api/admin/email-footer/reset").send({});
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({ footer: EMAIL_FOOTER, isDefault: true, updatedAt: null, updatedByName: null, changed: true });
+    expect(footerRow).toBeNull();
+    expect(writes()).toEqual(["delete from public.system_setting where setting_key = $1", expect.stringMatching(/^insert into public\.audit_log/)]);
+    expect(audit).toEqual([
+      { area: "email_template", actorId: USER_ID, entityId: "email_footer", action: "footer_reset", before: { footer: "Old footer" }, after: { footer: EMAIL_FOOTER } },
+    ]);
+    expect(txSqls[0]).toContain("for update");
+  });
+
+  it.each([
+    ["no footer saved", null],
+    ["the saved text is the default", { footer: EMAIL_FOOTER, updatedBy: USER_ID }],
+  ])("already the default (%s) → changed false, nothing written", async (_label, saved) => {
+    footerRow = saved;
+    const res = await call("post", "/api/admin/email-footer/reset").send({});
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({ footer: EMAIL_FOOTER, isDefault: true, changed: false });
+    expect(writes()).toEqual([]);
+    expect(audit).toEqual([]);
+  });
+
+  it("the email templates' Restore default still writes the default text and keeps the row (deleting it would turn the email off)", async () => {
+    rows[INTERVIEW] = { subject: "Old {title}", body: "Old {message}", isActive: false, updatedBy: null };
+    await call("post", `/api/admin/email-templates/${INTERVIEW}/reset`).send({});
+    expect(rows[INTERVIEW]).toMatchObject({ ...DEFAULT_EMAIL_TEMPLATE, isActive: false });
+    expect(writes().some((q) => q.startsWith("delete"))).toBe(false);
   });
 });

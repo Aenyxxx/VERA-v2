@@ -1,6 +1,8 @@
 // Decision 55 remainder: System Settings → Email templates (A14 HR and admin). The list, Off / On with its confirm and
-// the pending count, the editor (inline errors from emailTemplateErrors, placeholder chips, the fixed footer, the server
-// preview), Save and Reset to default asking first.
+// the pending count, the editor (inline errors from emailTemplateErrors, placeholder chips, the server preview), Save
+// and Restore default asking first. Item 65: the preview follows the draft (as sent, footer included), the {message}
+// helper, the Off note, no stale confirm error, spaces alone are no change; the footer card and its editor (inline
+// errors from emailFooterErrors, preview with the draft footer, Save and Restore default asking first).
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -29,19 +31,27 @@ const TEMPLATES = [
   { templateKey: "hired", label: "Deployed", ...DEFAULT_EMAIL_TEMPLATE, isActive: false, isDefault: true, updatedAt: "2026-12-04T01:00:00.000Z", updatedByName: "Ana Reyes" },
 ];
 const PREVIEW = { subject: "VERA: Interview scheduled: Cashier", text: `Hi Juan,\n\nYour online interview…\n\nhttp://localhost:5173/applicant\n\n--\n${EMAIL_FOOTER}\n` };
+const DEFAULT_FOOTER = { footer: EMAIL_FOOTER, isDefault: true, updatedAt: null, updatedByName: null };
+const SAVED_FOOTER = { footer: "Confiable Manpower Solutions Inc.\nBulacan office", isDefault: false, updatedAt: "2026-12-06T03:00:00.000Z", updatedByName: "Ana Reyes" };
+let footer;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  footer = DEFAULT_FOOTER;
   api.get.mockImplementation(async (path) => {
     if (path === "/admin/email-templates") return TEMPLATES;
+    if (path === "/admin/email-footer") return footer;
     throw new Error(`unexpected GET ${path}`);
   });
   api.post.mockImplementation(async (path) => {
     if (path.endsWith("/preview")) return PREVIEW;
+    if (path === "/admin/email-footer/reset") return { ...DEFAULT_FOOTER, changed: true };
     if (path.endsWith("/reset")) return { ...TEMPLATES[1], ...DEFAULT_EMAIL_TEMPLATE, changed: true };
     throw new Error(`unexpected POST ${path}`);
   });
-  api.put.mockImplementation(async (_path, body) => ({ ...TEMPLATES[1], ...body, changed: true }));
+  api.put.mockImplementation(async (path, body) =>
+    path === "/admin/email-footer" ? { ...SAVED_FOOTER, footer: body.footer, changed: true } : { ...TEMPLATES[1], ...body, changed: true },
+  );
   api.patch.mockImplementation(async (_path, body) => ({ ...TEMPLATES[1], ...body, changed: true, pendingNotSent: body.isActive ? 0 : 2 }));
 });
 
@@ -109,18 +119,31 @@ describe("Email templates tab: turning an email off / on", () => {
 });
 
 describe("Email templates tab: the editor", () => {
-  it("opens with the saved text, the fixed footer read-only, and a preview of the saved text from the server", async () => {
+  it("opens with the saved text, the {message} helper, and the saved text's preview as sent (no click), footer included", async () => {
     const user = renderTab();
     const dialog = await openEditor(user);
     expect(within(dialog).getByLabelText("Subject")).toHaveValue("VERA: {title}");
     expect(within(dialog).getByLabelText("Body")).toHaveValue("Hi {first_name},\n\n{message}\n\n{link}");
-    expect(within(dialog).getByLabelText("Fixed footer")).toHaveTextContent("This is an automated message. Please do not reply to this email.");
+    expect(within(dialog).getByLabelText("Body")).toHaveAccessibleDescription(
+      "{message} is the system notice (job, schedule, link). VERA writes it, and the in-app notice shows the same text, so it cannot be edited here.",
+    );
+    expect(within(dialog).queryByLabelText("Fixed footer")).not.toBeInTheDocument(); // the footer is edited on the tab now
+    expect(within(dialog).queryByRole("button", { name: "Preview" })).not.toBeInTheDocument();
     await waitFor(() =>
       expect(api.post).toHaveBeenCalledWith("/admin/email-templates/interview_scheduled/preview", { subject: "VERA: {title}", body: "Hi {first_name},\n\n{message}\n\n{link}" }),
     );
+    expect(within(dialog).getByRole("heading", { name: "Preview (as sent, with sample values)" })).toBeInTheDocument();
     expect(await within(dialog).findByLabelText("Preview subject")).toHaveTextContent("VERA: Interview scheduled: Cashier");
     expect(within(dialog).getByLabelText("Preview message")).toHaveTextContent("Hi Juan,");
+    expect(within(dialog).getByLabelText("Preview message").textContent).toBe(PREVIEW.text); // exactly the server's text, footer included
     expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled(); // nothing changed yet
+    expect(within(dialog).queryByText(/This email is off/)).not.toBeInTheDocument();
+  });
+
+  it("an Off email says so in the editor", async () => {
+    const user = renderTab();
+    const dialog = await openEditor(user, "Deployed");
+    expect(within(dialog).getByText("This email is off: applicants get only the notice in VERA until it is turned on.")).toBeInTheDocument();
   });
 
   it("inline errors: an unknown placeholder, {client_name}, a body without {message}; Save stays disabled", async () => {
@@ -136,7 +159,17 @@ describe("Email templates tab: the editor", () => {
     await user.type(body, "Hello {{date}");
     expect(within(dialog).getByText("Unknown placeholder {date}. Use {title}, {message}, {first_name} or {link}. The body must contain {message}, the notice itself.")).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
-    expect(within(dialog).getByRole("button", { name: "Preview" })).toBeDisabled();
+    // no preview of text that cannot be sent; the old preview is not left on screen
+    expect(within(dialog).getByText("Fix the text above to see the preview.")).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText("Preview message")).not.toBeInTheDocument();
+  });
+
+  it("spaces alone are not a change: Save stays disabled", async () => {
+    const user = renderTab();
+    const dialog = await openEditor(user);
+    await user.type(within(dialog).getByLabelText("Subject"), "   ");
+    await user.type(within(dialog).getByLabelText("Body"), "\n\n");
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
   });
 
   it("a placeholder chip inserts at the cursor of the last field used (the body by default)", async () => {
@@ -149,19 +182,21 @@ describe("Email templates tab: the editor", () => {
     expect(body).toHaveValue("Hi {message}");
   });
 
-  it("Preview sends the draft; Save asks first and PUTs the draft; then a toast", async () => {
+  it("the preview follows the draft by itself; Save asks first (emails not sent yet change too) and PUTs the draft; then a toast", async () => {
     const user = renderTab();
     const dialog = await openEditor(user);
     const subject = within(dialog).getByLabelText("Subject");
     await user.clear(subject);
     await user.type(subject, "Update: {{title}");
-    await user.click(within(dialog).getByRole("button", { name: "Preview" }));
     await waitFor(() =>
       expect(api.post).toHaveBeenLastCalledWith("/admin/email-templates/interview_scheduled/preview", { subject: "Update: {title}", body: "Hi {first_name},\n\n{message}\n\n{link}" }),
     );
+    // only the finished draft is asked for (the 400 ms pause), never each keystroke
+    const previews = api.post.mock.calls.filter(([path]) => path.endsWith("/preview"));
+    expect(previews.length).toBeLessThanOrEqual(3);
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     const confirm = await screen.findByRole("dialog", { name: 'Save the email for "Interview scheduled"?' });
-    expect(confirm).toHaveTextContent("New emails of this type use this text. Emails already sent do not change.");
+    expect(confirm).toHaveTextContent("Emails of this type not sent yet, and new ones, use this text. Emails already sent do not change.");
     expect(api.put).not.toHaveBeenCalled();
     await user.click(within(confirm).getByRole("button", { name: "Save email" }));
     await waitFor(() => expect(api.put).toHaveBeenCalledWith("/admin/email-templates/interview_scheduled", { subject: "Update: {title}", body: "Hi {first_name},\n\n{message}\n\n{link}" }));
@@ -180,17 +215,158 @@ describe("Email templates tab: the editor", () => {
     expect(toast.success).not.toHaveBeenCalled();
   });
 
-  it("Reset to default asks first, then POSTs the reset; it is disabled on a template already at the default", async () => {
+  it("a failed Save's error is gone when the confirm opens again", async () => {
+    api.put.mockRejectedValueOnce(new ApiError(400, "VALIDATION_ERROR", "Unknown placeholder {x}. Use {title}, {message}, {first_name} or {link}."));
     const user = renderTab();
     const dialog = await openEditor(user);
-    await user.click(within(dialog).getByRole("button", { name: "Reset to default" }));
-    const confirm = await screen.findByRole("dialog", { name: 'Reset "Interview scheduled" to the default text?' });
+    await user.type(within(dialog).getByLabelText("Subject"), "!");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    let confirm = await screen.findByRole("dialog", { name: 'Save the email for "Interview scheduled"?' });
+    await user.click(within(confirm).getByRole("button", { name: "Save email" }));
+    expect(await within(confirm).findByRole("alert")).toHaveTextContent("Unknown placeholder {x}.");
+    await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: 'Save the email for "Interview scheduled"?' })).not.toBeInTheDocument());
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    confirm = await screen.findByRole("dialog", { name: 'Save the email for "Interview scheduled"?' });
+    expect(within(confirm).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("the API answering 'no change' says so instead of 'saved'", async () => {
+    api.put.mockResolvedValueOnce({ ...TEMPLATES[1], changed: false });
+    const user = renderTab();
+    const dialog = await openEditor(user);
+    await user.type(within(dialog).getByLabelText("Subject"), "!");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await user.click(within(await screen.findByRole("dialog", { name: 'Save the email for "Interview scheduled"?' })).getByRole("button", { name: "Save email" }));
+    await waitFor(() => expect(toast.info).toHaveBeenCalledWith("No changes to save."));
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("Restore default asks first, then POSTs the reset; it is disabled on a template already at the default", async () => {
+    const user = renderTab();
+    const dialog = await openEditor(user);
+    await user.click(within(dialog).getByRole("button", { name: "Restore default" }));
+    const confirm = await screen.findByRole("dialog", { name: 'Restore the default text of "Interview scheduled"?' });
+    expect(confirm).toHaveTextContent(
+      'Subject "{title}"; the body greets the applicant, then the notice and the link to VERA. Emails not sent yet use it too; emails already sent do not change.',
+    );
     expect(api.post).not.toHaveBeenCalledWith("/admin/email-templates/interview_scheduled/reset", {});
-    await user.click(within(confirm).getByRole("button", { name: "Reset to default" }));
+    await user.click(within(confirm).getByRole("button", { name: "Restore default" }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith("/admin/email-templates/interview_scheduled/reset", {}));
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Email template reset to the default text"));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Email template restored to the default text"));
 
     const defaultDialog = await openEditor(user, "Application received");
-    expect(within(defaultDialog).getByRole("button", { name: "Reset to default" })).toBeDisabled();
+    expect(within(defaultDialog).getByRole("button", { name: "Restore default" })).toBeDisabled();
+  });
+});
+
+// ---------------------------------------------------------------- item 65: the footer
+
+const footerCard = () => screen.findByRole("region", { name: "Footer (under every email)" });
+async function openFooter(user) {
+  const card = await footerCard();
+  await within(card).findByLabelText("Current footer"); // Edit footer is enabled once the footer is loaded
+  await user.click(within(card).getByRole("button", { name: "Edit footer" }));
+  return screen.findByRole("dialog", { name: "Edit the email footer" });
+}
+
+describe("Email templates tab: the footer", () => {
+  it("the card shows the footer in use: the default text", async () => {
+    renderTab();
+    const card = await footerCard();
+    expect(await within(card).findByLabelText("Current footer")).toHaveTextContent(
+      "This is an automated message. Please do not reply to this email. Confiable Manpower Solutions Inc.",
+    );
+    expect(within(card).getByText("Default text")).toBeInTheDocument();
+    expect(api.get).toHaveBeenCalledWith("/admin/email-footer");
+  });
+
+  it("the card shows a saved footer with who saved it", async () => {
+    footer = SAVED_FOOTER;
+    renderTab();
+    const card = await footerCard();
+    expect((await within(card).findByLabelText("Current footer")).textContent).toBe("Confiable Manpower Solutions Inc.\nBulacan office");
+    expect(within(card).getByText(/^Last edited .* · Ana Reyes$/)).toBeInTheDocument();
+  });
+
+  it("the editor: inline errors from the footer rule; Save disabled; no preview of a refused footer", async () => {
+    const user = renderTab();
+    const dialog = await openFooter(user);
+    const field = within(dialog).getByLabelText("Footer");
+    expect(field).toHaveValue(EMAIL_FOOTER);
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled(); // nothing changed yet
+
+    await user.clear(field);
+    expect(within(dialog).getByText("Enter the footer, or use Restore default.")).toBeInTheDocument();
+    await user.type(field, "For {{client_name} at {{link}");
+    expect(
+      within(dialog).getByText("Emails never name the client company ({client_name}). The footer is plain text: remove {link}."),
+    ).toBeInTheDocument();
+    expect(field).toHaveAttribute("aria-invalid", "true");
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(within(dialog).getByText("Fix the text above to see the preview.")).toBeInTheDocument();
+
+    await user.clear(field);
+    await user.click(field);
+    await user.paste("x".repeat(501));
+    expect(within(dialog).getByText("Use at most 500 characters in the footer.")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+  });
+
+  it("the preview uses the draft footer under the Application received email; Save asks first, PUTs, toast", async () => {
+    const user = renderTab();
+    const dialog = await openFooter(user);
+    const field = within(dialog).getByLabelText("Footer");
+    await user.clear(field);
+    await user.type(field, "Confiable Manpower Solutions Inc.{Enter}Bulacan office");
+    await waitFor(() =>
+      expect(api.post).toHaveBeenLastCalledWith("/admin/email-templates/application_submitted/preview", {
+        ...DEFAULT_EMAIL_TEMPLATE,
+        footer: "Confiable Manpower Solutions Inc.\nBulacan office",
+      }),
+    );
+    expect(api.put).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    const confirm = await screen.findByRole("dialog", { name: "Save the email footer?" });
+    expect(confirm).toHaveTextContent("Every email not sent yet, and every new one, ends with this text. Emails already sent do not change.");
+    expect(api.put).not.toHaveBeenCalled();
+    await user.click(within(confirm).getByRole("button", { name: "Save footer" }));
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith("/admin/email-footer", { footer: "Confiable Manpower Solutions Inc.\nBulacan office" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Email footer saved"));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Edit the email footer" })).not.toBeInTheDocument());
+  });
+
+  it("a 400 from the API is shown in the confirm (nothing closes)", async () => {
+    api.put.mockRejectedValueOnce(new ApiError(400, "VALIDATION_ERROR", "Emails never name the client company ({client_name})."));
+    const user = renderTab();
+    const dialog = await openFooter(user);
+    await user.type(within(dialog).getByLabelText("Footer"), " Thank you.");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    const confirm = await screen.findByRole("dialog", { name: "Save the email footer?" });
+    await user.click(within(confirm).getByRole("button", { name: "Save footer" }));
+    expect(await within(confirm).findByRole("alert")).toHaveTextContent("Emails never name the client company ({client_name}).");
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("Restore default is disabled while the footer is the default", async () => {
+    const user = renderTab();
+    const dialog = await openFooter(user);
+    expect(within(dialog).getByRole("button", { name: "Restore default" })).toBeDisabled();
+  });
+
+  it("Restore default on a saved footer asks first, then POSTs the reset", async () => {
+    footer = SAVED_FOOTER;
+    const user = renderTab();
+    const dialog = await openFooter(user);
+    expect(within(dialog).getByLabelText("Footer")).toHaveValue("Confiable Manpower Solutions Inc.\nBulacan office");
+    await user.click(within(dialog).getByRole("button", { name: "Restore default" }));
+    const confirm = await screen.findByRole("dialog", { name: "Restore the default footer?" });
+    expect(confirm).toHaveTextContent(
+      'The footer goes back to: "This is an automated message. Please do not reply to this email. / Confiable Manpower Solutions Inc.". Emails not sent yet use it too; emails already sent do not change.',
+    );
+    expect(api.post).not.toHaveBeenCalledWith("/admin/email-footer/reset", {});
+    await user.click(within(confirm).getByRole("button", { name: "Restore default" }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/admin/email-footer/reset", {}));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Email footer restored to the default text"));
   });
 });

@@ -15,7 +15,7 @@ import { clientVacanciesRouter } from "./modules/client-vacancies/client-vacanci
 import { companiesRouter } from "./modules/companies/companies.routes.js";
 import { competenciesRouter, competencyProfileRouter } from "./modules/competencies/competencies.routes.js";
 import { emailLogRouter } from "./modules/email-log/email-log.routes.js";
-import { emailTemplatesRouter } from "./modules/email-templates/email-templates.routes.js";
+import { emailFooterRouter, emailTemplatesRouter } from "./modules/email-templates/email-templates.routes.js";
 import { consentsRouter } from "./modules/consents/consents.routes.js";
 import { dashboardRouter } from "./modules/dashboard/dashboard.routes.js";
 import { dataVersionsRouter } from "./modules/data-versions/data-versions.routes.js";
@@ -102,6 +102,7 @@ admin.use("/reapply-rules", reapplyRulesRouter); // decision 52: Settings → Re
 admin.use("/integrations/google", calendarRouter); // decision 53: Google Calendar tab (connect / disconnect: admin only)
 admin.use("/interview-defaults", interviewDefaultsRouter); // decision 53: Interview defaults tab (HR and admin)
 admin.use("/email-templates", emailTemplatesRouter); // decision 55 remainder: Email templates tab (HR and admin, A14)
+admin.use("/email-footer", emailFooterRouter); // item 65: the footer under every email, same tab (HR and admin)
 admin.use("/email-log", emailLogRouter); // decision 55 remainder: Email log tab + CSV export (HR and admin)
 admin.use("/reports", reportsRouter); // decision 57: Recruitment Reports + CSV export (HR and admin, read-only)
 admin.use("/board", boardRouter); // decision 58: Application board (HR and admin, read-only; moves use the existing routes)

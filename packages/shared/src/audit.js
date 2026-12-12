@@ -22,4 +22,7 @@ export const AUDIT_ACTION = Object.freeze({
   TEMPLATE_RESET: "template_reset", // before / after { subject, body } (after = DEFAULT_EMAIL_TEMPLATE)
   TEMPLATE_TURNED_ON: "template_turned_on", // before / after { isActive }
   TEMPLATE_TURNED_OFF: "template_turned_off", // before / after { isActive }
+  // Item 65 (area email_template; entity "email_footer"; before = the footer in use until then, the default if none saved):
+  FOOTER_UPDATED: "footer_updated", // before / after { footer }
+  FOOTER_RESET: "footer_reset", // before / after { footer } (after = EMAIL_FOOTER; the system_setting row is deleted)
 });

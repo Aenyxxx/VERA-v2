@@ -1,11 +1,15 @@
 // Applicant emails (decision 55 core): Gmail SMTP with an App Password, sent through nodemailer (answer A7).
-// Plain text only. The footer is always added by this code (never editable). Applicants never see the client
-// company (CLAUDE.md rule 4, answer A2): a template with {client_name} is refused. Never log addresses or text.
-import { EMAIL_FOOTER } from "@vera/shared";
+// Plain text only. The footer is always added by this code: the saved one (item 65, system_setting email_footer) or
+// the default from @vera/shared. Applicants never see the client company (CLAUDE.md rule 4, answer A2): a template or
+// footer with {client_name} is refused. Never log addresses or text.
+import { EMAIL_FOOTER, emailFooterText } from "@vera/shared";
 import { createTransport } from "nodemailer";
 
-// The fixed footer lives in @vera/shared (decision 55 remainder: the template editor shows it); same text as before.
+// The default footer lives in @vera/shared (decision 55 remainder: the template editor shows it); same text as before.
 export { EMAIL_FOOTER };
+
+/** Item 65: the system_setting key of the editable footer (a jsonb string; missing or blank = EMAIL_FOOTER). */
+export const EMAIL_FOOTER_SETTING = "email_footer";
 
 const SMTP_KEYS = ["SMTP_HOST", "SMTP_USER", "SMTP_PASS", "MAIL_FROM"];
 
@@ -19,14 +23,18 @@ export function smtpConfigured(env) {
 }
 
 /**
- * Fills a template's merge fields and adds the fixed footer.
+ * Fills a template's merge fields and adds the footer. The worker and the editor's preview both call this, so the
+ * preview is the email as sent.
  * Fields: {title} {message} {first_name} {link}. "Hello {first_name}," becomes "Hello," when the name is unknown.
+ * The footer is added as it is (never filled); a missing or blank one is the default EMAIL_FOOTER.
  * @param {{ subject: string, body: string }} template
  * @param {{ title: string, message: string, firstName?: string|null, link: string }} fields
+ * @param {string|null} [footer] the saved footer (system_setting email_footer), or null
  */
-export function renderEmail(template, { title, message, firstName, link }) {
-  if (`${template.subject}${template.body}`.includes("{client_name}")) {
-    throw new Error("Email templates must never name the client company ({client_name}).");
+export function renderEmail(template, { title, message, firstName, link }, footer = null) {
+  const footerText = emailFooterText(footer);
+  if (`${template.subject}${template.body}${footerText}`.includes("{client_name}")) {
+    throw new Error("Emails must never name the client company ({client_name}).");
   }
   const values = { first_name: firstName ?? "", title, message, link };
   // One pass, so text inside a value (e.g. a message that contains "{link}") is never replaced again.
@@ -34,7 +42,7 @@ export function renderEmail(template, { title, message, firstName, link }) {
     text
       .replaceAll(" {first_name},", firstName ? " {first_name}," : ",")
       .replace(/\{(first_name|title|message|link)\}/g, (_, key) => values[key]);
-  return { subject: fill(template.subject), text: `${fill(template.body).trimEnd()}\n\n--\n${EMAIL_FOOTER}\n` };
+  return { subject: fill(template.subject), text: `${fill(template.body).trimEnd()}\n\n--\n${footerText}\n` };
 }
 
 /**

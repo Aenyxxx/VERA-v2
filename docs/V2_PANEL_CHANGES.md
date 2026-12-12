@@ -702,6 +702,7 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 ### 55 — Applicant email on every application update; editable templates; fixed footer; email log (Sent / Failed)
 
 **Status: Built. Core Dec 2, 2026; remainder Dec 6, 2026 (not committed yet; no migration; the templates API writes `audit_log`, so it needs file 14 `20261206014000` applied).**
+- **Item 65 (post-team-test revisions, Dec 12, 2026; no migration): the footer is editable.** It supersedes "fixed footer" below. One `system_setting` key `email_footer` (none saved = the default text from code; Restore default deletes it), HR and admin, plain text 1–500, no placeholders, never `{client_name}` (the shared rule + `renderEmail`; no DB check without a migration), audited in area `email_template` (entity `email_footer`). The editor's preview follows the draft and is the email as sent (the server's `renderEmail`, the saved footer); "Reset to default" is now **Restore default**; the helper says `{message}` is the system notice shared with the in-app notice. Subject + body stay the only template fields (Q29 stands).
 - **Email templates** (System Settings, `?tab=email-templates`; HR and admin, A14):
   - edit the subject and body of each of the 27 applicant email types: only {title} {message} {first_name} {link}, the body keeps {message}, never {client_name};
   - server preview with sample values, **Reset to default**, **Turn off** / **Turn on** (Off: the pending emails of that type are not sent; the toast gives the count);

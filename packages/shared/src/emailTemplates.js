@@ -6,7 +6,7 @@
 export const EMAIL_PLACEHOLDERS = Object.freeze(["title", "message", "first_name", "link"]);
 
 /**
- * "Reset to default": the wrapper every type starts with (the same text the migration 20261204010000 seeded; a test
+ * "Restore default": the wrapper every type starts with (the same text the migration 20261204010000 seeded; a test
  * keeps them equal). The migration is never read at run time.
  */
 export const DEFAULT_EMAIL_TEMPLATE = Object.freeze({
@@ -14,12 +14,21 @@ export const DEFAULT_EMAIL_TEMPLATE = Object.freeze({
   body: "Hello {first_name},\n\n{message}\n\nSee it in VERA: {link}",
 });
 
-/** Added by the API under every email; never editable. */
+/**
+ * The default footer added by the API under every email. Item 65: HR and the admin may replace it (system_setting
+ * email_footer, one key, no migration); "Restore default" deletes that row, so this text applies again.
+ */
 export const EMAIL_FOOTER =
   "This is an automated message. Please do not reply to this email.\nConfiable Manpower Solutions Inc.";
 
 export const EMAIL_SUBJECT_MAX = 200;
 export const EMAIL_BODY_MAX = 5000;
+export const EMAIL_FOOTER_MAX = 500;
+
+/** The footer in use: the saved text (trimmed), or EMAIL_FOOTER when nothing usable is saved (missing or blank). */
+export function emailFooterText(stored) {
+  return typeof stored === "string" && stored.trim().length > 0 ? stored.trim() : EMAIL_FOOTER;
+}
 
 /** A readable name for each applicant notice type that can be emailed (the 27 seeded rows; USER_GUIDE §6.1). */
 export const EMAIL_TYPE_LABELS = Object.freeze({
@@ -87,6 +96,32 @@ export function emailTemplateErrors({ subject, body }) {
   }
   if (values.body.length > 0 && !values.body.includes("{message}")) {
     errors.push({ path: "body", message: "The body must contain {message}, the notice itself." });
+  }
+  return errors;
+}
+
+/**
+ * Item 65: the problems of a footer draft, as [{ path: "footer", message }] (empty = it can be saved). Used by the API
+ * (authoritative) and by the editor. Plain text, 1–EMAIL_FOOTER_MAX characters after trimming, no placeholders (the
+ * footer is the same under every email and is never filled), and never {client_name} (rule 4; system_setting has no
+ * DB check, so this rule and renderEmail are the guards).
+ */
+export function emailFooterErrors(footer) {
+  const errors = [];
+  const text = (footer ?? "").trim();
+  if (text.length === 0) errors.push({ path: "footer", message: "Enter the footer, or use Restore default." });
+  else if (text.length > EMAIL_FOOTER_MAX) {
+    errors.push({ path: "footer", message: `Use at most ${EMAIL_FOOTER_MAX} characters in the footer.` });
+  }
+  const names = new Set([...text.matchAll(TOKEN)].map(([, name]) => name));
+  for (const name of names) {
+    errors.push({
+      path: "footer",
+      message:
+        name === "client_name"
+          ? "Emails never name the client company ({client_name})."
+          : `The footer is plain text: remove {${name}}.`,
+    });
   }
   return errors;
 }

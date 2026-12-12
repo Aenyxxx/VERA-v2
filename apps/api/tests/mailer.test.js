@@ -1,5 +1,5 @@
-// Decision 55 core: the Gmail SMTP mailer. Mocked transport: the payload, the fixed footer always last, never the
-// client company ({client_name}, answer A2), and the nodemailer options from env.
+// Decision 55 core: the Gmail SMTP mailer. Mocked transport: the payload, the footer always last (item 65: the saved
+// one, else the default), never the client company ({client_name}, answer A2), and the nodemailer options from env.
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("nodemailer", () => ({ createTransport: vi.fn(() => ({ sendMail: vi.fn() })) }));
@@ -23,7 +23,7 @@ const ENV = {
 };
 
 describe("renderEmail", () => {
-  it("fills the merge fields and ends with the fixed footer", () => {
+  it("fills the merge fields and ends with the default footer when none is saved", () => {
     const { subject, text } = renderEmail(TEMPLATE, FIELDS);
     expect(subject).toBe("Application received");
     expect(text).toBe(
@@ -52,6 +52,30 @@ describe("renderEmail", () => {
   it("refuses a template that names the client company ({client_name}, A2)", () => {
     expect(() => renderEmail({ subject: "{title}", body: "At {client_name}" }, FIELDS)).toThrow(/client company/);
     expect(() => renderEmail({ subject: "{client_name}", body: "x" }, FIELDS)).toThrow(/client company/);
+  });
+
+  // ---------------------------------------------------------------- item 65: the editable footer
+  it("a saved footer replaces the default, exactly, after the same -- line", () => {
+    const { subject, text } = renderEmail(TEMPLATE, FIELDS, "Confiable Manpower Solutions Inc.\nBulacan office");
+    expect(subject).toBe("Application received");
+    expect(text).toBe(
+      "Hello Ana,\n\nYour application for Cashier was received. You are in line for document review.\n\n" +
+        "See it in VERA: https://vera.example/applicant\n\n--\nConfiable Manpower Solutions Inc.\nBulacan office\n",
+    );
+  });
+
+  it.each([null, undefined, "", "  \n ", 42])("a footer of %j (missing, blank, not text) → the default footer, exactly", (footer) => {
+    expect(renderEmail(TEMPLATE, FIELDS, footer).text).toBe(renderEmail(TEMPLATE, FIELDS).text);
+    expect(renderEmail(TEMPLATE, FIELDS, footer).text.endsWith(`\n\n--\n${EMAIL_FOOTER}\n`)).toBe(true);
+  });
+
+  it("a saved footer is trimmed and added as it is: never filled", () => {
+    const { text } = renderEmail(TEMPLATE, FIELDS, "  Reply at {link} \n");
+    expect(text.endsWith("\n\n--\nReply at {link}\n")).toBe(true);
+  });
+
+  it("refuses a footer that names the client company ({client_name}, rule 4)", () => {
+    expect(() => renderEmail(TEMPLATE, FIELDS, "Sent for {client_name}")).toThrow(/client company/);
   });
 });
 
