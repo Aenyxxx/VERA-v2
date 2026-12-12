@@ -2,6 +2,7 @@ import { EDUCATION_LEVELS, GENDER } from "@vera/shared";
 import { z } from "zod";
 
 import { declarationAccepted } from "../consents/consents.schemas.js";
+import { reviewJobsSchema } from "../employment/employment.schemas.js";
 import { skillsSchema } from "../extracted/extracted.schemas.js";
 import { findBarangayName, findCity, findProvince } from "../geo/geo.data.js";
 
@@ -77,7 +78,8 @@ export const profileSchema = profileFields.superRefine(checkAddress).transform(w
 export const profileBodySchema = profileFields.extend({ declarationAccepted }).superRefine(checkAddress).transform(withAddressNames);
 
 // Decision 44: confirm also takes the skills the applicant reviewed at Setup (absent = the resume's own phrases).
+// Decision 66: and the jobs reviewed at Setup (absent = the resume's own jobs, as read).
 export const confirmBodySchema = profileFields
-  .extend({ declarationAccepted, skills: skillsSchema.optional() })
+  .extend({ declarationAccepted, skills: skillsSchema.optional(), jobs: reviewJobsSchema.optional() })
   .superRefine(checkAddress)
   .transform(withAddressNames);

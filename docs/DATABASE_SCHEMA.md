@@ -153,7 +153,7 @@ erDiagram
 
 **`applicant_skill`** *(v2, decision 50 Part B; migration `20261206012000_v2_applicant_skills.sql`)* — applicant N–M skill.
 - **Columns:** `applicant_id`, `skill_id` (both cascade), `data_version_id` (the version that built it, cascade); primary key `(applicant_id, skill_id)`.
-- **Contents:** the bank skills (MAT-06 name or alias hits) of the applicant's latest version that **built the skill list** (confirm, resume replace, Review extracted details).
+- **Contents:** the bank skills (MAT-06 name or alias hits) of the applicant's latest version that **built the skill list** (confirm, resume replace; Review extracted details until decision 66 removed it, Dec 12, 2026).
 - **Rebuilt** on each such version. Profile and employment saves leave it as it is. **Never retroactive** (no backfill; HR's bank edits do not touch it).
 - **Read by:** the Skills Bank counts and "Applicants with this skill", and Applicant Management `?skillId=`. It is never matching input.
 
@@ -1154,7 +1154,7 @@ select (select count(*) from pg_type where typname = 'data_version_kind')       
        (select count(*) from public.application where data_version_id is not null)                      as linked_apps;       -- 0
 ```
 - **Expected:** `1, true, 0, N, 0, 0`.
-- **After an applicant edits skills** (Review extracted details): v2 (`edit`, `changed_fields = ["skills"]`). If the application was `waiting_pool` / `shortlisted`, its `matching_result.computed_at` moves and `data_version_id` points to v2.
+- **After an applicant edits skills** (Review extracted details): v2 (`edit`, `changed_fields = ["skills"]`). If the application was `waiting_pool` / `shortlisted`, its `matching_result.computed_at` moves and `data_version_id` points to v2. *(Decision 66, Dec 12, 2026: skills and job content change only at the review after an upload, so check this with a resume replace whose review changed the chips or a job: v2 is `upload`, `changed_fields` includes `skills` / `employment` / `resume`, `employment_history` holds the reviewed jobs, and `application.resume_id` is the new file. A reasons-only Employment history save gives v2 `edit` with `changed_fields = ["employment"]` and no recompute.)*
 
 **Verifying `20261206012000_v2_applicant_skills.sql`** (v2, decision 50 Part B; approved by the owner Dec 3, 2026).
 - Run it in the SQL Editor **before** starting the new API code. Confirm, replace and the Review-extracted save write `applicant_skill` and `unmapped_skill_term`.
@@ -1169,7 +1169,7 @@ select (select count(*) from information_schema.tables where table_schema = 'pub
        (select count(*) from public.unmapped_skill_term)                                                 as terms;     -- 0
 ```
 - **Expected:** `2, 2, 0, 0, 0`.
-- **After an applicant saves skills** in Review extracted details: one `applicant_skill` row per bank skill hit (with that version's id), and new terms in `unmapped_skill_term` (status `new`).
+- **After an applicant saves skills** in Review extracted details: one `applicant_skill` row per bank skill hit (with that version's id), and new terms in `unmapped_skill_term` (status `new`). *(Decision 66: the same after a Setup confirm or a resume replace, the only saves that build the skill list now.)*
 
 **Verifying `20261206013000_v2_interviews.sql`** (v2, decision 53; approved by the owner Dec 5, 2026).
 - Run it in the SQL Editor **before** starting the new API code: scheduling writes the four `interview_schedule` columns, and System Settings reads the two settings and the connection.

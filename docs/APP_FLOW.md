@@ -25,7 +25,7 @@
 | `/applicant/jobs` | Job Vacancies list | Job Vacancies |
 | `/applicant/jobs/:vacancyId` | Vacancy detail + Apply | Job Vacancies |
 | `/applicant/documents` | My Documents (Resume tab, Supporting tab, Requests) | My Documents |
-| `/applicant/review` | *(v2, decision 44)* Review extracted details (skills chips, education, contact; declaration) | (from My Profile → Edit extracted data) |
+| `/applicant/review` | *(v2, decision 44)* Review extracted details (skills chips, education, contact; declaration). *Decision 66 (Dec 12, 2026): removed; the route redirects to `/applicant` (skills and jobs change only in the review right after an upload)* | (was: My Profile → Edit extracted data) |
 | `/applicant#my-applications` | *(v2, A12)* My Profile scrolled to the My applications card | My Applications |
 | `/applicant/notifications` | All notifications | (bell in header) |
 
@@ -97,13 +97,15 @@ sequenceDiagram
 
 ### 3.1 First-time setup
 *v2 (decisions 43–46, 48):* the upload takes a **PDF, DOCX, JPG or PNG** (OCR for photos and scans); a **Check your file** step (Capture check) follows the parse; the review step shows the skills as chips; Confirm writes v1 of the data versions and the jobs found in the resume as Employment history rows; the address uses the PSGC dropdowns; a chosen photo is uploaded right after Confirm. Steps: Upload resume → Check your file → Review your profile.
+
+*Decision 66 (Dec 12, 2026):* the review step also has **Work history**: the jobs read from the resume (parse `jobs`), with Edit (a dialog: job title required, employer optional, months, reason for leaving optional, duties), Add a job and Remove (asks first). Confirm sends `skills` and `jobs`; jobs left as read keep the resume's own experience text as matching input, byte for byte. After Confirm, skills and jobs change only with a new resume (§3.4).
 ```mermaid
 flowchart LR
   A[Upload PDF] --> B[POST /api/applicant/resume/parse]
   B --> C{svc /extract ok?}
   C -- no --> A2[Show error: not a text PDF / too large] --> A
   C -- yes --> D[resume_draft saved\nprefilled profile returned]
-  D --> E[Review & edit profile card]
+  D --> E[Review & edit profile card,\nskills and jobs - decision 66]
   E --> F[POST /api/applicant/profile/confirm]
   F --> G[(applicant + resume + resume_extraction\nin one transaction; draft deleted)]
   G --> H[/applicant dashboard/]
@@ -148,6 +150,8 @@ Allowed only if no active application. Upload → parse → review profile diff 
 *(Phase 4, decision 16, built — replaces the rule above:)* **Re-upload** on the resume row opens **Replace resume**: choose a PDF → "Reading your resume…" (svc /extract; an unreadable PDF shows the svc message) → "{file} is ready" + reading notes → **Use this resume** → toast "Resume replaced. The agency will check it again." Allowed **during active applications**: applications already sent keep their resume and matching (HR sees that resume); new applications use the new one, which starts *For verification*. The profile does not change (no diff screen; edit it in My Profile). While a job offer or job invitation is pending the dialog shows "Answer your pending job offer or invitation first." (409).
 
 *v2, decision 44 (amends "applications already sent keep their resume and matching"):* the replace is a data version (upload). An application still in `waiting_pool` / `shortlisted` is recomputed from the new file's text, switches to the new resume and shows HR "New resume, needs verification"; from the interview on the application keeps its resume and score. The file may be a PDF, DOCX, JPG or PNG, with the same Check your file step as Setup (decision 43). *Audit M2(a), Dec 5, 2026:* while an offer or invitation is pending, Review extracted details (different skills) and Employment history (different job content) are refused too: 409 "You have a pending job offer or invitation. Answer it first, then update your skills or work history."; profile edits, reasons for leaving and gap notes are saved.
+
+*Decision 66 (Dec 12, 2026):* upload → Check your file → **Check skills and jobs** (review step: the new file's skills as chips and its jobs, with the reasons for leaving carried over from saved jobs with the same title, employer and start month; "This list replaces your Employment history."; when the list has fewer jobs than the saved history, the warning "Your new resume shows N jobs; your Employment history has M. Jobs not in this list will be removed." names the saved jobs not carried over; **Back to the check**) → **Use this resume** → Replace your resume? → `POST /api/applicant/resume/replace { skills, jobs }` once. The reviewed jobs replace the Employment history in the replace transaction (a gap note is kept while its gap remains). This is now the only way to change skills or job content after Setup, so the M2(a) refusals above apply to it alone (its own 409). No body (or `{}`) = the new file as read.
 
 **Attach documents when applying** *(decision 16)*: the Apply dialog lists the applicant's current supporting documents under "Attach documents to this application?" (none checked, **Select all**). With no documents it says "You have no documents yet. Upload them in My Documents; the agency may request them later." Attaching is optional and changes nothing in verification; HR sees the badge **Attached when applying** on those documents in the review sheet (§4.2).
 
@@ -393,7 +397,7 @@ Hired count = slots → vacancy `filled`.
 ## 5. State machines
 
 *(v2, decision 44 / A1)* While an application is `waiting_pool` or `shortlisted`, a new data version whose skills or work history changed recomputes its matching (svc `/match` before the transaction), then the threshold and the shortlist refresh run again. A locked shortlist slot keeps its place. From `interview_confirmed` on, nothing is recomputed. New screens:
-- **Review extracted details** `/applicant/review` (from My Profile → Edit extracted data);
+- **Review extracted details** `/applicant/review` (from My Profile → Edit extracted data); *decision 66: removed (redirects to `/applicant`); the skills and jobs are reviewed only right after an upload (Setup step 3, the Replace resume review), so after Setup only a resume replace can recompute;*
 - **Resume history** `/admin/screening/:vacancyId/:applicationId/history` (from the review sheet → Resume history).
 
 ### 5.1 Application

@@ -148,6 +148,7 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 ### 43 — Resume as PDF, DOCX, JPG, PNG; PyMuPDF / DOCX reader / OCR with per-word confidence; capture check (p2)
 
 **Status: built (Dec 3, 2026).**
+*(Decision 66, Dec 12, 2026: in Replace resume the Capture check now continues with **Check skills and jobs** to a review step (skills + jobs) before **Use this resume**; Setup's "Review extracted details" button leads to the review step, which now also has the jobs editor. See §44 / §45.)*
 - **Migration** `20261206009500_v2_resume_formats.sql` (#19d, 43's part; owner yes):
   - `resume_extraction.extraction_source` (`pdf_text` | `docx` | `ocr`, default `pdf_text`);
   - `resume_extraction.ocr_confidence` (OCR only, enforced by a check);
@@ -206,6 +207,7 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 ### 44 — Review and correct extracted data; every upload or edit = a version; HR history, diff, flag; matching recomputed (A1)
 
 **Status: built (Dec 3, 2026).**
+*(Decision 66, Dec 12, 2026, post-team-test revisions: skills and job content change **only in the review step right after an upload**. **Review extracted details** (`/applicant/review`, redirect to `/applicant`; My Profile → Edit extracted data) and `PUT /api/applicant/extracted` (404) are removed; My Profile shows the skills as read-only chips (`GET /extracted` kept). Saves that add a version are now confirm, resume replace, profile edit and employment save (reasons / gap notes only). Confirm and replace take the reviewed `skills` / `jobs`; `workHistoryEdited` = the reviewed job content differs from the file's jobs (`jobContentChanged`), so a review left as read keeps the stored text byte for byte. Replace now has its own review step and writes the reviewed jobs to `employment_history` (option A: the new file's jobs, reasons carried over by title + employer + start month, gap notes kept while their gap remains; a warning when the new list has fewer jobs). The M2(a) guard is the replace's own 409. No migration, no VERA-ALGO / status-machine / lock change; CLAUDE.md rule 5 amended.)*
 - **Migration** `20261206011000_v2_applicant_data_versions.sql` (the rest of #19d; owner yes):
   - the enum, `applicant_data_version`, `applicant.current_data_version_id`, `application.data_version_id`;
   - **NO ACTION instead of RESTRICT** (owner): checked at statement end, so a cascading delete still works;
@@ -264,6 +266,7 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 ### 45 — Employment history with reason for leaving, gap note, total experience (p4)
 
 **Status: built (Dec 3, 2026).**
+*(Decision 66, Dec 12, 2026: the jobs are reviewed only right after an upload: Setup step 3's jobs editor (confirm inserts the reviewed list instead of the raw `workHistory`) and the Replace resume review (the reviewed list replaces the history). My Profile's card shows the jobs read-only (no Add a job / Remove, no job fields); **Edit** opens only Reason for leaving + Tell us more. `PUT /api/applicant/employment` writes only the reasons, the detail and the gap notes; a job added, removed or changed → 409 "Upload a new resume to change your work history."; title and employer may be empty there (an older row; owner D2(a)).)*
 - **Migration** `20261206010000_v2_employment_history.sql` (#19d, 45's part; owner yes):
   - the two tables below, as proposed;
   - plus 3 integrity checks (owner yes): months on the 1st; `still_employed` only with no end month; a gap ends on or after its start.

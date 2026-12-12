@@ -1,11 +1,11 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { EMPLOYMENT_LIMITS as L, employmentSummary, formatExperience, formatYearMonth, manilaYearMonth } from "@vera/shared";
-import { BriefcaseBusiness, Info, Loader2, Plus, TriangleAlert } from "lucide-react";
+import { BriefcaseBusiness, Info, Loader2, TriangleAlert } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useFieldArray, useForm, useWatch } from "react-hook-form";
+import { Link } from "react-router-dom";
 import { toast } from "sonner";
 
-import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { DeclarationDialog } from "@/components/shared/DeclarationDialog";
 import { useConfirmedSubmit } from "@/components/shared/useConfirmedSubmit";
 import { Button } from "@/components/ui/button";
@@ -15,7 +15,7 @@ import { Textarea } from "@/components/ui/textarea";
 
 import { useEmployment, useSaveEmployment } from "./api";
 import { JobCard } from "./JobCard";
-import { emptyJob, employmentSchema, gapKey, summaryJobs, toFormJobs, toPayload } from "./schemas";
+import { employmentSchema, gapKey, summaryJobs, toFormJobs, toPayload } from "./schemas";
 
 const notesOf = (gapNotes = []) => Object.fromEntries(gapNotes.map((n) => [`${n.gapStart}|${n.gapEnd}`, n.note]));
 
@@ -28,22 +28,23 @@ function Tile({ label, value }) {
   );
 }
 
-/** The editable history: the job cards, the summary, the gap cards, and Save (declaration first, decision 49). */
+/**
+ * The history: the job cards (decision 66: the jobs are read-only; only the reasons for leaving are edited), the
+ * summary, the gap cards, and Save (declaration first, decision 49).
+ */
 function EmploymentForm({ saved }) {
   const save = useSaveEmployment();
   const [notes, setNotes] = useState(() => notesOf(saved.gapNotes));
   const [editing, setEditing] = useState(() => new Set());
-  const [removing, setRemoving] = useState(null); // { index, name }
   const {
     control,
     register,
-    setValue,
     setError,
     handleSubmit,
     reset,
     formState: { errors, isDirty },
   } = useForm({ resolver: zodResolver(employmentSchema), defaultValues: { jobs: toFormJobs(saved.jobs) } });
-  const { fields, prepend, remove } = useFieldArray({ control, name: "jobs", keyName: "key" });
+  const { fields } = useFieldArray({ control, name: "jobs", keyName: "key" });
   const jobs = useWatch({ control, name: "jobs" });
   const summary = useMemo(() => employmentSummary(summaryJobs(jobs), manilaYearMonth()), [jobs]);
   const notesChanged = JSON.stringify(notes) !== JSON.stringify(notesOf(saved.gapNotes));
@@ -79,23 +80,19 @@ function EmploymentForm({ saved }) {
         <Tile label="Jobs listed" value={summary.jobCount} />
       </div>
 
-      <div className="flex items-center justify-between gap-3">
-        <h3 className="text-body font-semibold text-heading">Your jobs</h3>
-        <Button
-          type="button"
-          variant="secondary"
-          size="sm"
-          disabled={fields.length >= L.jobs}
-          onClick={() => prepend(emptyJob())}
-        >
-          <Plus aria-hidden="true" />
-          Add a job
-        </Button>
-      </div>
+      <h3 className="text-body font-semibold text-heading">Your jobs</h3>
+      {/* decision 66: jobs change only at the review right after an upload */}
+      <p role="note" className="text-body-sm text-muted-foreground">
+        Your jobs come from your resume. To change, add or remove a job,{" "}
+        <Link to="/applicant/documents" className="font-semibold text-primary underline-offset-4 hover:underline">
+          upload a new resume
+        </Link>
+        . Here you add the reason for leaving and a note for each gap.
+      </p>
 
       {fields.length === 0 ? (
         <p className="rounded-lg bg-surface-subtle px-4 py-3 text-body text-muted-foreground">
-          No jobs yet. Add your work history, or leave it empty if this is your first job.
+          No jobs in your employment history. To add your work history, upload a resume that lists it.
         </p>
       ) : (
         <ul aria-label="Jobs" className="flex flex-col gap-3">
@@ -105,11 +102,9 @@ function EmploymentForm({ saved }) {
               index={index}
               control={control}
               register={register}
-              setValue={setValue}
               errors={errors.jobs?.[index]}
-              editing={!item.employmentId || editing.has(item.key)} // a job not saved yet is always open
+              editing={editing.has(item.key)}
               onEdit={() => setEditing((current) => new Set([...current, item.key]))}
-              onRemove={() => setRemoving({ index, name: [jobs[index]?.jobTitle, jobs[index]?.employer].filter(Boolean).join(" at ") })}
             />
           ))}
         </ul>
@@ -179,26 +174,16 @@ function EmploymentForm({ saved }) {
       )}
 
       <DeclarationDialog {...declaration.confirmProps} />
-      <ConfirmDialog
-        open={removing !== null}
-        onOpenChange={(open) => !open && setRemoving(null)}
-        title="Remove this job?"
-        description={`${removing?.name || "This job"} is removed from your employment history when you save.`}
-        confirmLabel="Remove job"
-        onConfirm={() => {
-          remove(removing.index);
-          setRemoving(null);
-        }}
-      />
     </form>
   );
 }
 
 /**
  * Employment history on My Profile (decision 45, p4): one card per job (Current job / Previous job, "From your resume",
- * Edit), the reason for leaving (A11) + "Tell us more", Add a job, Remove a job (asks first), the summary (Total
- * experience = merged months, overlaps once; Jobs listed), a "Gap in your history" card for 2+ months between jobs
- * with an optional note, and "Why we ask". Save asks for the declaration (49) and saves the whole list at once.
+ * Edit), the reason for leaving (A11) + "Tell us more", the summary (Total experience = merged months, overlaps once;
+ * Jobs listed), a "Gap in your history" card for 2+ months between jobs with an optional note, and "Why we ask". Save
+ * asks for the declaration (49) and saves the whole list at once. Decision 66: no Add / Remove and no job fields (a job
+ * changes only with a new resume); the API refuses a content change (409, its message is shown).
  */
 export function EmploymentHistoryCard() {
   const employment = useEmployment();

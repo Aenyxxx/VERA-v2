@@ -1,6 +1,6 @@
 // First-time setup: upload → pre-filled card (TC-12) → confirm (TC-13).
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -477,7 +477,7 @@ describe("decision 43: Setup has a Capture check step between upload and review 
   });
 });
 
-describe("decision 45: the resume's jobs on the review step", () => {
+describe("decisions 45 / 66: the resume's jobs on the review step", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     api.get.mockImplementation(
@@ -491,27 +491,115 @@ describe("decision 45: the resume's jobs on the review step", () => {
     found: { personalInfo: true, education: true, experience: true, skills: true, reasonForLeaving: jobsFound ? false : null },
   });
 
-  it("says how many jobs were found and where the reasons are added; the check lists Reason for leaving as missing", async () => {
-    api.post.mockResolvedValueOnce({ ...PARSED, capture: capture(2) });
+  const BARISTA = { jobTitle: "Barista", employer: "Kape Co.", startMonth: "2024-03", endMonth: null, reasonForLeaving: "still_employed", reasonDetail: null, duties: "Made drinks" };
+  const CASHIER = { jobTitle: "Cashier", employer: "", startMonth: "2020-01", endMonth: "2023-12", reasonForLeaving: null, reasonDetail: null, duties: null };
+
+  /** Confirm profile → the declaration → the confirm body. */
+  async function confirmAndGetBody(user) {
+    await completeAddress(user);
+    api.post.mockResolvedValueOnce({ applicantId: "a1" });
+    await user.click(screen.getByRole("button", { name: "Confirm profile" }));
+    const declaration = await screen.findByRole("dialog", { name: "Declaration" });
+    await user.click(within(declaration).getByRole("checkbox", { name: DECLARATION_AGREE }));
+    await user.click(within(declaration).getByRole("button", { name: "Confirm and save" }));
+    await waitFor(() => expect(api.post.mock.calls.some(([p]) => p === "/applicant/profile/confirm")).toBe(true));
+    expect(api.post.mock.calls.filter(([p]) => p === "/applicant/profile/confirm")).toHaveLength(1);
+    return api.post.mock.calls.find(([p]) => p === "/applicant/profile/confirm")[1];
+  }
+
+  it("decision 66: the check lists Reason for leaving; the review shows the jobs read (Work history) and sends them back as read", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-12T04:00:00Z"));
+    try {
+      api.post.mockResolvedValueOnce({ ...PARSED, capture: capture(2), jobs: [BARISTA, CASHIER] });
+      const user = userEvent.setup();
+      renderSetup();
+      await user.upload(screen.getByLabelText("Choose your resume file"), resumePdf());
+      expect(await screen.findByText("Reason for leaving")).toBeInTheDocument();
+      expect(screen.getByText("Completeness 80%")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Review extracted details" }));
+
+      expect(await screen.findByRole("heading", { name: "Work history" })).toBeInTheDocument();
+      const jobs = screen.getByRole("list", { name: "Jobs" });
+      expect(within(jobs).getAllByRole("listitem").map((li) => li.getAttribute("aria-label"))).toEqual(["Current job: Barista · Kape Co.", "Previous job: Cashier"]);
+      expect(within(jobs).getByText("Mar 2024 – Present (2 yrs 10 mos)")).toBeInTheDocument();
+      expect(within(jobs).getByText("Not given yet")).toBeInTheDocument(); // the reason is optional here
+      expect(screen.queryByText(/We found 2 jobs in your resume/)).not.toBeInTheDocument(); // the old note is gone
+
+      const body = await confirmAndGetBody(user);
+      expect(body.jobs).toEqual([BARISTA, CASHIER]);
+      expect(body.jobs[1]).toBe(CASHIER); // unchanged jobs go back exactly as they came (byte identity)
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("decision 66: Edit a job (the title required, the employer optional, a reason optional), Add a job, Remove a job → Confirm sends the reviewed list", async () => {
+    api.post.mockResolvedValueOnce({ ...PARSED, capture: capture(2), jobs: [BARISTA, CASHIER] });
     const user = userEvent.setup();
     renderSetup();
     await user.upload(screen.getByLabelText("Choose your resume file"), resumePdf());
-    expect(await screen.findByText("Reason for leaving")).toBeInTheDocument();
-    expect(screen.getByText("Completeness 80%")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Review extracted details" }));
-    expect(await screen.findByRole("note")).toHaveTextContent(
-      "We found 2 jobs in your resume. They are added to My Profile → Employment history, where you add the reason for leaving.",
-    );
+    await user.click(await screen.findByRole("button", { name: "Review extracted details" }));
+
+    // Edit: an empty title is refused; the employer may stay empty; a reason is added
+    await user.click(await screen.findByRole("button", { name: "Edit Cashier" }));
+    let edit = await screen.findByRole("dialog", { name: "Edit job" });
+    expect(within(edit).getByLabelText("Employer (optional)")).toHaveValue("");
+    await user.clear(within(edit).getByLabelText("Job title"));
+    await user.click(within(edit).getByRole("button", { name: "Save job" }));
+    expect(await within(edit).findByText("Enter the job title")).toBeInTheDocument();
+    await user.type(within(edit).getByLabelText("Job title"), "Store Cashier");
+    await user.selectOptions(within(edit).getByLabelText("Reason for leaving (optional)"), "end_of_contract");
+    await user.click(within(edit).getByRole("button", { name: "Save job" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Edit job" })).not.toBeInTheDocument());
+
+    // Add a job: the months are checked
+    await user.click(screen.getByRole("button", { name: "Add a job" }));
+    edit = await screen.findByRole("dialog", { name: "Add a job" });
+    await user.type(within(edit).getByLabelText("Job title"), "Helper");
+    await user.type(within(edit).getByLabelText("Employer (optional)"), "Panaderia");
+    fireEvent.change(within(edit).getByLabelText("Start month"), { target: { value: "2019-01" } });
+    await user.click(within(edit).getByRole("button", { name: "Save job" }));
+    expect(await within(edit).findByText("Enter the end month, or tick I still work here")).toBeInTheDocument();
+    fireEvent.change(within(edit).getByLabelText("End month"), { target: { value: "2019-06" } });
+    await user.click(within(edit).getByRole("button", { name: "Save job" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add a job" })).not.toBeInTheDocument());
+
+    // Remove asks first
+    await user.click(screen.getByRole("button", { name: "Remove Barista · Kape Co." }));
+    const remove = await screen.findByRole("dialog", { name: "Remove this job?" });
+    expect(remove).toHaveTextContent("Barista at Kape Co. is not saved with this resume.");
+    await user.click(within(remove).getByRole("button", { name: "Remove job" }));
+
+    const body = await confirmAndGetBody(user);
+    expect(body.jobs).toEqual([
+      { jobTitle: "Store Cashier", employer: "", startMonth: "2020-01", endMonth: "2023-12", reasonForLeaving: "end_of_contract", reasonDetail: null, duties: null },
+      { jobTitle: "Helper", employer: "Panaderia", startMonth: "2019-01", endMonth: "2019-06", reasonForLeaving: null, reasonDetail: null, duties: null },
+    ]);
   });
 
-  it("no jobs in the resume: no note", async () => {
+  it("decision 66: a resume without jobs → an empty list with Add a job; jobs: [] is sent", async () => {
+    api.post.mockResolvedValueOnce({ ...PARSED, capture: capture(0), jobs: [] });
+    const user = userEvent.setup();
+    renderSetup();
+    await user.upload(screen.getByLabelText("Choose your resume file"), resumePdf());
+    await user.click(await screen.findByRole("button", { name: "Review extracted details" }));
+    expect(await screen.findByText("No jobs found. Add your work history, or leave it empty if this is your first job.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add a job" })).toBeInTheDocument();
+    const body = await confirmAndGetBody(user);
+    expect(body.jobs).toEqual([]);
+  });
+
+  it("decision 66: an older parse answer without jobs shows no Work history and sends none", async () => {
     api.post.mockResolvedValueOnce({ ...PARSED, capture: capture(0) });
     const user = userEvent.setup();
     renderSetup();
     await user.upload(screen.getByLabelText("Choose your resume file"), resumePdf());
     await user.click(await screen.findByRole("button", { name: "Review extracted details" }));
     await screen.findByLabelText("First name");
-    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Work history" })).not.toBeInTheDocument();
+    const body = await confirmAndGetBody(user);
+    expect(body).not.toHaveProperty("jobs");
   });
 });
 

@@ -13,7 +13,7 @@ import { extractResume } from "../../lib/svcClient.js";
 import { insertExtraction, insertResume } from "../applicant-profile/applicant-profile.repository.js";
 import { findApplicantId } from "../documents/documents.repository.js";
 import { listJobs } from "../employment/employment.repository.js";
-import { reasonsComplete } from "../employment/employment.service.js";
+import { reasonsComplete, reviewedJobs, writeReviewedJobs } from "../employment/employment.service.js";
 import { matchAddress } from "../geo/geo.data.js";
 import { hasApplicantProfile } from "../me/me.repository.js";
 
@@ -60,17 +60,20 @@ function captureOf(file, type, extraction, reasonForLeaving = null) {
 
 /**
  * Decision 45: the Capture check's "Reason for leaving" item. At Setup the resume's jobs have no reason yet (false), or
- * there are no jobs (null). When replacing, the saved Employment history decides (the new resume does not change it);
- * with nothing saved, the new resume's jobs make it false.
+ * there are no jobs (null). Decision 66: when replacing, the new file's jobs become the Employment history, so the
+ * item follows them with the reasons carried over from the saved jobs (null when the new file has no jobs).
  */
-async function reasonForLeavingFound(userId, replacing, extraction) {
+function reasonForLeavingFound(replacing, extraction, jobs) {
+  if (replacing) return reasonsComplete(jobs);
   const resumeHasJobs = Array.isArray(extraction.workHistory) && extraction.workHistory.length > 0;
-  if (replacing) {
-    const applicantId = await findApplicantId(userId);
-    const saved = applicantId ? await listJobs(applicantId) : [];
-    if (saved.length) return reasonsComplete(saved);
-  }
   return resumeHasJobs ? false : null;
+}
+
+/** Decision 66: the applicant's saved jobs when replacing (their reasons are carried over), none at Setup. */
+async function savedJobsOf(userId, replacing) {
+  if (!replacing) return [];
+  const applicantId = await findApplicantId(userId);
+  return applicantId ? listJobs(applicantId) : [];
 }
 
 /**
@@ -80,6 +83,8 @@ async function reasonForLeavingFound(userId, replacing, extraction) {
  * auto-filled again, so only the file name, warnings and years are returned.
  * Decision 43: the file may be a PDF, DOCX, JPG or PNG (type from its bytes, upload.js); it is stored with its real
  * extension and content type, and the result carries `capture` for the Capture check (p2).
+ * Decision 66: the result also carries `jobs`, the file's jobs as the review step shows them (when replacing, with the
+ * reasons for leaving carried over from the saved jobs); confirm and replace compare the reviewed list with them.
  */
 export async function parseResume({ userId, email, file, fileType = RESUME_TYPES.pdf }) {
   const replacing = await hasApplicantProfile(userId);
@@ -107,12 +112,14 @@ export async function parseResume({ userId, email, file, fileType = RESUME_TYPES
     await removeFiles(BUCKET, [previous.filePath]).catch(() => logger.warn("old resume draft file not removed"));
   }
 
+  const { reviewed: jobs } = reviewedJobs({ workHistory: extraction.workHistory, savedJobs: await savedJobsOf(userId, replacing) });
   const result = {
     warnings: extraction.warnings ?? [],
     fileName: file.originalname,
     yearsExperience: extraction.yearsExperience ?? 0,
-    capture: captureOf(file, fileType, extraction, await reasonForLeavingFound(userId, replacing, extraction)), // decisions 43, 45
+    capture: captureOf(file, fileType, extraction, reasonForLeavingFound(replacing, extraction, jobs)), // decisions 43, 45, 66
     skills: skillPhrases(extraction.sections?.skills), // decision 44: the chips reviewed at Setup (MAT-01 phrases)
+    jobs, // decision 66: the jobs reviewed at Setup / Replace resume
   };
   if (replacing) return result;
   // The account email is the login and cannot be changed here (FR-PROF-05); the resume's email is ignored.
@@ -126,18 +133,30 @@ export async function parseResume({ userId, email, file, fileType = RESUME_TYPES
  * resume. The old one is archived (file kept); applications already sent keep their own resume_id and matching. The
  * new resume starts unverified; the profile does not change. Refused while a job offer or invitation is pending.
  * The file is moved out of drafts/ before the transaction (storage is not transactional) and moved back on failure.
+ * Decision 66 (option A, owner): `skills` / `jobs` = what the applicant reviewed after the Capture check (each absent
+ * = the new file as read). The reviewed jobs replace the Employment history (reasons for leaving carried over from saved
+ * jobs with the same title, employer and start month; a gap note kept while its gap remains).
  */
-export async function replaceResume(userId) {
+export async function replaceResume(userId, { skills = null, jobs } = {}) {
   const applicantId = await findApplicantId(userId);
   if (!applicantId) throw conflict("Confirm your profile before replacing your resume.");
   const draft = await findDraft(userId);
   if (!draft) throw businessRule("Upload your new resume first.");
   if (await hasPendingOffer(applicantId)) throw conflict(PENDING_OFFER);
-  // Decision 44: the new file is a data version (upload) with the file's own text as matching input; an application
-  // still in waiting_pool / shortlisted is recomputed and switches to this resume (svc called before the transaction).
+  const { fileJobs, reviewed, workHistoryEdited } = reviewedJobs({
+    workHistory: draft.extraction?.workHistory,
+    jobs,
+    savedJobs: await listJobs(applicantId),
+  });
+  // Decision 44: the new file is a data version (upload); skills and jobs left as read = the file's own text as
+  // matching input. An application still in waiting_pool / shortlisted is recomputed and switches to this resume
+  // (svc called before the transaction).
   const plan = await prepareVersion(applicantId, {
     kind: DATA_VERSION_KIND.UPLOAD,
     resumeSections: draft.extraction?.sections ?? {},
+    skills, // decision 66: the reviewed chips (null = the file's phrases)
+    workHistoryEdited, // decision 66: the reviewed job content differs from the file's jobs
+    jobs: reviewed,
     mapSkills: true, // decision 50 Part B (MAT-06): a new file builds the skill list
   });
 
@@ -156,6 +175,7 @@ export async function replaceResume(userId) {
         fileSizeBytes: draft.fileSizeBytes,
       });
       await insertExtraction(client, resumeId, draft.extraction); // matching reads it; the PDF is never re-sent
+      await writeReviewedJobs(client, applicantId, { reviewed, fileJobs, replacing: true }); // decision 66
       await deleteDraft(userId, client);
       await commitVersion(client, plan, { actorId: userId });
     });

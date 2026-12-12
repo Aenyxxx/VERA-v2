@@ -6,9 +6,11 @@ export async function parse(req, res) {
   res.json({ data: result });
 }
 
-// POST /api/applicant/resume/replace (decision 16; no body: the parsed draft is used)
+// POST /api/applicant/resume/replace (decision 16: the parsed draft is used; decision 66: { skills?, jobs? } as reviewed,
+// absent = the new file as read)
 export async function replace(req, res) {
-  res.json({ data: await replaceResume(req.auth.userId) });
+  const { skills, jobs } = req.valid.body;
+  res.json({ data: await replaceResume(req.auth.userId, { skills, jobs }) });
 }
 
 // GET /api/applicant/resume

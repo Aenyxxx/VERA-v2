@@ -1,6 +1,7 @@
 // Decision 45 (p4): Employment history — GET / PUT /api/applicant/employment, the zod rules (owner: a reason is required
 // for previous jobs; a current job is "Still employed here"), gap notes, the declaration row, roles, and the shared
-// total-experience / gap math.
+// total-experience / gap math. Decision 66: the PUT keeps the saved job content (409 otherwise) and writes only the
+// reasons; the resume's jobs (jobsFromResume), carried reasons and the reviewed jobs written at confirm / replace.
 import {
   CONSENT_KIND,
   DECLARATION,
@@ -21,12 +22,16 @@ const txClient = { query: vi.fn() };
 vi.mock("../src/db/pool.js", () => ({ pool: { query: vi.fn() } }));
 vi.mock("../src/db/tx.js", () => ({ withTransaction: vi.fn(async (_actor, fn) => fn(txClient)) }));
 vi.mock("../src/lib/supabaseAdmin.js", () => ({ supabaseAdmin: { auth: { getUser: vi.fn() } } }));
+vi.mock("../src/lib/svcClient.js", () => ({ matchResume: vi.fn(), extractResume: vi.fn() }));
 
 const { pool } = await import("../src/db/pool.js");
 const { withTransaction } = await import("../src/db/tx.js");
 const { supabaseAdmin } = await import("../src/lib/supabaseAdmin.js");
+const { matchResume } = await import("../src/lib/svcClient.js");
 const { app } = await import("../src/app.js");
-const { insertWorkHistoryFromResume, reasonsComplete } = await import("../src/modules/employment/employment.service.js");
+const { carryReasons, jobsFromResume, reasonsComplete, reviewedJobs, writeReviewedJobs, WORK_HISTORY_LOCKED } = await import(
+  "../src/modules/employment/employment.service.js"
+);
 
 const APPLICANT_ID = "22222222-2222-2222-2222-222222222222";
 const JOB_1 = "33333333-3333-4333-8333-333333333331";
@@ -57,6 +62,10 @@ const job = (overrides = {}) => ({
   jobTitle: "Cashier", employer: "Kabayan Mart", startMonth: "2022-03", endMonth: null, reasonForLeaving: null,
   reasonDetail: "", duties: "", ...overrides,
 });
+/** A saved job as My Profile sends it back (decision 66: its content unchanged), with the given overrides. */
+const keep = ({ source: _source, ...saved }, overrides = {}) => ({ ...saved, ...overrides });
+// decision 66: the statements that change data (a refused save writes none)
+const writes = () => txSql().filter(([s]) => /^(insert|update|delete)/.test(s));
 // the employment statements in order (decision 44's version statements are checked in dataVersions.test.js)
 const txSql = () =>
   txClient.query.mock.calls
@@ -75,6 +84,7 @@ beforeEach(() => {
     if (sql.includes("from public.pool_invitation pi")) return { rows: state.pendingOffer ? [{ "?column?": 1 }] : [] };
     const version = versionQueries({ applicantId: state.applicantId, snapshot: state.snapshot })(sql);
     if (version) return version;
+    if (sql.includes('select employment_id as "employmentId", job_title')) return { rows: state.jobs }; // decision 66: listJobs under the lock
     return sql.includes("for update") ? { rows: state.jobs.map(({ employmentId }) => ({ employmentId })) } : { rows: [] };
   });
 });
@@ -166,12 +176,11 @@ describe("GET /api/applicant/employment", () => {
 describe("PUT /api/applicant/employment", () => {
   const body = (jobs, gapNotes = []) => ({ jobs, gapNotes, declarationAccepted: true });
 
-  it("one transaction: removed jobs deleted, kept jobs updated (source kept), new jobs inserted as applicant, order saved, declaration stored", async () => {
+  it("decision 66: one transaction: only the saved jobs' reasons are updated (never the content, the order or the source), gap notes replaced, declaration stored", async () => {
     const res = await put(
       body([
-        job({ jobTitle: "Barista", employer: "Kape Co.", startMonth: "2026-06", endMonth: null }), // new, first
-        { ...job({ employmentId: JOB_1, endMonth: "2026-05", reasonForLeaving: "better_opportunity", reasonDetail: "Higher pay" }) },
-        // JOB_2 is left out → deleted
+        keep(SAVED[1], { reasonForLeaving: "better_opportunity", reasonDetail: "Higher pay" }), // sent in another order
+        keep(SAVED[0]),
       ]),
     );
     expect(res.status).toBe(200);
@@ -179,34 +188,52 @@ describe("PUT /api/applicant/employment", () => {
     expect(withTransaction.mock.calls[0][0]).toBe(USER_ID);
 
     const sql = txSql();
-    const [lock, del, insert, update, gapDelete, consent] = sql;
+    const [lock, list, update2, update1, gapDelete, consent] = sql;
     expect(lock[0]).toMatch(/for update$/);
-    expect(del[0]).toMatch(/^delete from public.employment_history .* not \(employment_id = any\(\$2::uuid\[\]\)\)/);
-    expect(del[1]).toEqual([APPLICANT_ID, [JOB_1]]);
+    expect(list[0]).toMatch(/^select employment_id as "employmentId", job_title .* from public.employment_history where applicant_id = \$1/);
 
-    expect(insert[0]).toMatch(/^insert into public.employment_history/);
-    expect(insert[1]).toEqual([APPLICANT_ID, "Barista", "Kape Co.", "2026-06-01", null, "still_employed", null, null, "applicant", 0]);
-
-    expect(update[0]).toMatch(/^update public.employment_history set job_title/);
-    expect(update[0]).not.toMatch(/source/); // a resume row keeps its badge
-    expect(update[1]).toEqual([JOB_1, APPLICANT_ID, "Cashier", "Kabayan Mart", "2022-03-01", "2026-05-01", "better_opportunity", "Higher pay", null, 1]);
+    for (const update of [update2, update1]) {
+      expect(update[0]).toBe(
+        "update public.employment_history set reason_for_leaving = $3, reason_detail = $4 where employment_id = $1 and applicant_id = $2",
+      );
+      expect(update[0]).not.toMatch(/job_title|employer|start_month|end_month|duties|sort_order|source/);
+    }
+    expect(update2[1]).toEqual([JOB_2, APPLICANT_ID, "better_opportunity", "Higher pay"]);
+    expect(update1[1]).toEqual([JOB_1, APPLICANT_ID, "still_employed", null]);
 
     expect(gapDelete[0]).toMatch(/^delete from public.employment_gap_note/);
     expect(consent[0]).toMatch(/^insert into public.consent_record/);
     expect(consent[1].slice(0, 6)).toEqual([USER_ID, CONSENT_KIND.PROFILE_DECLARATION, true, DECLARATION.version, DECLARATION.hash, "profile"]);
     expect(sql).toHaveLength(6);
+    expect(writes().filter(([s]) => /employment_history/.test(s) && !s.startsWith("update"))).toEqual([]); // nothing inserted or deleted
+    expect(matchResume).not.toHaveBeenCalled();
   });
 
   it("a current job is always 'Still employed here', whatever was sent", async () => {
-    await put(body([job({ reasonForLeaving: "health" })]));
-    const insert = txSql().find(([s]) => s.startsWith("insert into public.employment_history"));
-    expect(insert[1][5]).toBe("still_employed");
+    await put(body([keep(SAVED[0], { reasonForLeaving: "health" }), keep(SAVED[1], { reasonForLeaving: "other" })]));
+    const update = txSql().find(([s, params]) => s.startsWith("update public.employment_history") && params[0] === JOB_1);
+    expect(update[1][2]).toBe("still_employed");
   });
 
-  it("an empty list deletes every job (a first-time applicant)", async () => {
+  it("decision 66: an empty list is saved when no job is saved (a first-time applicant); with saved jobs it is a removal → 409", async () => {
+    state.jobs = [];
+    expect((await put(body([]))).status).toBe(200);
+    expect(writes().filter(([s]) => /employment_history/.test(s))).toEqual([]);
+
+    vi.clearAllMocks();
+    state.jobs = SAVED;
     const res = await put(body([]));
+    expect(res.status).toBe(409);
+    expect(res.body.error).toEqual({ code: "CONFLICT", message: WORK_HISTORY_LOCKED });
+    expect(writes()).toEqual([]);
+  });
+
+  it("decision 66 (owner D2(a)): a saved job read without an employer (or title) still saves its reason", async () => {
+    state.jobs = [SAVED[0], { ...SAVED[1], jobTitle: "", employer: "" }];
+    const res = await put(body([keep(SAVED[0]), keep(state.jobs[1], { reasonForLeaving: "end_of_contract" })]));
     expect(res.status).toBe(200);
-    expect(txSql()[1][1]).toEqual([APPLICANT_ID, []]);
+    const update = txSql().find(([s, params]) => s.startsWith("update public.employment_history") && params[0] === JOB_2);
+    expect(update[1]).toEqual([JOB_2, APPLICANT_ID, "end_of_contract", null]);
   });
 
   it.each([
@@ -217,8 +244,8 @@ describe("PUT /api/applicant/employment", () => {
     ["an end month in the future", job({ endMonth: "2027-01", reasonForLeaving: "other" }), "jobs.0.endMonth", "The month cannot be in the future"],
     ["an end before the start", job({ endMonth: "2021-01", reasonForLeaving: "other" }), "jobs.0.endMonth", "The end month must be on or after the start month"],
     ["a malformed month", job({ startMonth: "2022-13" }), "jobs.0.startMonth", "Enter the start month"],
-    ["no employer", job({ employer: "  " }), "jobs.0.employer", "Enter the employer"],
-    ["no job title", job({ jobTitle: "" }), "jobs.0.jobTitle", "Enter the job title"],
+    ["no employer field at all", (({ employer: _e, ...rest }) => rest)(job()), "jobs.0.employer", "Enter the employer"],
+    ["a title over 100", job({ jobTitle: "x".repeat(101) }), "jobs.0.jobTitle", "Use at most 100 characters"],
     ["a detail over 500", job({ endMonth: "2023-01", reasonForLeaving: "other", reasonDetail: "x".repeat(501) }), "jobs.0.reasonDetail", "Use at most 500 characters"],
   ])("400 for %s", async (_label, badJob, path, message) => {
     const res = await put(body([badJob]));
@@ -249,10 +276,11 @@ describe("PUT /api/applicant/employment", () => {
   });
 
   describe("gap notes", () => {
-    const jobsWithGap = [
-      job({ employmentId: JOB_1 }), // Mar 2022 – now
-      job({ employmentId: JOB_2, jobTitle: "Sales Clerk", startMonth: "2020-01", endMonth: "2021-10", reasonForLeaving: "end_of_contract" }),
-    ]; // gap Nov 2021 – Feb 2022
+    const savedWithGap = [SAVED[0], { ...SAVED[1], endMonth: "2021-10" }]; // Mar 2022 – now; Jan 2020 – Oct 2021
+    const jobsWithGap = [keep(savedWithGap[0]), keep(savedWithGap[1], { reasonForLeaving: "end_of_contract" })]; // gap Nov 2021 – Feb 2022
+    beforeEach(() => {
+      state.jobs = savedWithGap;
+    });
 
     it("a note for a real gap is stored; an empty note is dropped", async () => {
       const res = await put(
@@ -285,12 +313,51 @@ describe("PUT /api/applicant/employment", () => {
   });
 });
 
+describe("decision 66: job content changes only at the review after an upload (PUT → 409)", () => {
+  const withReason = keep(SAVED[1], { reasonForLeaving: "other" });
+  const { employmentId: _id, ...withoutId } = withReason;
+
+  it.each([
+    ["the job title changed", [keep(SAVED[0], { jobTitle: "Head Cashier" }), withReason]],
+    ["the employer changed", [keep(SAVED[0], { employer: "Kabayan Mart Plaridel" }), withReason]],
+    ["the start month changed", [keep(SAVED[0], { startMonth: "2022-04" }), withReason]],
+    ["the end month changed", [keep(SAVED[0]), { ...withReason, endMonth: "2021-11" }]],
+    ["a current job ended", [keep(SAVED[0], { endMonth: "2026-11", reasonForLeaving: "other" }), withReason]],
+    ["the duties changed", [keep(SAVED[0], { duties: "Processed payments and returns" }), withReason]],
+    ["a job added", [keep(SAVED[0]), withReason, job({ jobTitle: "Barista", employer: "Kape Co.", startMonth: "2026-06" })]],
+    ["a job removed", [keep(SAVED[0])]],
+    ["a job removed and added again with the same content", [keep(SAVED[0]), withoutId]],
+    ["the contents of two saved jobs swapped", [{ ...keep(SAVED[0]), employmentId: JOB_2 }, { ...withReason, employmentId: JOB_1 }]],
+  ])("%s → 409 with the exact error, nothing written, no svc call", async (_label, jobs) => {
+    const res = await put({ jobs, gapNotes: [], declarationAccepted: true });
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: { code: "CONFLICT", message: "Upload a new resume to change your work history." } });
+    expect(writes()).toEqual([]);
+    expect(matchResume).not.toHaveBeenCalled();
+  });
+
+  it("the same jobs in another order → 200, and the order is not written (it is what matching reads the jobs in)", async () => {
+    const res = await put({ jobs: [withReason, keep(SAVED[0])], gapNotes: [], declarationAccepted: true });
+    expect(res.status).toBe(200);
+    expect(writes().filter(([s]) => /sort_order/.test(s))).toEqual([]);
+  });
+
+  it("spaces around the content and an empty duties text count as the saved content (trimmed, empty = none)", async () => {
+    const res = await put({
+      jobs: [keep(SAVED[0], { jobTitle: " Cashier ", duties: " Processed payments " }), { ...withReason, duties: "" }],
+      gapNotes: [],
+      declarationAccepted: true,
+    });
+    expect(res.status).toBe(200);
+  });
+});
+
 describe("decision 44: an employment save is a data version", () => {
   it("an edit version, last in the transaction after the declaration", async () => {
     const res = await request(app)
       .put("/api/applicant/employment")
       .set("Authorization", "Bearer token")
-      .send({ jobs: [{ employmentId: JOB_1, jobTitle: "Cashier", employer: "Kabayan Mart", startMonth: "2022-03", endMonth: null }], gapNotes: [], declarationAccepted: true });
+      .send({ jobs: [keep(SAVED[0]), keep(SAVED[1], { reasonForLeaving: "end_of_contract" })], gapNotes: [], declarationAccepted: true });
     expect(res.status).toBe(200);
     const all = txClient.query.mock.calls.map(([sql, params]) => [sql.replace(/\s+/g, " ").trim(), params]);
     const consent = all.findIndex(([s]) => s.startsWith("insert into public.consent_record"));
@@ -314,11 +381,13 @@ describe("audit M2(a): a pending job offer or invitation", () => {
     };
   });
 
-  it("job content changed (a new job) → 409, nothing written", async () => {
+  it("decision 66: job content changed (a new job) → 409 'Upload a new resume…' (job content is never saved here), nothing written, no svc call", async () => {
     const res = await send([job({ jobTitle: "Barista", employer: "Kape Co.", startMonth: "2026-06" })]);
     expect(res.status).toBe(409);
-    expect(res.body.error.message).toBe(PENDING);
-    expect(withTransaction).not.toHaveBeenCalled();
+    expect(res.body.error).toEqual({ code: "CONFLICT", message: WORK_HISTORY_LOCKED });
+    expect(res.body.error.message).not.toBe(PENDING);
+    expect(writes()).toEqual([]);
+    expect(matchResume).not.toHaveBeenCalled();
   });
 
   it("only reasons for leaving and their detail changed → saved (200)", async () => {
@@ -331,31 +400,102 @@ describe("audit M2(a): a pending job offer or invitation", () => {
   });
 });
 
-describe("Setup pre-fill (insertWorkHistoryFromResume)", () => {
-  it("resume rows: source resume, current job 'Still employed here', previous jobs without a reason; bad entries skipped", async () => {
+describe("decision 66: the resume's jobs (jobsFromResume), carried reasons and the reviewed jobs", () => {
+  const WORK_HISTORY = [
+    { title: "Barista", employer: "Kape Co.", start: "2024-03", end: null, duties: "Made drinks" },
+    { title: "Cashier", employer: "", start: "2020-01", end: "2023-12", duties: "" },
+    { title: "Future", employer: "X", start: "2027-01", end: null, duties: "" }, // after this month
+    { title: "Reversed", employer: "X", start: "2020-05", end: "2020-01", duties: "" },
+    { title: "Bad", employer: "X", start: "March 2020", end: null, duties: "" },
+  ];
+  const BARISTA = { jobTitle: "Barista", employer: "Kape Co.", startMonth: "2024-03", endMonth: null, reasonForLeaving: "still_employed", reasonDetail: null, duties: "Made drinks" };
+  const CASHIER = { jobTitle: "Cashier", employer: "", startMonth: "2020-01", endMonth: "2023-12", reasonForLeaving: null, reasonDetail: null, duties: null };
+  const INSERT = /^insert into public\.employment_history/;
+
+  it("jobsFromResume: current job 'Still employed here', previous jobs without a reason, empty duties = none; bad entries skipped", () => {
+    expect(jobsFromResume(WORK_HISTORY, "2026-12")).toEqual([BARISTA, CASHIER]);
+    expect(jobsFromResume(undefined, "2026-12")).toEqual([]); // an extraction from before decision 45
+    const long = jobsFromResume([{ title: ` ${"t".repeat(120)} `, employer: "e".repeat(200), start: "2020-01", end: null, duties: "d".repeat(2100) }], "2026-12")[0];
+    expect([long.jobTitle.length, long.employer.length, long.duties.length]).toEqual([100, 150, 2000]);
+  });
+
+  it("carryReasons: a previous job without a reason takes the saved job's reason (same title, employer, start month; trimmed, any case)", () => {
+    const saved = [
+      { jobTitle: "Cashier", employer: "Kabayan Mart", startMonth: "2020-01", endMonth: "2021-12", reasonForLeaving: "end_of_contract", reasonDetail: "Seasonal" },
+      { jobTitle: "Crew", employer: "ClayGo", startMonth: "2022-01", endMonth: null, reasonForLeaving: "still_employed", reasonDetail: null },
+    ];
+    const jobs = [
+      { jobTitle: " cashier ", employer: "KABAYAN MART", startMonth: "2020-01", endMonth: "2021-06", reasonForLeaving: null, reasonDetail: null }, // end month differs: still the same job
+      { jobTitle: "Cashier", employer: "Kabayan Mart", startMonth: "2020-02", endMonth: "2021-12", reasonForLeaving: null, reasonDetail: null }, // another start month
+      { jobTitle: "Crew", employer: "ClayGo", startMonth: "2022-01", endMonth: "2024-01", reasonForLeaving: null, reasonDetail: null }, // "Still employed here" is never carried to a previous job
+      { jobTitle: "Cashier", employer: "Kabayan Mart", startMonth: "2020-01", endMonth: "2021-12", reasonForLeaving: "relocation", reasonDetail: "Moved" }, // its own reason wins
+    ];
+    expect(carryReasons(jobs, saved).map((j) => [j.reasonForLeaving, j.reasonDetail])).toEqual([
+      ["end_of_contract", "Seasonal"],
+      [null, null],
+      [null, null],
+      ["relocation", "Moved"],
+    ]);
+    expect(carryReasons(jobs, saved).map(({ reasonForLeaving: _r, reasonDetail: _d, ...content }) => content)).toEqual(
+      jobs.map(({ reasonForLeaving: _r, reasonDetail: _d, ...content }) => content),
+    ); // never the content
+  });
+
+  it("reviewedJobs: no jobs sent or the same content (any order, reasons added) = not edited; a changed, added or removed job = edited", () => {
+    const fileJobs = jobsFromResume(WORK_HISTORY);
+    expect(reviewedJobs({ workHistory: WORK_HISTORY })).toEqual({ fileJobs, reviewed: fileJobs, workHistoryEdited: false });
+    const sameContent = [{ ...CASHIER, reasonForLeaving: "other", duties: null }, BARISTA];
+    expect(reviewedJobs({ workHistory: WORK_HISTORY, jobs: sameContent }).workHistoryEdited).toBe(false);
+    expect(reviewedJobs({ workHistory: WORK_HISTORY, jobs: [BARISTA, { ...CASHIER, employer: "Kabayan Mart" }] }).workHistoryEdited).toBe(true);
+    expect(reviewedJobs({ workHistory: WORK_HISTORY, jobs: [BARISTA] }).workHistoryEdited).toBe(true);
+    expect(reviewedJobs({ workHistory: WORK_HISTORY, jobs: [...fileJobs, BARISTA] }).workHistoryEdited).toBe(true);
+    expect(reviewedJobs({ workHistory: [], jobs: [] }).workHistoryEdited).toBe(false);
+  });
+
+  it("writeReviewedJobs at confirm: the reviewed order (sort_order = index); a file job is 'resume', a changed one 'applicant'; nothing locked or deleted", async () => {
     const client = { query: vi.fn(async () => ({ rows: [] })) };
-    const count = await insertWorkHistoryFromResume(
-      client,
-      APPLICANT_ID,
-      [
-        { title: "Barista", employer: "Kape Co.", start: "2024-03", end: null, duties: "Made drinks" },
-        { title: "Cashier", employer: "", start: "2020-01", end: "2023-12", duties: "" },
-        { title: "Future", employer: "X", start: "2027-01", end: null, duties: "" }, // after this month
-        { title: "Reversed", employer: "X", start: "2020-05", end: "2020-01", duties: "" },
-        { title: "Bad", employer: "X", start: "March 2020", end: null, duties: "" },
-      ],
-      "2026-12",
-    );
-    expect(count).toBe(2);
-    expect(client.query.mock.calls.map(([, params]) => params)).toEqual([
-      [APPLICANT_ID, "Barista", "Kape Co.", "2024-03-01", null, "still_employed", null, "Made drinks", "resume", 0],
-      [APPLICANT_ID, "Cashier", "", "2020-01-01", "2023-12-01", null, null, null, "resume", 1],
+    const fileJobs = jobsFromResume(WORK_HISTORY, "2026-12");
+    const reviewed = [{ ...CASHIER, employer: "Kabayan Mart", reasonForLeaving: "end_of_contract" }, BARISTA];
+    expect(await writeReviewedJobs(client, APPLICANT_ID, { reviewed, fileJobs })).toBe(2);
+    expect(client.query.mock.calls.map(([sql, params]) => [INSERT.test(sql.replace(/\s+/g, " ").trim()), params])).toEqual([
+      [true, [APPLICANT_ID, "Cashier", "Kabayan Mart", "2020-01-01", "2023-12-01", "end_of_contract", null, null, "applicant", 0]],
+      [true, [APPLICANT_ID, "Barista", "Kape Co.", "2024-03-01", null, "still_employed", null, "Made drinks", "resume", 1]],
     ]);
   });
 
-  it("no workHistory (an extraction from before decision 45) inserts nothing", async () => {
+  it("writeReviewedJobs at replace: locks the rows, deletes every saved job, inserts the reviewed list, keeps only the gap notes whose gap remains", async () => {
+    const client = {
+      query: vi.fn(async (sql) => {
+        if (sql.includes("for update")) return { rows: [{ employmentId: JOB_1 }, { employmentId: JOB_2 }] };
+        if (sql.includes("from public.employment_gap_note")) {
+          return { rows: [{ gapStart: "2024-01", gapEnd: "2024-02", note: "Studied" }, { gapStart: "2019-01", gapEnd: "2019-06", note: "Gone gap" }] };
+        }
+        return { rows: [] };
+      }),
+    };
+    const fileJobs = jobsFromResume(WORK_HISTORY, "2026-12"); // Cashier Jan 2020 – Dec 2023, Barista Mar 2024 – now: gap Jan – Feb 2024
+    await writeReviewedJobs(client, APPLICANT_ID, { reviewed: fileJobs, fileJobs, replacing: true });
+    const sql = client.query.mock.calls.map(([s, params]) => [s.replace(/\s+/g, " ").trim(), params]);
+    expect(sql[0][0]).toMatch(/^select employment_id as "employmentId" from public.employment_history .* for update$/);
+    expect(sql[1][0]).toMatch(/from public.employment_gap_note/);
+    expect(sql[2]).toEqual([
+      "delete from public.employment_history where applicant_id = $1 and not (employment_id = any($2::uuid[]))",
+      [APPLICANT_ID, []],
+    ]);
+    expect(sql.slice(3, 5).map(([s, params]) => [INSERT.test(s), params.at(-2), params.at(-1)])).toEqual([
+      [true, "resume", 0],
+      [true, "resume", 1],
+    ]);
+    expect(sql[5][0]).toMatch(/^delete from public.employment_gap_note/);
+    expect(sql.slice(6)).toEqual([
+      ["insert into public.employment_gap_note (applicant_id, gap_start, gap_end, note) values ($1, $2::date, $3::date, $4)", [APPLICANT_ID, "2024-01-01", "2024-02-01", "Studied"]],
+    ]);
+  });
+
+  it("no workHistory and no jobs sent: nothing inserted", async () => {
     const client = { query: vi.fn() };
-    expect(await insertWorkHistoryFromResume(client, APPLICANT_ID, undefined, "2026-12")).toBe(0);
+    const { fileJobs, reviewed } = reviewedJobs({ workHistory: undefined });
+    expect(await writeReviewedJobs(client, APPLICANT_ID, { reviewed, fileJobs })).toBe(0);
     expect(client.query).not.toHaveBeenCalled();
   });
 });

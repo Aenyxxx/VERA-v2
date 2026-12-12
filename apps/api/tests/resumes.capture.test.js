@@ -1,4 +1,5 @@
 // Decision 45: the Capture check's "Reason for leaving" item (found.reasonForLeaving) on POST /api/applicant/resume/parse.
+// Decision 66: the parse's `jobs` (the review step's pre-fill; when replacing, with the reasons carried over).
 // A file of its own: the parse route allows 20 uploads per minute per IP (TRD §7.3), and resumes.parse.test.js uses them.
 import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -43,6 +44,7 @@ describe("found.reasonForLeaving", () => {
   const WORK = [{ title: "Cashier", employer: "Kabayan Mart", start: "2022-03", end: "2025-06", duties: "" }];
   const SAVED_CURRENT = { employmentId: "e1", startMonth: "2022-03", endMonth: null, reasonForLeaving: "still_employed" };
   const SAVED_PREVIOUS = { employmentId: "e2", startMonth: "2020-01", endMonth: "2021-12", reasonForLeaving: null };
+  const SAVED_MATCH = { employmentId: "e3", jobTitle: "Cashier", employer: "Kabayan Mart", startMonth: "2022-03", endMonth: "2025-05", reasonForLeaving: "end_of_contract", reasonDetail: null };
 
   function db({ hasProfile, saved = [] }) {
     pool.query.mockImplementation(async (sql, params) => {
@@ -61,8 +63,10 @@ describe("found.reasonForLeaving", () => {
     ["Setup, the resume lists jobs: missing until the applicant adds the reasons", false, WORK, [], false],
     ["Setup, no jobs in the resume: the item is hidden", false, [], [], null],
     ["Setup, an extraction without workHistory: hidden", false, undefined, [], null],
-    ["Replace, every previous job has its reason", true, WORK, [SAVED_CURRENT, { ...SAVED_PREVIOUS, reasonForLeaving: "end_of_contract" }], true],
-    ["Replace, a previous job has no reason", true, [], [SAVED_CURRENT, SAVED_PREVIOUS], false],
+    // decision 66 (option A): when replacing, the new file's jobs (with the reasons carried from saved jobs) decide it
+    ["Replace, the new file's previous job matches a saved job with its reason (carried)", true, WORK, [SAVED_MATCH], true],
+    ["Replace, the saved jobs have their reasons but the new file's job is another one", true, WORK, [SAVED_CURRENT, { ...SAVED_PREVIOUS, reasonForLeaving: "end_of_contract" }], false],
+    ["Replace, saved jobs but no jobs in the new file: hidden (they are replaced)", true, [], [SAVED_CURRENT, SAVED_PREVIOUS], null],
     ["Replace, nothing saved but the new resume lists jobs", true, WORK, [], false],
     ["Replace, no jobs anywhere", true, [], [], null],
   ])("%s", async (_label, hasProfile, workHistory, saved, expected) => {
@@ -72,5 +76,40 @@ describe("found.reasonForLeaving", () => {
     expect(res.status).toBe(200);
     expect(res.body.data.capture.found.reasonForLeaving).toBe(expected);
     expect(res.body.data.capture.jobsFound).toBe(workHistory?.length ?? 0);
+  });
+
+  describe("decision 66: the parse returns the jobs the review step shows", () => {
+    const WORK_HISTORY = [
+      { title: "Barista", employer: "Kape Co.", start: "2024-03", end: null, duties: "Made drinks" },
+      { title: "Cashier", employer: "Kabayan Mart", start: "2020-01", end: "2023-12", duties: "" },
+      { title: "Future", employer: "X", start: "2999-01", end: null, duties: "" }, // after this month: left out
+    ];
+    const BARISTA = { jobTitle: "Barista", employer: "Kape Co.", startMonth: "2024-03", endMonth: null, reasonForLeaving: "still_employed", reasonDetail: null, duties: "Made drinks" };
+    const CASHIER = { jobTitle: "Cashier", employer: "Kabayan Mart", startMonth: "2020-01", endMonth: "2023-12", reasonForLeaving: null, reasonDetail: null, duties: null };
+
+    it("Setup: the file's jobs as read (jobsFromResume), no reasons for previous jobs", async () => {
+      db({ hasProfile: false });
+      extractResume.mockResolvedValue({ ...EXTRACTION, workHistory: WORK_HISTORY });
+      const res = await upload();
+      expect(res.status).toBe(200);
+      expect(res.body.data.jobs).toEqual([BARISTA, CASHIER]);
+      expect(res.body.data.capture.jobsFound).toBe(3); // what EXT-07 found (unchanged)
+    });
+
+    it("replacing: the new file's jobs with the reason carried from the saved job with the same title, employer and start month (trimmed, any case)", async () => {
+      db({
+        hasProfile: true,
+        saved: [
+          { employmentId: "e1", jobTitle: " cashier", employer: "KABAYAN MART", startMonth: "2020-01", endMonth: "2023-10", reasonForLeaving: "end_of_contract", reasonDetail: "Seasonal" },
+          { employmentId: "e2", jobTitle: "Bagger", employer: "SM", startMonth: "2018-01", endMonth: "2019-06", reasonForLeaving: "other", reasonDetail: null },
+        ],
+      });
+      extractResume.mockResolvedValue({ ...EXTRACTION, workHistory: WORK_HISTORY });
+      const res = await upload();
+      expect(res.status).toBe(200);
+      expect(res.body.data.profile).toBeUndefined();
+      expect(res.body.data.jobs).toEqual([BARISTA, { ...CASHIER, reasonForLeaving: "end_of_contract", reasonDetail: "Seasonal" }]); // Bagger: not in the new file
+      expect(res.body.data.capture.found.reasonForLeaving).toBe(true);
+    });
   });
 });

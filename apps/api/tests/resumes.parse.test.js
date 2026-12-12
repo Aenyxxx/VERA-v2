@@ -1,4 +1,5 @@
-// POST /api/applicant/resume/parse (FR-PROF-01..03; TC-11, TC-12; decision 16 replacement draft).
+// POST /api/applicant/resume/parse (FR-PROF-01..03; TC-11, TC-12; decision 16 replacement draft). Decision 66's `jobs`
+// is tested in resumes.capture.test.js (this file already uses most of the 20 uploads per minute).
 import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -65,6 +66,7 @@ describe("POST /api/applicant/resume/parse", () => {
       fileName: "resume.pdf",
       yearsExperience: 2.5,
       skills: ["Cash handling"], // decision 44: the chips reviewed at Setup (MAT-01 phrases of the Skills section)
+      jobs: [], // decision 66: the jobs reviewed at Setup (no workHistory in this extraction)
       capture: {
         fileName: "resume.pdf", fileSizeBytes: PDF.length, mimeType: "application/pdf", source: "pdf_text", pageCount: 1,
         text: "JUAN DELA CRUZ ...", ocr: null,
@@ -152,7 +154,7 @@ describe("POST /api/applicant/resume/parse", () => {
     const res = await upload();
     expect(res.status).toBe(200);
     expect(res.body.data).toEqual({
-      warnings: [], fileName: "resume.pdf", yearsExperience: 2.5, skills: ["Cash handling"],
+      warnings: [], fileName: "resume.pdf", yearsExperience: 2.5, skills: ["Cash handling"], jobs: [],
       capture: {
         fileName: "resume.pdf", fileSizeBytes: PDF.length, mimeType: "application/pdf", source: "pdf_text", pageCount: 1,
         text: "JUAN DELA CRUZ ...", ocr: null,

@@ -1,6 +1,7 @@
-// POST /api/applicant/resume/replace (decision 16; PRD FR-PROF-06/07, BR-13; TC-16, TC-17).
+// POST /api/applicant/resume/replace (decision 16; PRD FR-PROF-06/07, BR-13; TC-16, TC-17). Decision 66: the review
+// step's { skills?, jobs? } (absent = the new file as read); the reviewed jobs replace the Employment history.
 import request from "supertest";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { account, USER_ID, versionQueries } from "./helpers.js";
 
@@ -8,6 +9,7 @@ const txClient = { query: vi.fn() };
 vi.mock("../src/db/pool.js", () => ({ pool: { query: vi.fn() } }));
 vi.mock("../src/db/tx.js", () => ({ withTransaction: vi.fn(async (_actor, fn) => fn(txClient)) }));
 vi.mock("../src/lib/supabaseAdmin.js", () => ({ supabaseAdmin: { auth: { getUser: vi.fn() } } }));
+vi.mock("../src/lib/svcClient.js", () => ({ matchResume: vi.fn(), extractResume: vi.fn() }));
 vi.mock("../src/lib/storage.js", () => ({
   uploadFile: vi.fn(async () => {}),
   moveFile: vi.fn(async () => {}),
@@ -19,6 +21,7 @@ const { pool } = await import("../src/db/pool.js");
 const { withTransaction } = await import("../src/db/tx.js");
 const { supabaseAdmin } = await import("../src/lib/supabaseAdmin.js");
 const storage = await import("../src/lib/storage.js");
+const { matchResume } = await import("../src/lib/svcClient.js");
 const { app } = await import("../src/app.js");
 
 const APPLICANT_ID = "22222222-2222-4222-8222-222222222222";
@@ -45,8 +48,15 @@ let draft;
 let pendingOffer;
 let pendingInTx;
 let txCalls;
+let savedJobs; // decision 66: the Employment history before the replace
+let savedNotes;
+let recomputable; // an application in waiting_pool / shortlisted (decision 44 recompute)
 
-const replace = () => request(app).post("/api/applicant/resume/replace").set("Authorization", "Bearer t");
+/** No argument = no body at all (an older client); an object is sent as the JSON body. */
+const replace = (body) => {
+  const req = request(app).post("/api/applicant/resume/replace").set("Authorization", "Bearer t");
+  return body === undefined ? req : req.send(body);
+};
 const txIndex = (start) => txCalls.findIndex((c) => c.sql.startsWith(start));
 
 beforeEach(() => {
@@ -57,12 +67,17 @@ beforeEach(() => {
   pendingOffer = false;
   pendingInTx = undefined;
   txCalls = [];
+  savedJobs = [];
+  savedNotes = [];
+  recomputable = null;
 
   supabaseAdmin.auth.getUser.mockResolvedValue({ data: { user: { id: USER_ID } }, error: null });
   pool.query.mockImplementation(async (sql) => {
     if (sql.includes("from public.user_account")) return { rows: [account({ role })] };
     const version = versionQueries({ applicantId })(sql); // decision 44: the replace is a data version (upload)
     if (version) return version;
+    if (sql.includes('select employment_id as "employmentId", job_title')) return { rows: savedJobs }; // decision 66
+    if (sql.includes("a.status = any($2::public.application_status[])")) return { rows: recomputable ? [recomputable] : [] };
     if (sql.includes("from public.resume_draft")) return { rows: draft ? [draft] : [] };
     if (sql.includes("from public.pool_invitation")) return { rows: pendingOffer ? [{}] : [] };
     if (sql.includes("from public.resume r")) return { rows: [CURRENT_VIEW] };
@@ -77,6 +92,7 @@ beforeEach(() => {
       return { rows: seen ? [{}] : [] };
     }
     if (sql.includes("insert into public.resume ")) return { rows: [{ resumeId: NEW_RESUME }] };
+    if (sql.trim().startsWith("select to_char(gap_start")) return { rows: savedNotes }; // decision 66
     return { rows: [], rowCount: 1 };
   });
 });
@@ -186,5 +202,146 @@ describe("decision 44: a resume replace is a data version", () => {
     expect(txCalls.indexOf(insert)).toBeGreaterThan(txCalls.findIndex((c) => c.sql.startsWith("delete from public.resume_draft")));
     expect(insert.params[2]).toBe("upload");
     expect(JSON.parse(insert.params[5])).toEqual(DRAFT.extraction.sections ?? {});
+  });
+});
+
+describe("decision 66: the replace review (skills + jobs; option A: the new file's jobs replace the Employment history)", () => {
+  const SECTIONS = { skills: "Cash handling", experience: "Barista - Kape Co.\nMar 2024 - Present\nCashier - Kabayan Mart\nJan 2020 - Dec 2023" };
+  const DRAFT_JOBS = {
+    ...DRAFT,
+    extraction: {
+      ...DRAFT.extraction,
+      sections: SECTIONS,
+      workHistory: [
+        { title: "Barista", employer: "Kape Co.", start: "2024-03", end: null, duties: "Made drinks" },
+        { title: "Cashier", employer: "Kabayan Mart", start: "2020-01", end: "2023-12", duties: "" },
+      ],
+    },
+  };
+  // the parse response's `jobs` for this file (decision 66), as the review step sends them back
+  const BARISTA = { jobTitle: "Barista", employer: "Kape Co.", startMonth: "2024-03", endMonth: null, reasonForLeaving: "still_employed", reasonDetail: null, duties: "Made drinks" };
+  const CASHIER = { jobTitle: "Cashier", employer: "Kabayan Mart", startMonth: "2020-01", endMonth: "2023-12", reasonForLeaving: null, reasonDetail: null, duties: null };
+  const SAVED = [
+    { employmentId: "44444444-4444-4444-8444-444444444441", jobTitle: "cashier ", employer: "KABAYAN MART", startMonth: "2020-01", endMonth: "2023-11",
+      reasonForLeaving: "end_of_contract", reasonDetail: "Seasonal", duties: null, source: "resume" },
+    { employmentId: "44444444-4444-4444-8444-444444444442", jobTitle: "Bagger", employer: "SM", startMonth: "2018-01", endMonth: "2019-06",
+      reasonForLeaving: "other", reasonDetail: null, duties: null, source: "applicant" },
+  ];
+  const versionInsert = () => txCalls.find((c) => c.sql.startsWith("insert into public.applicant_data_version"));
+  const jobInserts = () => txCalls.filter((c) => c.sql.startsWith("insert into public.employment_history")).map((c) => c.params.slice(1));
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-12T04:00:00Z")); // this month: Dec 2026 (Manila)
+    draft = DRAFT_JOBS;
+    savedJobs = SAVED;
+    // gap Jan – Feb 2024 stays in the new list (Cashier to Dec 2023, Barista from Mar 2024); Jul – Dec 2019 does not
+    savedNotes = [{ gapStart: "2024-01", gapEnd: "2024-02", note: "Studied" }, { gapStart: "2019-07", gapEnd: "2019-12", note: "Looked for work" }];
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it.each([
+    ["no body (an older client, check-p4)", undefined],
+    ["an empty body {}", {}],
+    ["the parse's skills and jobs sent back as read", { skills: ["Cash handling"], jobs: [BARISTA, CASHIER] }],
+  ])("%s = the new file as read: matching input byte for byte; the file's jobs replace the history (reasons carried, gap notes kept while their gap remains)", async (_label, body) => {
+    const res = await replace(body);
+    expect(res.status).toBe(200);
+    expect(matchResume).not.toHaveBeenCalled(); // nothing to recompute (no application in waiting_pool / shortlisted)
+    const [, , kind, , snapshot, matchSections] = versionInsert().params;
+    expect(kind).toBe("upload");
+    expect(matchSections).toBe(JSON.stringify(SECTIONS)); // byte for byte
+    expect(JSON.parse(snapshot).matchBasis).toEqual({ skills: "resume", experience: "resume" });
+
+    // inside the one transaction, after the locks and the new resume, before the draft is deleted and the version written
+    const order = [
+      txIndex("select 1 from public.applicant where applicant_id = $1 for update"),
+      txIndex("insert into public.resume_extraction"),
+      txCalls.findIndex((c) => c.sql.startsWith('select employment_id as "employmentId" from public.employment_history') && c.sql.endsWith("for update")),
+      txIndex("delete from public.employment_history"),
+      txIndex("insert into public.employment_history"),
+      txIndex("delete from public.employment_gap_note"),
+      txIndex("delete from public.resume_draft"),
+      txIndex("insert into public.applicant_data_version"),
+    ];
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(txCalls[order[3]].params).toEqual([APPLICANT_ID, []]); // every saved job removed
+
+    expect(jobInserts()).toEqual([
+      ["Barista", "Kape Co.", "2024-03-01", null, "still_employed", null, "Made drinks", "resume", 0],
+      ["Cashier", "Kabayan Mart", "2020-01-01", "2023-12-01", "end_of_contract", "Seasonal", null, "resume", 1], // carried
+    ]);
+    expect(txCalls.filter((c) => c.sql.startsWith("insert into public.employment_gap_note")).map((c) => c.params)).toEqual([
+      [APPLICANT_ID, "2024-01-01", "2024-02-01", "Studied"],
+    ]);
+  });
+
+  it("edited skills and jobs + an application in waiting_pool: svc /match BEFORE the transaction with the reviewed input; vacancy → applicant → job rows locks", async () => {
+    recomputable = {
+      applicationId: "app1", vacancyId: "vac1", status: "waiting_pool", applicantType: "experienced", jobTitle: "Cashier",
+      requiredSkills: "Cash handling", experienceRequirement: "Cashier experience", matchingThreshold: 40, weights: { skills: 0.5, experience: 0.5 },
+    };
+    matchResume.mockResolvedValue({ matchScore: 70, scores: { skills: 80, experience: 60 }, matchedSkills: [], missingSkills: [], modelName: "m" });
+    const res = await replace({
+      skills: ["Cash handling", "Forklift operation"],
+      jobs: [BARISTA, { ...CASHIER, duties: "Handled cash" }, { jobTitle: "Bagger", employer: "SM", startMonth: "2018-01", endMonth: "2019-06" }],
+    });
+    expect(res.status).toBe(200);
+    expect(matchResume).toHaveBeenCalledOnce();
+    expect(matchResume.mock.invocationCallOrder[0]).toBeLessThan(withTransaction.mock.invocationCallOrder[0]);
+    expect(matchResume.mock.calls[0][0].sections).toEqual({
+      skills: "Cash handling, Forklift operation",
+      experience: "Barista, Kape Co.: Made drinks\nCashier, Kabayan Mart: Handled cash\nBagger, SM",
+    });
+    expect(JSON.parse(versionInsert().params[4]).matchBasis).toEqual({ skills: "confirmed", experience: "jobs" });
+
+    const vacancyLock = txCalls.findIndex((c) => c.sql.includes("from public.job_vacancy v") && c.sql.endsWith("for update"));
+    const applicantLock = txIndex("select 1 from public.applicant where applicant_id = $1 for update");
+    const jobsLock = txCalls.findIndex((c) => c.sql.startsWith('select employment_id as "employmentId" from public.employment_history'));
+    expect([vacancyLock, applicantLock > vacancyLock, jobsLock > applicantLock]).toEqual([0, true, true]);
+
+    expect(jobInserts().map((p) => [p[0], p[1], p[4], p.at(-2), p.at(-1)])).toEqual([
+      ["Barista", "Kape Co.", "still_employed", "resume", 0],
+      ["Cashier", "Kabayan Mart", "end_of_contract", "applicant", 1], // changed duties: the applicant's; its reason still carried
+      ["Bagger", "SM", "other", "applicant", 2], // added back at the review (not in the file); the saved reason carried
+    ]);
+  });
+
+  it.each([
+    ["an unknown key", { skills: ["Cash handling"], extra: true }],
+    ["a saved job id in the review", { jobs: [{ ...BARISTA, employmentId: SAVED[0].employmentId }] }],
+    ["a job without a title", { jobs: [{ ...BARISTA, jobTitle: "" }] }],
+    ["a chip with a comma", { skills: ["Cash handling, POS"] }],
+    ["a chip under 3 characters", { skills: ["Go"] }],
+    ["51 skills", { skills: Array.from({ length: 51 }, (_, i) => `Skill ${i}`) }],
+    ["31 jobs", { jobs: Array.from({ length: 31 }, () => BARISTA) }],
+    ["a previous job with 'Still employed here'", { jobs: [{ ...CASHIER, reasonForLeaving: "still_employed" }] }],
+  ])("400 for %s; nothing moved or written", async (_label, body) => {
+    const res = await replace(body);
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe("VALIDATION_ERROR");
+    expect(storage.moveFile).not.toHaveBeenCalled();
+    expect(withTransaction).not.toHaveBeenCalled();
+  });
+
+  it("a pending job offer or invitation → 409 before anything is moved, also with a reviewed body", async () => {
+    pendingOffer = true;
+    const res = await replace({ skills: ["Forklift operation"], jobs: [BARISTA] });
+    expect(res.status).toBe(409);
+    expect(res.body.error.message).toBe("Answer your pending job offer or invitation first.");
+    expect(matchResume).not.toHaveBeenCalled();
+    expect(storage.moveFile).not.toHaveBeenCalled();
+    expect(withTransaction).not.toHaveBeenCalled();
+  });
+
+  it("the new file has no jobs and none are added: the saved jobs and their gap notes are removed (the web warns first)", async () => {
+    draft = { ...DRAFT_JOBS, extraction: { ...DRAFT_JOBS.extraction, workHistory: [] } };
+    const res = await replace({});
+    expect(res.status).toBe(200);
+    expect(txCalls.find((c) => c.sql.startsWith("delete from public.employment_history")).params).toEqual([APPLICANT_ID, []]);
+    expect(jobInserts()).toEqual([]);
+    expect(txCalls.some((c) => c.sql.startsWith("insert into public.employment_gap_note"))).toBe(false);
+    expect(versionInsert().params[5]).toBe(JSON.stringify(SECTIONS)); // still the file's own text
   });
 });

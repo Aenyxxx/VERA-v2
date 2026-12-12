@@ -11,6 +11,7 @@ import { useConfirmProfile, useParseResume, useUploadProfilePhoto } from "@/feat
 import { initials } from "@/features/profile/initials";
 import { ProfileForm } from "@/features/profile/ProfileForm";
 import { ProfilePhotoPicker } from "@/features/profile/ProfilePhotoPicker";
+import { JobsEditor } from "@/features/employment/JobsEditor";
 import { SkillChips } from "@/features/extracted/SkillChips";
 import { CaptureCheck } from "@/features/resume/CaptureCheck";
 import { useAuth } from "@/hooks/useAuth";
@@ -40,6 +41,8 @@ function Step({ number, label, active }) {
  * Nothing is saved as the applicant's profile until Confirm (FR-PROF-04). Decision 48: the chosen profile photo is
  * previewed here and uploaded right after Confirm succeeds (the profile must exist first); if that upload fails, the
  * profile is still saved and the applicant is told to add the photo on My Profile.
+ * Decision 66: the review step is the place to correct the skills (chips) and the work history (JobsEditor); after
+ * Confirm they change only with a new resume (Replace resume has the same review).
  */
 export default function Setup() {
   const navigate = useNavigate();
@@ -52,6 +55,7 @@ export default function Setup() {
   const [parsed, setParsed] = useState(null);
   const [checked, setChecked] = useState(false); // decision 43: the Capture check was passed
   const [skills, setSkills] = useState(null); // decision 44: the chips as the applicant corrected them (null = as read)
+  const [jobs, setJobs] = useState(null); // decision 66: the jobs as the applicant reviewed them (null = as read)
   const [photo, setPhoto] = useState(null); // the prepared photo (Blob) or null
   const profile = parsed?.profile ?? null; // filled from the resume only (decision 42 owner change 2: no sign-up pre-fill)
   const reviewing = Boolean(parsed) && (checked || !parsed.capture); // an older API answer has no capture: straight to review
@@ -60,15 +64,19 @@ export default function Setup() {
     setParsed(null);
     setChecked(false);
     setSkills(null);
+    setJobs(null);
     setPhoto(null);
     parse.reset();
     confirm.reset();
   }
 
   function handleConfirm(values) {
-    // decision 44: the reviewed chips go with the profile (v1 of the applicant's data); an older parse answer has none
-    const reviewed = skills ?? parsed?.skills;
-    confirm.mutate(reviewed ? { ...values, skills: reviewed } : values, {
+    // decision 44: the reviewed chips go with the profile (v1 of the applicant's data); decision 66: so do the reviewed
+    // jobs. An older parse answer has neither, and then none is sent.
+    const reviewedSkills = skills ?? parsed?.skills;
+    const reviewedJobs = jobs ?? parsed?.jobs;
+    const body = { ...values, ...(reviewedSkills ? { skills: reviewedSkills } : {}), ...(reviewedJobs ? { jobs: reviewedJobs } : {}) };
+    confirm.mutate(body, {
       onSuccess: async () => {
         queryClient.setQueryData(["me", session.user.id], (current) => ({ ...current, hasProfile: true }));
         toast.success("Profile confirmed");
@@ -144,12 +152,19 @@ export default function Setup() {
                 />
               </section>
             )}
-            {parsed.capture?.jobsFound > 0 && (
-              // decision 45: the resume's jobs are saved with the profile, as the Employment history on My Profile
-              <p role="note" className="mb-6 rounded-md bg-info-soft px-3 py-2 text-body text-info">
-                We found {parsed.capture.jobsFound} {parsed.capture.jobsFound === 1 ? "job" : "jobs"} in your resume. They are added
-                to My Profile → Employment history, where you add the reason for leaving.
-              </p>
+            {parsed.jobs && (
+              // decision 66: the jobs VERA read, reviewed here; after Confirm they change only with a new resume
+              <section aria-labelledby="setup-jobs-title" className="mb-6 flex flex-col gap-3">
+                <h2 id="setup-jobs-title" className="font-heading text-card-title font-bold text-heading">
+                  Work history
+                </h2>
+                <p className="text-body-sm text-muted-foreground">
+                  These are matched to each job's experience requirement. Fix what we read wrong, add a missing job or remove one.
+                  After you confirm, your jobs change only when you upload a new resume; the reason for leaving can be added now or
+                  later on My Profile.
+                </p>
+                <JobsEditor jobs={jobs ?? parsed.jobs} onChange={setJobs} disabled={confirm.isPending} />
+              </section>
             )}
             <ProfileForm
               profile={profile}

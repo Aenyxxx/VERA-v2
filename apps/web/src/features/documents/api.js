@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
+import { employmentKey } from "@/features/employment/api";
+import { extractedKey } from "@/features/extracted/api";
 import { api } from "@/lib/apiClient";
 
 export const resumeKey = ["applicant", "resume"];
@@ -46,14 +48,18 @@ export function useUploadDocument() {
 /**
  * POST /api/applicant/resume/replace (decision 16): the parsed draft becomes the current resume (unverified).
  * Applications already sent keep their resume; the status panel and job pages are refreshed.
+ * Decision 66: the body is { skills?, jobs? } as reviewed ({} = the file as read); the reviewed jobs replace the
+ * Employment history, and the skills shown on My Profile change, so both are refreshed.
  */
 export function useReplaceResume() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: () => api.post("/applicant/resume/replace"),
+    mutationFn: (body = {}) => api.post("/applicant/resume/replace", body),
     onSuccess: (resume) => {
       queryClient.setQueryData(resumeKey, resume);
       queryClient.invalidateQueries({ queryKey: ["applicant", "applications"] });
+      queryClient.invalidateQueries({ queryKey: employmentKey });
+      queryClient.invalidateQueries({ queryKey: extractedKey });
     },
   });
 }

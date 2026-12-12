@@ -132,9 +132,10 @@ describe("My Documents", () => {
     // decision 49: Use this resume asks first
     const confirmReplace = await screen.findByRole("dialog", { name: "Replace your resume?" });
     expect(confirmReplace).toHaveTextContent("Juan_2026.pdf becomes your current resume.");
-    expect(api.post).not.toHaveBeenCalledWith("/applicant/resume/replace");
+    expect(api.post.mock.calls.some(([path]) => path === "/applicant/resume/replace")).toBe(false);
     await user.click(within(confirmReplace).getByRole("button", { name: "Replace resume" }));
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/applicant/resume/replace"));
+    // decision 66: an older parse answer has no skills or jobs, so the body is empty (the API reads the file as it is)
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/applicant/resume/replace", {}));
     expect(api.post.mock.calls.filter(([path]) => path === "/applicant/resume/replace")).toHaveLength(1);
     expect(toast.success).toHaveBeenCalledWith("Resume replaced. The agency will check it again.");
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Replace resume" })).not.toBeInTheDocument());
@@ -177,7 +178,7 @@ describe("My Documents", () => {
 
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Replace your resume?" })).not.toBeInTheDocument());
     expect(api.post).toHaveBeenCalledTimes(1); // only the parse
-    expect(api.post).not.toHaveBeenCalledWith("/applicant/resume/replace");
+    expect(api.post.mock.calls.some(([path]) => path === "/applicant/resume/replace")).toBe(false);
     expect(screen.getByRole("dialog", { name: "Replace resume" })).toHaveTextContent("Juan_2026.pdf is ready");
   });
 
@@ -421,7 +422,7 @@ describe("decision 43: Replace resume shows the Capture check", () => {
     found: { personalInfo: true, education: true, experience: true, skills: true },
   };
 
-  it("after reading: the check (no continue button: Use this resume is the dialog's), and Replace file brings the upload back", async () => {
+  it("after reading: the check (decision 66: 'Check skills and jobs' continues; Use this resume waits for the review), and Replace file brings the upload back", async () => {
     api.post.mockImplementation(async (path) => {
       if (path === "/applicant/resume/parse") return { fileName: "Juan_2026.docx", warnings: [], yearsExperience: 1, capture: CAPTURE };
       throw new Error(`unexpected ${path}`);
@@ -439,12 +440,159 @@ describe("decision 43: Replace resume shows the Capture check", () => {
     expect(within(dialog).getByText(/Word document · 2 pages/)).toBeInTheDocument();
     expect(within(dialog).getByText("Completeness 100%")).toBeInTheDocument();
     expect(within(dialog).queryByRole("button", { name: "Review extracted details" })).not.toBeInTheDocument();
-    expect(within(dialog).getByRole("button", { name: "Use this resume" })).toBeEnabled();
+    expect(within(dialog).getByRole("button", { name: "Check skills and jobs" })).toBeEnabled();
+    expect(within(dialog).getByRole("button", { name: "Use this resume" })).toBeDisabled(); // decision 66: review first
     expect(within(dialog).queryByLabelText("Choose your resume file")).not.toBeInTheDocument();
 
     await user.click(within(dialog).getByRole("button", { name: "Replace file" }));
     expect(within(dialog).getByLabelText("Choose your resume file")).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Use this resume" })).toBeDisabled();
+  });
+});
+
+describe("decision 66: Replace resume reviews the new file's skills and jobs", () => {
+  const CAPTURE = {
+    fileName: "Juan_2026.pdf", fileSizeBytes: 50_000, mimeType: "application/pdf", source: "pdf_text", pageCount: 1,
+    text: "JUAN DELA CRUZ", ocr: null, jobsFound: 2,
+    found: { personalInfo: true, education: true, experience: true, skills: true, reasonForLeaving: true },
+  };
+  const BARISTA = { jobTitle: "Barista", employer: "Kape Co.", startMonth: "2024-03", endMonth: null, reasonForLeaving: "still_employed", reasonDetail: null, duties: "Made drinks" };
+  const CASHIER = { jobTitle: "Cashier", employer: "Kabayan Mart", startMonth: "2020-01", endMonth: "2023-12", reasonForLeaving: "end_of_contract", reasonDetail: "Seasonal", duties: null };
+  const PARSED = { fileName: "Juan_2026.pdf", warnings: [], yearsExperience: 1, capture: CAPTURE, skills: ["Cash handling", "POS system"], jobs: [BARISTA, CASHIER] };
+  const saved = (jobTitle, employer, startMonth, employmentId) => ({
+    employmentId, jobTitle, employer, startMonth, endMonth: "2019-06", reasonForLeaving: "other", reasonDetail: null, duties: null, source: "resume",
+  });
+  let savedJobs;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    savedJobs = [];
+    api.get.mockImplementation(async (path) => {
+      if (path === "/applicant/resume") return RESUME;
+      if (path === "/applicant/documents") return [];
+      if (path === "/applicant/document-requests") return [];
+      if (path === "/applicant/employment") return { jobs: savedJobs, gapNotes: [], summary: {} };
+      throw new Error(`unexpected ${path}`);
+    });
+    api.post.mockImplementation(async (path, body) => {
+      if (path === "/applicant/resume/parse") return PARSED;
+      if (path === "/applicant/skills/lookup") return body.skills.map((text) => ({ text, skillName: null, via: null }));
+      if (path === "/applicant/resume/replace") return { ...RESUME, resumeId: "r2", fileName: "Juan_2026.pdf" };
+      throw new Error(`unexpected ${path}`);
+    });
+  });
+
+  async function openReview(user) {
+    renderPage();
+    await user.click(await screen.findByRole("tab", { name: "Resume" }));
+    await user.click(await screen.findByRole("button", { name: "Re-upload Resume" }));
+    const dialog = await screen.findByRole("dialog", { name: "Replace resume" });
+    await user.upload(within(dialog).getByLabelText("Choose your resume file"), pdf());
+    await user.click(await within(dialog).findByRole("button", { name: "Check skills and jobs" }));
+    return dialog;
+  }
+  const replaceCalls = () => api.post.mock.calls.filter(([path]) => path === "/applicant/resume/replace");
+  async function useThisResume(user, dialog) {
+    await user.click(within(dialog).getByRole("button", { name: "Use this resume" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "Replace your resume?" })).getByRole("button", { name: "Replace resume" }));
+    await waitFor(() => expect(replaceCalls()).toHaveLength(1));
+  }
+
+  it("the review shows the chips and the jobs, says the list replaces the Employment history; left as read → { skills, jobs } exactly as parsed, once", async () => {
+    const user = userEvent.setup();
+    const dialog = await openReview(user);
+    expect(within(dialog).queryByRole("heading", { name: "Check your file" })).not.toBeInTheDocument();
+    expect(within(within(dialog).getByRole("list", { name: "Skills" })).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "Cash handling · Not in the bank",
+      "POS system · Not in the bank",
+    ]);
+    const jobs = within(dialog).getByRole("list", { name: "Jobs" });
+    expect(within(jobs).getAllByRole("listitem").map((li) => li.getAttribute("aria-label"))).toEqual([
+      "Current job: Barista · Kape Co.",
+      "Previous job: Cashier · Kabayan Mart",
+    ]);
+    expect(within(jobs).getByText("End of contract")).toBeInTheDocument(); // the reason carried over by the API
+    expect(within(dialog).getByRole("note")).toHaveTextContent("This list replaces your Employment history.");
+
+    await useThisResume(user, dialog);
+    expect(replaceCalls()[0][1]).toEqual({ skills: ["Cash handling", "POS system"], jobs: [BARISTA, CASHIER] });
+    expect(replaceCalls()[0][1].jobs[0]).toBe(BARISTA); // an unchanged job goes back as it came (byte identity)
+  });
+
+  it("chips and jobs corrected in the review go with Use this resume; Back to the check keeps them", async () => {
+    const user = userEvent.setup();
+    const dialog = await openReview(user);
+    await user.click(within(dialog).getByRole("button", { name: "Remove POS system" }));
+    await user.type(within(dialog).getByLabelText("Add a skill"), "Inventory{Enter}");
+    await user.click(within(dialog).getByRole("button", { name: "Edit Barista · Kape Co." }));
+    const edit = await screen.findByRole("dialog", { name: "Edit job" });
+    await user.clear(within(edit).getByLabelText("Job title"));
+    await user.type(within(edit).getByLabelText("Job title"), "Head Barista");
+    await user.click(within(edit).getByRole("button", { name: "Save job" }));
+    await user.click(within(dialog).getByRole("button", { name: "Remove Cashier · Kabayan Mart" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "Remove this job?" })).getByRole("button", { name: "Remove job" }));
+
+    await user.click(within(dialog).getByRole("button", { name: "Back to the check" }));
+    expect(within(dialog).getByRole("heading", { name: "Check your file" })).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Check skills and jobs" }));
+
+    await useThisResume(user, dialog);
+    expect(replaceCalls()[0][1]).toEqual({
+      skills: ["Cash handling", "Inventory"],
+      jobs: [{ ...BARISTA, jobTitle: "Head Barista", reasonDetail: null }],
+    });
+  });
+
+  it("owner: fewer jobs than the saved Employment history → the warning with N, M and the saved jobs not carried over", async () => {
+    savedJobs = [
+      saved("Cashier", "Kabayan Mart", "2020-01", "e1"), // the same job as the new file's Cashier: carried over
+      saved("Bagger", "SM", "2018-01", "e2"),
+      saved("Helper", "", "2017-01", "e3"),
+    ];
+    const user = userEvent.setup();
+    const dialog = await openReview(user);
+    expect(
+      await within(dialog).findByText("Your new resume shows 2 jobs; your Employment history has 3. Jobs not in this list will be removed."),
+    ).toBeInTheDocument();
+    expect(within(within(dialog).getByRole("list", { name: "Jobs that will be removed" })).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "Bagger at SM",
+      "Helper",
+    ]);
+
+    // removing one more job updates the count and names it too
+    await user.click(within(dialog).getByRole("button", { name: "Remove Cashier · Kabayan Mart" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "Remove this job?" })).getByRole("button", { name: "Remove job" }));
+    expect(within(dialog).getByText("Your new resume shows 1 job; your Employment history has 3. Jobs not in this list will be removed.")).toBeInTheDocument();
+    expect(within(within(dialog).getByRole("list", { name: "Jobs that will be removed" })).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "Cashier at Kabayan Mart",
+      "Bagger at SM",
+      "Helper",
+    ]);
+  });
+
+  it.each([
+    ["the same number of jobs", 2],
+    ["more jobs in the new file", 1],
+    ["no saved jobs", 0],
+  ])("no warning with %s", async (_label, count) => {
+    savedJobs = [saved("Cashier", "Kabayan Mart", "2020-01", "e1"), saved("Bagger", "SM", "2018-01", "e2")].slice(0, count);
+    const user = userEvent.setup();
+    const dialog = await openReview(user);
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith("/applicant/employment"));
+    await screen.findByRole("list", { name: "Jobs" });
+    expect(within(dialog).queryByText(/Jobs not in this list will be removed/)).not.toBeInTheDocument();
+  });
+
+  it("a 409 from the replace stays in the dialog", async () => {
+    api.post.mockImplementation(async (path, body) => {
+      if (path === "/applicant/resume/parse") return PARSED;
+      if (path === "/applicant/skills/lookup") return body.skills.map((text) => ({ text, skillName: null, via: null }));
+      throw new ApiError(409, "CONFLICT", "Answer your pending job offer or invitation first.");
+    });
+    const user = userEvent.setup();
+    const dialog = await openReview(user);
+    await useThisResume(user, dialog);
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Answer your pending job offer or invitation first.");
   });
 });
 

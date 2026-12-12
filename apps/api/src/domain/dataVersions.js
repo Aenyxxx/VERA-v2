@@ -1,7 +1,8 @@
 // Applicant data versions and the recompute before the interview (v2 decision 44; A1, A26, A27).
 //
-// Every confirmed save (profile, employment history, review of extracted data, resume replace; v1 = first confirm)
-// adds a version: a snapshot of the confirmed data + the exact sections svc /match receives (MAT-01) + the changed
+// Every confirmed save (Setup confirm = v1, resume replace, profile edit, employment history save) adds a version.
+// Decision 66: skills and job content change only in the review right after an upload (confirm, replace); the
+// profile and employment-history saves never change the matching input. A version is: a snapshot of the confirmed data + the exact sections svc /match receives (MAT-01) + the changed
 // fields. When the new version's matching input differs from the previous one (= the skills or the work history
 // changed) and the applicant's ongoing application is still waiting_pool or shortlisted, its matching is recomputed:
 // svc /match BEFORE the transaction (CLAUDE.md rule 7), then under the vacancy lock the result is replaced, the
@@ -84,13 +85,14 @@ export const workHistoryEditedIn = (version) => version?.snapshot?.matchBasis?.e
  * Before the transaction: the new version's matching input and, when it changed and an ongoing application can still
  * be recomputed, the svc result for it.
  * @param {string} applicantId
- * Decision 50 Part B (MAT-06): `mapSkills` = this save builds the skill list (confirm, resume replace, Review extracted
- * details; owner), so the chips are mapped with the skills bank as it is now: an ALIAS hit becomes the skill's name in
+ * Decision 50 Part B (MAT-06): `mapSkills` = this save builds the skill list (confirm, resume replace; owner), so the chips are mapped with the skills bank as it is now: an ALIAS hit becomes the skill's name in
  * the matching input, a NAME hit keeps the chip's own text (owner). Other saves keep the previous version's skills and
  * mapping, so they never change the matching input through the bank (A26).
  * @param {{ kind: "upload" | "edit", resumeSections: object, skills?: string[] | null, workHistoryEdited?: boolean,
  *           jobs?: object[], mapSkills?: boolean, guardPendingOffer?: boolean }} change  skills null = the resume's own
- *           phrases (an unedited upload); guardPendingOffer = refuse a changed input while an offer is pending (edits)
+ *           phrases (an unedited upload); workHistoryEdited = the reviewed job content differs from the file's jobs
+ *           (decision 66; confirm / replace decide it with jobContentChanged); guardPendingOffer = refuse a changed
+ *           input while an offer is pending (edits)
  */
 export async function prepareVersion(
   applicantId,
@@ -140,10 +142,12 @@ export async function prepareVersion(
 }
 
 /**
- * prepareVersion for an edit (profile, employment history, review of extracted data): what is not changed comes from the
- * current version, so a profile-only edit has the same matching input and never recomputes. `jobs` given = the
- * employment history being saved: it becomes matching's experience once its job content differs (decision 45 jobs;
- * stays so until the next upload).
+ * prepareVersion for an edit: what is not changed comes from the current version, so a profile-only edit has the same
+ * matching input and never recomputes. `jobs` given = an employment history whose job content differs becomes
+ * matching's experience (decision 45 jobs; stays so until the next upload).
+ * Decision 66: the routes call it with no options (the profile edit; the employment save, whose job content cannot
+ * change), so an edit never changes the matching input. `skills` / `jobs` stay as the guarded edit path; the tests
+ * use them to prove the M2(a) guard and the recompute.
  */
 export async function prepareEdit(applicantId, { skills, jobs } = {}) {
   const previous = await findCurrentVersion(pool, applicantId);

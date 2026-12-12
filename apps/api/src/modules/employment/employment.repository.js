@@ -42,19 +42,22 @@ export async function deleteJobsExcept(client, applicantId, keepIds) {
   );
 }
 
-/** Updates a kept job; its source (resume / applicant) stays as it was. */
-export async function updateJob(client, applicantId, job, sortOrder) {
+/**
+ * Decision 66: My Profile's save changes only a kept job's reason for leaving and its detail. The job content and the
+ * order stay as saved (they change only at the review after an upload).
+ */
+export async function updateJobReasons(client, applicantId, job) {
   await client.query(
-    `update public.employment_history
-        set job_title = $3, employer = $4, start_month = $5::date, end_month = $6::date, reason_for_leaving = $7,
-            reason_detail = $8, duties = $9, sort_order = $10
+    `update public.employment_history set reason_for_leaving = $3, reason_detail = $4
       where employment_id = $1 and applicant_id = $2`,
-    [job.employmentId, applicantId, job.jobTitle, job.employer, firstOfMonth(job.startMonth), firstOfMonth(job.endMonth),
-      job.reasonForLeaving ?? null, job.reasonDetail ?? null, job.duties ?? null, sortOrder],
+    [job.employmentId, applicantId, job.reasonForLeaving ?? null, job.reasonDetail ?? null],
   );
 }
 
-/** Inserts a job; source 'applicant' when added on My Profile, 'resume' when pre-filled at Setup. */
+/**
+ * Inserts a job; source 'resume' when it is a job read from the resume, 'applicant' when the applicant added or changed
+ * it at the review after an upload (decision 66).
+ */
 export async function insertJob(client, applicantId, job, sortOrder, source) {
   await client.query(
     `insert into public.employment_history

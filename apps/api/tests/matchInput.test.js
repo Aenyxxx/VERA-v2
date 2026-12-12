@@ -12,6 +12,7 @@ vi.mock("../src/lib/svcClient.js", () => ({ matchResume: vi.fn(), extractResume:
 const { pool } = await import("../src/db/pool.js");
 const { matchResume } = await import("../src/lib/svcClient.js");
 const { prepareVersion, prepareEdit, sameSections } = await import("../src/domain/dataVersions.js");
+const { jobsFromResume, reviewedJobs } = await import("../src/modules/employment/employment.service.js"); // decision 66
 
 const json = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
 const GOLDEN = json("../../svc/tests/fixtures/text_pdf_golden.json");
@@ -38,6 +39,35 @@ describe("MAT-01 input identity (decision 44)", () => {
     expect(plan.skills).toEqual(skillPhrases(golden.sections.skills));
     expect(plan.recompute).toBeNull();
     expect(matchResume).not.toHaveBeenCalled();
+  });
+
+  it.each(RESUMES)("decision 66: %s: skills and jobs sent back from the review as read (jobs reordered, reasons added) → the same sections, byte for byte, no svc", async (_name, golden) => {
+    matchResume.mockClear();
+    pool.query.mockResolvedValue({ rows: [] }); // a first version (Setup confirm): nothing before it, an empty skills bank
+    const shown = jobsFromResume(golden.workHistory); // the parse response's `jobs`
+    expect(shown).toHaveLength(golden.workHistory.length);
+    const sentBack = [...shown].reverse().map((job) => (job.endMonth ? { ...job, reasonForLeaving: "end_of_contract" } : job));
+    const { reviewed, workHistoryEdited } = reviewedJobs({ workHistory: golden.workHistory, jobs: sentBack });
+    expect(workHistoryEdited).toBe(false);
+
+    const plan = await prepareVersion(null, {
+      kind: "upload",
+      resumeSections: golden.sections,
+      skills: skillPhrases(golden.sections.skills),
+      workHistoryEdited,
+      jobs: reviewed,
+      mapSkills: true,
+    });
+    expect(JSON.stringify(plan.matchSections)).toBe(JSON.stringify(golden.sections));
+    expect(plan.matchBasis).toEqual({ skills: "resume", experience: "resume" });
+    expect(matchResume).not.toHaveBeenCalled();
+
+    // the counterpart: one job's duties changed at the review → only `experience` changes (one line per job)
+    const edited = reviewedJobs({ workHistory: golden.workHistory, jobs: [{ ...shown[0], duties: "Opened the store" }, ...shown.slice(1)] });
+    expect(edited.workHistoryEdited).toBe(true);
+    const { sections } = matchSectionsFor({ resumeSections: golden.sections, workHistoryEdited: true, jobs: edited.reviewed });
+    expect({ ...sections, experience: golden.sections.experience }).toEqual(golden.sections);
+    expect(sections.experience.split("\n")[0]).toBe(`${shown[0].jobTitle}, ${shown[0].employer}: Opened the store`);
   });
 
   it.each(PHRASES)("skillPhrases agrees with svc MAT-01 _lines(split_commas=True): %j", ({ text, phrases }) => {

@@ -176,7 +176,7 @@ Images are in `docs/design/pages/`. Phase 0 reviewed only **01, 02, 15, 33**; ea
 | `/applicant/jobs/:vacancyId` | `pages/applicant/JobDetailPage.jsx` (+ apply dialog) | 35, 36 |
 | `/applicant/documents` | `pages/applicant/Documents.jsx` | 37, 38 |
 | `*`, placeholders | `pages/NotFound.jsx`, `pages/ComingSoon.jsx` | — |
-| *v2:* `/applicant/review` | `pages/applicant/ReviewExtracted.jsx` (decision 44) | panel p6 / p15 |
+| *v2:* `/applicant/review` | `pages/applicant/ReviewExtracted.jsx` (decision 44); *decision 66: page removed, the route redirects to `/applicant` (skills read-only on My Profile; the review is in Setup step 3 and Replace resume)* | panel p6 / p15 |
 | *v2:* `/admin/screening/:vacancyId/:applicationId/history` | `pages/admin/ResumeHistory.jsx` (decision 44) | panel p6 |
 | *v2:* `/admin/skills`, `/admin/skills/:id` | `pages/admin/SkillsBank.jsx` (decision 50) | panel p7 |
 | *v2:* `/admin/screening/:vacancyId/:applicationId/schedule`, `/admin/interviews/:vacancyId/:interviewId/edit`, `…/approve` | `pages/admin/ScheduleInterview.jsx` (decision 53) | `docs/design/v2/schedule-interview.png` |

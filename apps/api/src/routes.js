@@ -59,8 +59,8 @@ applicant.use(authenticate, requireRole(ROLES.APPLICANT));
 applicant.use("/resume", resumesRouter);
 applicant.use("/profile/photo", applicantPhotoRouter); // decision 48: PUT/DELETE photo, GET own signed URL
 applicant.use("/profile", applicantProfileRouter);
-applicant.use("/employment", employmentRouter); // decision 45: Employment history (GET, PUT with the declaration)
-applicant.use("/extracted", extractedRouter); // decision 44: Review extracted details (GET, PUT with the declaration)
+applicant.use("/employment", employmentRouter); // decision 45: Employment history (GET, PUT reasons + gap notes, decision 66)
+applicant.use("/extracted", extractedRouter); // decision 44: the confirmed skills (GET only since decision 66)
 applicant.use("/skills", skillLookupRouter); // decision 50 Part B: POST /lookup (chip labels)
 applicant.use("/documents", documentsRouter);
 applicant.use("/document-requests", documentRequestsRouter); // FR-DOC-03 action items

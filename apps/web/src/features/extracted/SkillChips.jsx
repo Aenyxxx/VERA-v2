@@ -15,8 +15,10 @@ import { needsCheck, skillProblem, SKILLS_MAX } from "./skills";
  * unsure of is marked "Check this". Decision 50 Part B (MAT-06): each chip says whether the skills bank knows it —
  * "Skills bank" (its own name), "→ Cash handling" (read as that skill), or "Not in the bank" (HR reviews such terms).
  * The labels come from the lookup; the save maps again. `onChange(skills)` gets the new list.
+ * Decision 66: `readOnly` (My Profile) shows the chips with their labels only: no ×, no Add (skills change only at the
+ * review right after an upload).
  */
-export function SkillChips({ skills, onChange, lowConfidenceWords = [], disabled = false }) {
+export function SkillChips({ skills, onChange, lowConfidenceWords = [], disabled = false, readOnly = false }) {
   const inputId = useId();
   const lookup = useSkillLookup(skills);
   const bankOf = (skill) => lookup.data?.find((entry) => entry.text === skill);
@@ -34,7 +36,9 @@ export function SkillChips({ skills, onChange, lowConfidenceWords = [], disabled
   return (
     <div className="flex flex-col gap-3">
       {skills.length === 0 ? (
-        <p className="text-body-sm text-muted-foreground">No skills yet. Add the skills you have, one at a time.</p>
+        <p className="text-body-sm text-muted-foreground">
+          {readOnly ? "No skills were read from your resume." : "No skills yet. Add the skills you have, one at a time."}
+        </p>
       ) : (
         <ul aria-label="Skills" className="flex flex-wrap gap-2">
           {skills.map((skill) => {
@@ -45,7 +49,7 @@ export function SkillChips({ skills, onChange, lowConfidenceWords = [], disabled
               <li key={skill}>
                 <Chip
                   label={skill}
-                  onRemove={disabled ? undefined : () => onChange(skills.filter((s) => s !== skill))}
+                  onRemove={disabled || readOnly ? undefined : () => onChange(skills.filter((s) => s !== skill))}
                   className={check ? "bg-warning-soft text-warning" : unmapped ? "bg-surface-subtle text-heading" : undefined}
                 >
                   {check && <TriangleAlert className="size-3.5" aria-hidden="true" />}
@@ -61,39 +65,41 @@ export function SkillChips({ skills, onChange, lowConfidenceWords = [], disabled
           })}
         </ul>
       )}
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor={inputId} className="font-semibold text-heading">
-          Add a skill
-        </Label>
-        <div className="flex gap-2">
-          <Input
-            id={inputId}
-            value={draft}
-            disabled={disabled}
-            maxLength={100}
-            aria-invalid={Boolean(error)}
-            aria-describedby={error ? `${inputId}-error` : undefined}
-            onChange={(event) => {
-              setDraft(event.target.value);
-              setError("");
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                add();
-              }
-            }}
-          />
-          <Button type="button" variant="secondary" disabled={disabled} onClick={add}>
-            <Plus aria-hidden="true" />
-            Add
-          </Button>
+      {!readOnly && (
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor={inputId} className="font-semibold text-heading">
+            Add a skill
+          </Label>
+          <div className="flex gap-2">
+            <Input
+              id={inputId}
+              value={draft}
+              disabled={disabled}
+              maxLength={100}
+              aria-invalid={Boolean(error)}
+              aria-describedby={error ? `${inputId}-error` : undefined}
+              onChange={(event) => {
+                setDraft(event.target.value);
+                setError("");
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  add();
+                }
+              }}
+            />
+            <Button type="button" variant="secondary" disabled={disabled} onClick={add}>
+              <Plus aria-hidden="true" />
+              Add
+            </Button>
+          </div>
+          <FieldError id={`${inputId}-error`} message={error} />
+          <p className="text-body-sm text-muted-foreground">
+            {skills.length} of {SKILLS_MAX} skills · one skill per chip, as it should be matched to jobs.
+          </p>
         </div>
-        <FieldError id={`${inputId}-error`} message={error} />
-        <p className="text-body-sm text-muted-foreground">
-          {skills.length} of {SKILLS_MAX} skills · one skill per chip, as it should be matched to jobs.
-        </p>
-      </div>
+      )}
     </div>
   );
 }

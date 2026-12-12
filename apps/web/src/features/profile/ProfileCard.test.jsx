@@ -9,7 +9,7 @@ import { geoResponse } from "@/test/geo";
 
 vi.mock("@/lib/apiClient", async (importOriginal) => ({
   ...(await importOriginal()),
-  api: { get: vi.fn(), patch: vi.fn() },
+  api: { get: vi.fn(), patch: vi.fn(), post: vi.fn(async () => []) }, // post: the chips' bank labels (decision 50 Part B)
 }));
 
 const { api } = await import("@/lib/apiClient");
@@ -89,9 +89,10 @@ describe("ProfileCard", () => {
     expect(screen.queryByRole("button", { name: "Upload photo" })).not.toBeInTheDocument();
     expect(screen.queryByText("Coming soon")).not.toBeInTheDocument();
     expect(container.querySelectorAll('input[type="file"]')).toHaveLength(0);
-    // only the profile, its photo link (decision 48) and the PSGC lists (decision 46) are read; nothing is uploaded
+    // only the skills (decision 66), the profile, its photo link (decision 48) and the PSGC lists (decision 46) are
+    // read; nothing is uploaded
     const reads = api.get.mock.calls.map(([path]) => path).filter((path) => !path.startsWith("/geo/"));
-    expect(reads.sort()).toEqual(["/applicant/profile", "/applicant/profile/photo/url"]);
+    expect(reads.sort()).toEqual(["/applicant/extracted", "/applicant/profile", "/applicant/profile/photo/url"]);
     expect(api.patch).not.toHaveBeenCalled();
   });
 
@@ -289,10 +290,43 @@ describe("ProfileCard", () => {
   });
 });
 
-describe("decision 44: Edit extracted data", () => {
-  it("the view mode links to Review extracted details", async () => {
-    api.get.mockImplementation(routes());
+describe("decision 66: the skills are read-only on My Profile", () => {
+  const EXTRACTED = { skills: ["Cash handling", "Cashiering"], skillsFromResume: [], educationLevel: "senior_high", contactNumber: "0917-123-4567", email: "juan@vera.test", lowConfidenceWords: [] };
+  const withSkills = (extracted) => async (path) => (path === "/applicant/extracted" ? extracted : routes()(path));
+
+  it("no 'Edit extracted data'; the skills as chips without × or Add, with their bank labels; the link to upload a new resume", async () => {
+    api.get.mockImplementation(withSkills(EXTRACTED));
+    api.post.mockImplementation(async (_path, body) =>
+      body.skills.map((text) => ({ text, skillName: text === "Cashiering" ? "Cash handling" : text, via: text === "Cashiering" ? "alias" : "name" })),
+    );
     renderCard();
-    expect(await screen.findByRole("link", { name: "Edit extracted data" })).toHaveAttribute("href", "/applicant/review");
+    const skills = await screen.findByRole("region", { name: "Skills" });
+    await waitFor(() =>
+      expect(within(within(skills).getByRole("list", { name: "Skills" })).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+        "Cash handling · Skills bank",
+        "Cashiering → Cash handling",
+      ]),
+    );
+    expect(within(skills).queryByRole("button", { name: /^Remove / })).not.toBeInTheDocument();
+    expect(within(skills).queryByLabelText("Add a skill")).not.toBeInTheDocument();
+    expect(within(skills).getByRole("link", { name: "Upload a new resume to change your skills or jobs" })).toHaveAttribute("href", "/applicant/documents");
+    expect(screen.queryByRole("link", { name: "Edit extracted data" })).not.toBeInTheDocument();
+    expect(document.querySelector('a[href="/applicant/review"]')).toBeNull();
+    expect(api.get).toHaveBeenCalledWith("/applicant/extracted");
+  });
+
+  it("no skills: a line instead of the chips; an error: a message (the profile still shows)", async () => {
+    api.get.mockImplementation(withSkills({ ...EXTRACTED, skills: [] }));
+    renderCard();
+    expect(await screen.findByText("No skills were read from your resume.")).toBeInTheDocument();
+
+    vi.clearAllMocks();
+    api.get.mockImplementation(async (path) => {
+      if (path === "/applicant/extracted") throw new Error("boom");
+      return routes()(path);
+    });
+    renderCard();
+    expect(await screen.findByText("Your skills could not be loaded.")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Edit profile" }).length).toBeGreaterThan(0);
   });
 });

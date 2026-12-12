@@ -1,6 +1,6 @@
-// POST /api/applicant/profile/confirm (FR-PROF-04; TC-13).
+// POST /api/applicant/profile/confirm (FR-PROF-04; TC-13). Decision 66: + the jobs reviewed at Setup.
 import request from "supertest";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { fakeQueries, isVersionStatement, USER_ID, versionQueries } from "./helpers.js";
 
@@ -291,5 +291,118 @@ describe("decision 44: confirm writes v1 of the applicant's data versions", () =
       { path: "skills.0", message: "Add one skill at a time (no commas or semicolons)." },
       { path: "skills.1", message: "A skill needs at least 3 characters." },
     ]));
+  });
+
+  it("an empty skill list is allowed (svc then reads the whole resume for skills, decision 12)", async () => {
+    const res = await confirm({ ...PROFILE, skills: [] });
+    expect(res.status).toBe(201);
+    const [, , , , snapshot, matchSections] = versionInsert()[1];
+    expect(JSON.parse(snapshot).skills).toEqual([]);
+    expect(JSON.parse(matchSections).skills).toBe("");
+  });
+});
+
+describe("decision 66: the jobs reviewed at Setup", () => {
+  const SECTIONS = { skills: "Cash handling", experience: "Barista - Kape Co.\nMar 2024 - Present\nMade drinks\nCashier\nJan 2020 - Dec 2023" };
+  const WITH_JOBS = {
+    ...DRAFT,
+    extraction: {
+      ...DRAFT.extraction,
+      sections: SECTIONS,
+      workHistory: [
+        { title: "Barista", employer: "Kape Co.", start: "2024-03", end: null, duties: "Made drinks" },
+        { title: "Cashier", employer: "", start: "2020-01", end: "2023-12", duties: "" }, // EXT-07 found no employer
+      ],
+    },
+  };
+  // the parse response's `jobs` for this file (jobsFromResume), as the review step sends them back
+  const BARISTA = { jobTitle: "Barista", employer: "Kape Co.", startMonth: "2024-03", endMonth: null, reasonForLeaving: "still_employed", reasonDetail: null, duties: "Made drinks" };
+  const CASHIER = { jobTitle: "Cashier", employer: "", startMonth: "2020-01", endMonth: "2023-12", reasonForLeaving: null, reasonDetail: null, duties: null };
+  const versionInsert = () => txClient.query.mock.calls.find(([sql]) => sql.includes("insert into public.applicant_data_version"));
+  const jobInserts = () =>
+    txClient.query.mock.calls.filter(([sql]) => sql.includes("insert into public.employment_history")).map(([, params]) => params.slice(1));
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-12T04:00:00Z")); // this month: Dec 2026 (Manila)
+    supabaseAdmin.auth.getUser.mockResolvedValue({ data: { user: { id: USER_ID } }, error: null });
+    pool.query.mockImplementation(fakeQueries({ draft: WITH_JOBS }));
+    txClient.query.mockImplementation(confirmTx);
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("jobs left as read (another order, a reason added, the empty employer kept: D2(a)) → the stored text byte for byte, rows 'resume' in the order sent", async () => {
+    const res = await confirm({ ...PROFILE, jobs: [{ ...CASHIER, reasonForLeaving: "end_of_contract", reasonDetail: "Contract ended" }, BARISTA] });
+    expect(res.status).toBe(201);
+    const [, , , , snapshot, matchSections] = versionInsert()[1];
+    expect(matchSections).toBe(JSON.stringify(SECTIONS)); // byte for byte
+    expect(JSON.parse(snapshot).matchBasis).toEqual({ skills: "resume", experience: "resume" });
+    expect(jobInserts()).toEqual([
+      ["Cashier", "", "2020-01-01", "2023-12-01", "end_of_contract", "Contract ended", null, "resume", 0],
+      ["Barista", "Kape Co.", "2024-03-01", null, "still_employed", null, "Made drinks", "resume", 1],
+    ]);
+  });
+
+  it("a job changed at the review → experience = one line per reviewed job (in the order sent); the changed row is 'applicant'", async () => {
+    const res = await confirm({ ...PROFILE, jobs: [BARISTA, { ...CASHIER, employer: "Kabayan Mart", duties: "- Handled cash\n- Opened the store" }] });
+    expect(res.status).toBe(201);
+    const [, , , , snapshot, matchSections] = versionInsert()[1];
+    expect(JSON.parse(matchSections)).toEqual({
+      skills: "Cash handling",
+      experience: "Barista, Kape Co.: Made drinks\nCashier, Kabayan Mart: Handled cash; Opened the store",
+    });
+    expect(JSON.parse(snapshot).matchBasis).toEqual({ skills: "resume", experience: "jobs" });
+    expect(jobInserts().map((p) => [p[0], p[1], p.at(-2), p.at(-1)])).toEqual([
+      ["Barista", "Kape Co.", "resume", 0],
+      ["Cashier", "Kabayan Mart", "applicant", 1],
+    ]);
+  });
+
+  it("a job added and one removed → edited; every job removed → an empty experience (the applicant's choice at Setup)", async () => {
+    let res = await confirm({ ...PROFILE, jobs: [{ ...BARISTA, jobTitle: "Shift Lead" }] });
+    expect(res.status).toBe(201);
+    expect(JSON.parse(versionInsert()[1][5]).experience).toBe("Shift Lead, Kape Co.: Made drinks");
+    expect(jobInserts().map((p) => p.at(-2))).toEqual(["applicant"]);
+
+    vi.clearAllMocks();
+    supabaseAdmin.auth.getUser.mockResolvedValue({ data: { user: { id: USER_ID } }, error: null });
+    pool.query.mockImplementation(fakeQueries({ draft: WITH_JOBS }));
+    txClient.query.mockImplementation(confirmTx);
+    res = await confirm({ ...PROFILE, jobs: [] });
+    expect(res.status).toBe(201);
+    expect(JSON.parse(versionInsert()[1][5]).experience).toBe("");
+    expect(jobInserts()).toEqual([]);
+  });
+
+  it("no jobs sent (an older client) = the file's jobs as read, the stored text byte for byte", async () => {
+    const res = await confirm();
+    expect(res.status).toBe(201);
+    expect(versionInsert()[1][5]).toBe(JSON.stringify(SECTIONS));
+    expect(jobInserts()).toEqual([
+      ["Barista", "Kape Co.", "2024-03-01", null, "still_employed", null, "Made drinks", "resume", 0],
+      ["Cashier", "", "2020-01-01", "2023-12-01", null, null, null, "resume", 1],
+    ]);
+  });
+
+  it.each([
+    ["no job title", { ...BARISTA, jobTitle: " " }, "jobs.0.jobTitle", "Enter the job title"],
+    ["a start month in the future", { ...BARISTA, startMonth: "2027-01" }, "jobs.0.startMonth", "The month cannot be in the future"],
+    ["an end before the start", { ...CASHIER, endMonth: "2019-12" }, "jobs.0.endMonth", "The end month must be on or after the start month"],
+    ["'Still employed here' on a previous job", { ...CASHIER, reasonForLeaving: "still_employed" }, "jobs.0.reasonForLeaving", "Choose why you left this job"],
+    ["an unknown key (a saved job id)", { ...BARISTA, employmentId: "33333333-3333-4333-8333-333333333331" }, "jobs.0", null],
+  ])("400 for %s; nothing moved or written", async (_label, badJob, path, message) => {
+    const res = await confirm({ ...PROFILE, jobs: [badJob] });
+    expect(res.status).toBe(400);
+    if (message) expect(res.body.error.details).toContainEqual({ path, message });
+    else expect(res.body.error.details.map((d) => d.path)).toContain(path);
+    expect(storage.moveFile).not.toHaveBeenCalled();
+    expect(withTransaction).not.toHaveBeenCalled();
+  });
+
+  it("400 for a 31st job", async () => {
+    const res = await confirm({ ...PROFILE, jobs: Array.from({ length: 31 }, () => BARISTA) });
+    expect(res.status).toBe(400);
+    expect(withTransaction).not.toHaveBeenCalled();
   });
 });

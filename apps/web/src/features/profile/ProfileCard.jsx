@@ -5,8 +5,10 @@ import { toast } from "sonner";
 
 import { EmptyState } from "@/components/shared/EmptyState";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useExtracted } from "@/features/extracted/api";
+import { SkillChips } from "@/features/extracted/SkillChips";
 
 import { useProfile, useProfilePhoto, useUpdateProfile } from "./api";
 import { initials as initialsOf } from "./initials";
@@ -80,10 +82,6 @@ export function ProfileCard() {
         </div>
         {!editing && (
           <div className="flex flex-wrap gap-2">
-            {/* decision 44: skills, education and contact as VERA read them from the resume */}
-            <Link to="/applicant/review" className={buttonVariants({ variant: "secondary" })}>
-              Edit extracted data
-            </Link>
             <Button variant="secondary" onClick={() => setEditing(true)}>
               <Pencil aria-hidden="true" />
               Edit profile
@@ -124,6 +122,32 @@ export function ProfileCard() {
           </Button>
         }
       />
+      <ProfileSkills />
+    </section>
+  );
+}
+
+/**
+ * Decision 66: the applicant's skills (the current data version's, GET /api/applicant/extracted) as read-only chips.
+ * Skills and jobs change only in the review right after an upload, so the link goes to My Documents (Replace resume).
+ */
+function ProfileSkills() {
+  const extracted = useExtracted();
+  return (
+    <section aria-labelledby="profile-skills-title" className="mt-6 flex flex-col gap-3 border-t border-border pt-5">
+      <h3 id="profile-skills-title" className="text-body font-semibold text-heading">
+        Skills
+      </h3>
+      {extracted.isPending ? (
+        <Skeleton className="h-8 w-full" aria-label="Loading your skills" />
+      ) : extracted.isError ? (
+        <p className="text-body-sm text-error">Your skills could not be loaded.</p>
+      ) : (
+        <SkillChips skills={extracted.data?.skills ?? []} lowConfidenceWords={extracted.data?.lowConfidenceWords ?? []} readOnly />
+      )}
+      <Link to="/applicant/documents" className="self-start text-body-sm font-semibold text-primary underline-offset-4 hover:underline">
+        Upload a new resume to change your skills or jobs
+      </Link>
     </section>
   );
 }

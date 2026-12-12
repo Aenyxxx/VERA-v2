@@ -2,6 +2,7 @@
 // client account has its own branch (/client); RequireRole sends every role away from another role's pages to its home.
 // Placeholder pages say which roadmap slice builds them; each slice swaps in its real page.
 import { ROLES, STAFF_ROLES } from "@vera/shared";
+import { Navigate } from "react-router-dom";
 
 import { AdminLayout } from "@/layouts/AdminLayout";
 import { ApplicantLayout } from "@/layouts/ApplicantLayout";
@@ -14,7 +15,6 @@ import Dashboard from "@/pages/applicant/Dashboard";
 import Documents from "@/pages/applicant/Documents";
 import JobDetailPage from "@/pages/applicant/JobDetailPage";
 import Jobs from "@/pages/applicant/Jobs";
-import ReviewExtracted from "@/pages/applicant/ReviewExtracted";
 import Setup from "@/pages/applicant/Setup";
 import Applicants from "@/pages/admin/Applicants";
 import Companies from "@/pages/admin/Companies";
@@ -84,7 +84,8 @@ export const routes = [
                   { path: "/applicant/jobs", element: <Jobs /> },
                   { path: "/applicant/jobs/:vacancyId", element: <JobDetailPage /> },
                   { path: "/applicant/documents", element: <Documents /> },
-                  { path: "/applicant/review", element: <ReviewExtracted /> }, // decision 44: Review extracted details
+                  // decision 66: Review extracted details is removed (skills change only at the review after an upload)
+                  { path: "/applicant/review", element: <Navigate to="/applicant" replace /> },
                   { path: "/applicant/notifications", element: <Notifications /> },
                 ],
               },
