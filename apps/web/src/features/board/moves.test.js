@@ -77,7 +77,8 @@ describe("the allowlist against the real code", () => {
     const pages = ACTIONS.filter((a) => a.kind === "page");
     expect(pages.map((a) => a.id)).toEqual(["scheduleInterview", "reuseRatings", "evaluate"]);
     for (const action of pages) expect(webRoutes).toContain(`path: "${action.page}"`);
-    expect(webRoutes).toContain('path: "/admin/board"');
+    expect(webRoutes).toContain('path: "/admin/board"'); // decision 71: now the redirect to the board's page
+    expect(webRoutes).toContain('path: "/admin/endorsements"');
   });
 
   it("no allowed pair is forbidden by the status machine", () => {

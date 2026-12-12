@@ -37,7 +37,7 @@ const TILE_LINKS = {
   applicants: "/admin/applicants",
   forScreening: "/admin/screening",
   forInterview: "/admin/interviews",
-  forEndorsement: "/admin/endorsements",
+  forEndorsement: "/admin/endorsements?view=outcomes", // decision 71: the Outcomes list (the page opens on the Board)
   hired: "/admin/applicants?status=hired",
   applicantPool: "/admin/talent-pool",
   activeVacancies: "/admin/vacancies",

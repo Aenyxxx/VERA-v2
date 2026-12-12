@@ -83,7 +83,7 @@ describe("HR Dashboard", () => {
       ["Total applicants12", "/admin/applicants"],
       ["For screening4", "/admin/screening"],
       ["For interview2", "/admin/interviews"],
-      ["For endorsement5", "/admin/endorsements"],
+      ["For endorsement5", "/admin/endorsements?view=outcomes"], // decision 71: the Outcomes list
       ["Deployed1", "/admin/applicants?status=hired"], // decision 37C: the hired tile reads Deployed; the filter key stays
       ["Applicant pool0", "/admin/talent-pool"],
       ["Active vacancies2", "/admin/vacancies"],

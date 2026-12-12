@@ -256,6 +256,8 @@ Labels live in `packages/shared/src/labels.js` (`@vera/shared`); components neve
 | — | Settings | `/admin/settings` | below a divider |
 | — | User Management · Competencies | `/admin/users` · `/admin/competencies` | **admin only**, below a divider |
 
+**v2 navigation now (decision 71, Dec 12, 2026; the table above is the v1 plan):** the HR / admin sidebar has **12 items**: Dashboard · Company List · Job Vacancies · Applicant Management · Resume Screening · Interview Assessment · Endorsement Management · Applicant Pool · User Management · Skills Bank · Recruitment Reports · System Settings (the same for HR and admin; `layouts/navigation.js`). There is no **Application Board** item: the board (decision 58) is the **Board** tab of Endorsement Management (tabs Board, the default, · Outcomes; `?view=board | outcomes`), and `/admin/board` redirects there. Phone bottom bar (below `md`, decision 61): staff **Home · Screening · Endorsements · Reports**; applicant Profile · Jobs · Applications · Documents.
+
 **Sprint scope (ROADMAP §6):** Settings, Recruitment Reports, User Management, and Competencies are deferred, so they are not in the sidebar yet (`apps/web/src/layouts/navigation.js`). *(Since then: User Management is built (decision 19, admin only) and Recruitment Reports is in the sidebar as a sample-data preview (decision 34); Settings and Competencies stay out.)* The login page hides Google sign-in and Forgot password until they are built. The bell has no count until notifications exist (S11).
 
 **Applicant navigation:** My Profile (`/applicant` — the dashboard: profile card, status panel, upcoming interview, notifications) · Job Vacancies · My Documents.

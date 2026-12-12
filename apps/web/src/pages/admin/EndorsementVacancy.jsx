@@ -1,9 +1,10 @@
-import { AlertCircle, ArrowLeft } from "lucide-react";
+import { VACANCY_STATUS } from "@vera/shared";
+import { AlertCircle, ArrowLeft, Kanban } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 
 import { EmptyState } from "@/components/shared/EmptyState";
 import { StatusBadge } from "@/components/shared/StatusBadge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CompanyAvatar } from "@/features/companies/CompanyAvatar";
 import { useEndorsementVacancy } from "@/features/endorsements/api";
@@ -12,13 +13,15 @@ import { OutcomesTab } from "@/features/endorsements/OutcomesTab";
 /**
  * Endorsement Management for one vacancy (APP_FLOW §4.5, S16). Decision 39-3: Outcomes only (no Candidates tab, no
  * Create endorsement): each Notify batch from the Ranking tab is one endorsement with its printable page.
+ * Decision 71: Back returns to the Outcomes view; "View on the board" opens this vacancy on the Board view (not for an
+ * archived vacancy: the board lists published vacancies only).
  */
 export default function EndorsementVacancy() {
   const { vacancyId } = useParams();
   const view = useEndorsementVacancy(vacancyId);
   const back = (
     <Link
-      to="/admin/endorsements"
+      to="/admin/endorsements?view=outcomes"
       className="mb-3 inline-flex min-h-11 items-center gap-1.5 rounded-md text-body font-semibold text-primary outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/40"
     >
       <ArrowLeft className="size-4" aria-hidden="true" />
@@ -64,6 +67,15 @@ export default function EndorsementVacancy() {
           <p className="text-body text-muted-foreground">
             {vacancy.companyName} · {vacancy.hiredCount} of {vacancy.slotsNeeded} slots filled
           </p>
+          {vacancy.status !== VACANCY_STATUS.ARCHIVED && (
+            <Link
+              to={`/admin/endorsements?view=board&vacancyId=${vacancy.vacancyId}`}
+              className={`${buttonVariants({ variant: "secondary", size: "sm" })} mt-2 self-start`}
+            >
+              <Kanban aria-hidden="true" />
+              View on the board
+            </Link>
+          )}
         </div>
       </div>
       <OutcomesTab data={data} />

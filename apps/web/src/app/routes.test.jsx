@@ -1,9 +1,13 @@
 // Decision 66: Review extracted details is removed; its old route sends the applicant to My Profile.
+// Decision 71: the Application Board's old address redirects to the Board view of Endorsement Management.
+import { STAFF_ROLES } from "@vera/shared";
 import { Navigate } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 
 const { routes } = await import("@/app/routes");
+const { BoardRedirect } = await import("@/routes/BoardRedirect");
 const { RequireProfile } = await import("@/routes/RequireProfile");
+const { RequireRole } = await import("@/routes/RequireRole");
 
 /** Every route with this path, with the elements above it. */
 function find(path) {
@@ -26,5 +30,21 @@ describe("decision 66: /applicant/review", () => {
     expect(element.type).toBe(Navigate);
     expect(element.props).toEqual({ to: "/applicant", replace: true });
     expect(found[0].chain.some((el) => el?.type === RequireProfile)).toBe(true);
+  });
+});
+
+describe("decision 71: /admin/board", () => {
+  it("is only the redirect (no board page of its own), inside the staff role guard", () => {
+    const found = find("/admin/board");
+    expect(found).toHaveLength(1);
+    expect(found[0].route.element.type).toBe(BoardRedirect);
+    const guard = found[0].chain.find((el) => el?.type === RequireRole);
+    expect(guard.props.roles).toEqual(STAFF_ROLES);
+  });
+
+  it("Endorsement Management (the board's page now) sits under the same guard", () => {
+    const found = find("/admin/endorsements");
+    expect(found).toHaveLength(1);
+    expect(found[0].chain.find((el) => el?.type === RequireRole).props.roles).toEqual(STAFF_ROLES);
   });
 });

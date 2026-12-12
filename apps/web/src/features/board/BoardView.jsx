@@ -8,7 +8,6 @@ import { toast } from "sonner";
 
 import { EmptyState } from "@/components/shared/EmptyState";
 import { SELECT_CLASS } from "@/components/shared/fieldClasses";
-import { PageHeader } from "@/components/shared/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -31,8 +30,10 @@ import { cn } from "@/lib/utils";
  * Every move goes through moves.js (the allowlist of existing HR actions): a simple step waits 6 s behind Undo before
  * the existing /advance request is sent; a move with consequences opens its existing dialog or page; a refused move
  * stays put with its reason. Filters (vacancy, client, city) live in the URL; the applicant search is local.
+ * Decision 71: the Board view of Endorsement Management (the page holds the heading and the tabs; leaving the view
+ * sends a waiting move, as leaving the page did).
  */
-export default function Board() {
+export function BoardView() {
   const [params, setParams] = useSearchParams();
   const filters = { vacancyId: params.get("vacancyId") ?? "", companyId: params.get("companyId") ?? "", cityCode: params.get("cityCode") ?? "" };
   const board = useBoard(filters);
@@ -106,16 +107,14 @@ export default function Board() {
   const cardOf = (event) => event.active.data.current?.card;
   const announcements = boardAnnouncements(() => ({ vacancy, now: new Date() }));
 
+  // decision 71: no heading of its own (the page's is Endorsement Management); the search stays above the filters
   const header = (
-    <PageHeader
-      title="Application Board"
-      actions={
-        <div className="relative w-full sm:w-72">
-          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-primary" aria-hidden="true" />
-          <Input aria-label="Search applicant" placeholder="Search applicant" className="pl-9" value={search} onChange={(e) => setSearch(e.target.value)} />
-        </div>
-      }
-    />
+    <div className="mb-4 flex justify-end">
+      <div className="relative w-full sm:w-72">
+        <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-primary" aria-hidden="true" />
+        <Input aria-label="Search applicant" placeholder="Search applicant" className="pl-9" value={search} onChange={(e) => setSearch(e.target.value)} />
+      </div>
+    </div>
   );
 
   if (board.isPending) {

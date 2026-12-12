@@ -25,7 +25,7 @@
 | A10 | Q6 PSGC / ZIP data | As proposed: PSA PSGC + a PHLPost ZIP list as committed JSON, for the **whole Philippines**; NCR = one province-level choice **"Metro Manila"**. |
 | A11 | Q7 Reasons for leaving | As proposed: Still employed here · End of contract · Better opportunity · Resigned (personal reasons) · Relocation · Health reasons · Company closed / laid off · Other. |
 | A12 | Q8 My Applications | A nav item **"My Applications"** opens the existing My applications card on My Profile; **no new page**. |
-| A13 | Q9 Navigation | **Yes**: "Company Management" → **"Company List"**; new items **Application Board**, **Skills Bank**, **System Settings**; Competency profile reached from Interview Assessment. |
+| A13 | Q9 Navigation | **Yes**: "Company Management" → **"Company List"**; new items **Application Board**, **Skills Bank**, **System Settings**; Competency profile reached from Interview Assessment. *(Application Board: no nav item since decision 71 (Dec 12, 2026); it is the Board view of Endorsement Management.)* |
 | A14 | Q10 Who edits | **HR and admin** edit the skills bank, job roles and templates, reapply rules, competency profile, email templates and calendar settings; **only the admin connects / disconnects Google Calendar**. |
 | A15 | Q11 Report definitions | As proposed: Prospect pool = active, available pool entries (account active, opted in, A8) grouped by the job role of their last application's vacancy; date fields as defined in 57. |
 | A16 | Q12 Photo and score sheet | As proposed: the packet (client) shows the photo; the score sheet (matching / final scores, client name) stays internal to HR. |
@@ -826,6 +826,7 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 ### 58 — Application board (Kanban): drag to move stages, email on every move, undo; only moves the status rules allow (p13, p15)
 
 **Status: built (Dec 6, 2026), one stage; no migration, no status-machine change, no new write route** (core diffs reviewed in `private-notes/58-batch1.diff`, `58-batch2.diff`, then `58-fix.diff`: Drop was refused on a shortlisted card by the endorsement-item guard; the announcements moved to `features/board/announcements.js`).
+- *(Decision 71, Dec 12, 2026, post-team-test revisions; web only, no API change: the board is the **Board** view of Endorsement Management (`/admin/endorsements`, tabs **Board** (default) · **Outcomes**, `?view=board | outcomes`), unchanged inside (its own picker over every published vacancy, moves, Undo, dialogs, phone chips; `features/board/BoardView.jsx`, no heading of its own). `/admin/board` redirects to `/admin/endorsements?view=board&…` keeping the query string (replace). No **Application Board** nav item; the phone tab **Board** became **Endorsements** (61). A vacancy's Outcomes page has **View on the board** (not for an archived vacancy). FINAL_DESIGN_DECISIONS row 71; TC-261 to TC-265. The text below is decision 58 as built.)*
 - **API** `modules/board/` (read-only; HR and admin, applicants 403): `GET /api/admin/board?vacancyId&companyId&cityCode` → `{ vacancy, vacancies, clients, cities, applicantCount, columns }`.
   - **One vacancy at a time** (slots, the shortlist and Notify are per vacancy). Without `vacancyId`: the newest open vacancy (of the client when chosen), else the newest open / closed / endorsing / filled one, else `vacancy: null` ("No published vacancy yet"). A draft, archived or unknown vacancy → 404.
   - Client narrows the vacancy list; City = **the applicant's city** (as in 57), choices from the vacancy's applicants (PSGC names).
@@ -837,7 +838,7 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
   - **Dialog (A24, Cancel is the undo):** Notify and endorse, Mark as deployed, Not hired, Remove from endorsement, Training failed, Drop, Mark no-show: the existing dialogs, exported, unchanged. Dragged to Closed, the card's closing actions are separate drop zones.
   - **Refused with the reason:** the automatic shortlist, backward, one stage at a time, the old rows, and the card guards (verify first, ratings on file, the interview time, the vacancy status, the endorsement item).
   - A 409 / 422 after the commit: the server's message, the board refetched.
-- **Web:** `/admin/board`, nav item **Application Board** after Resume Screening (A13), phone tab **Board** (61); desktop drag (dnd-kit pointer + keyboard sensor: Space, arrows between stages, Space, Escape; screen-reader announcements) and **Move to…** on every movable card; phones (below `md`): stage chips + list, tap a card → **Move to…** with only the valid targets.
+- **Web:** `/admin/board`, nav item **Application Board** after Resume Screening (A13), phone tab **Board** (61) (since decision 71: Board view of Endorsement Management; the address redirects, the nav item is gone, the tab is **Endorsements**); desktop drag (dnd-kit pointer + keyboard sensor: Space, arrows between stages, Space, Escape; screen-reader announcements) and **Move to…** on every movable card; phones (below `md`): stage chips + list, tap a card → **Move to…** with only the valid targets.
 - **Dependency:** `@dnd-kit/core` **6.3.1** (exact; with its own `@dnd-kit/accessibility` 3.1.1 and `@dnd-kit/utilities` 3.2.2).
 - **Tests:** api `board.test.js`, `board-columns.test.js` (every column of the sent SQL, the decision 44 fragments included), `shared-enums.test.js`; web `moves.test.js` (every action's route found in the API source, pages in `app/routes.jsx`, nothing the status machine forbids, the exact system-only list), `announcements.test.js`, `Board.test.jsx`, `BottomNav.test.jsx`.
 - **Skipped:** Board settings (A18); Undo after a move is sent; drag Applied → Shortlisted (the shortlist is automatic).
@@ -913,7 +914,7 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 
 **Status: Built.** Shell part Dec 2, 2026; remainder Stage A (DataTable cards) Dec 7, 2026, Stage B (Filters sheet) and Stage C (p15 fixes) Dec 8, 2026. No migration. The manual 360 / 390 / 768 px check (TC-215 to TC-222) is runnable now (migrations applied Dec 8, 2026).
 - **Shell part (web only):**
-  - Bottom tab bar below `md` (`layouts/BottomNav.jsx`): applicant Profile · Jobs · Applications · Documents; HR / admin Home · Screening · Reports. **Board is added by decision 58**; until then the tab is left out (no page yet). *(Built with 58, Dec 6, 2026: Home · Screening · Board · Reports.)*
+  - Bottom tab bar below `md` (`layouts/BottomNav.jsx`): applicant Profile · Jobs · Applications · Documents; HR / admin Home · Screening · Reports. **Board is added by decision 58**; until then the tab is left out (no page yet). *(Built with 58, Dec 6, 2026: Home · Screening · Board · Reports.)* *(Decision 71, Dec 12, 2026: **Home · Screening · Endorsements · Reports**; Endorsements (`/admin/endorsements`, Handshake icon) takes Board's slot and opens Endorsement Management on its Board view.)*
   - Active tab highlighted with `aria-current`; tabs at least 56px; safe-area inset; content column padded so nothing hides behind the bar. The drawer keeps every item.
   - A12: "Applications" and a new sidebar item **My Applications** link to `/applicant#my-applications`, which scrolls My Profile to the existing card; My Profile and My Applications are never active together (`isNavItemActive`).
   - ConfirmDialog (and DeclarationDialog through it) opens as a **bottom sheet below `sm`** (`lib/useMediaQuery.js`), same props.
@@ -1027,7 +1028,7 @@ New dependencies to approve: `pytesseract`, `Pillow`, `python-docx` (svc) · `@d
 | 55 Applicant emails, templates, log — **built** (core Dec 2, remainder Dec 6, 2026; HTML email and Retry not built, owner) | L | yes (#18 written) | — |
 | 56 Score sheet PDF/print — **built (Dec 6, 2026)** | M | no | 44, 45, 48, 54 |
 | 57 Reports builder + CSV export (A24) — **built (Dec 6, 2026)** | L | no (`saved_report` cut, A24) | 47, 51 |
-| 58 Application board — **built (Dec 6, 2026)** | L | no | 49, 53, 55 |
+| 58 Application board — **built (Dec 6, 2026)** (since decision 71: Board view of Endorsement Management) | L | no | 49, 53, 55 |
 | 59 Client accounts + client approval — **built (Dec 6, 2026)**, with the client page (A24's data-only cut lifted by the owner) | M | yes (15–16, not applied) | — |
 | 60 Full width — **Built (Dec 2, 2026)** | S | no | — |
 | 61 Mobile — **built** (shell Dec 2, 2026; table cards Dec 7, Filters sheet and p15 fixes Dec 8, 2026) | M | no | 60, 58, 47 |

@@ -14,9 +14,9 @@ vi.mock("@/lib/apiClient", async (importOriginal) => ({
 const { api, ApiError } = await import("@/lib/apiClient");
 const { routes } = await import("@/app/routes");
 
-function renderAt(path) {
+function renderAt(path, earlier = []) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const router = createMemoryRouter(routes, { initialEntries: [path] });
+  const router = createMemoryRouter(routes, { initialEntries: [...earlier, path], initialIndex: earlier.length });
   render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
@@ -100,7 +100,7 @@ describe("route guards", () => {
     expect(router.state.location.pathname).toBe("/client");
   });
 
-  for (const path of ["/admin", "/admin/users", "/admin/vacancies/v1", "/applicant", "/applicant/jobs", "/applicant/setup"]) {
+  for (const path of ["/admin", "/admin/users", "/admin/vacancies/v1", "/admin/board?vacancyId=v1", "/applicant", "/applicant/jobs", "/applicant/setup"]) {
     it(`sends a client away from ${path} to /client`, async () => {
       signedInAs({ role: "client", hasProfile: false, company: { companyId: "co-1", companyName: "Kabayan Mart" } });
       const router = renderAt(path);
@@ -122,6 +122,53 @@ describe("route guards", () => {
       });
     }
   }
+
+  describe("decision 71: /admin/board redirects to the Board view of Endorsement Management", () => {
+    const EMPTY_BOARD = { vacancy: null, vacancies: [], clients: [], cities: [], applicantCount: 0, columns: [] };
+    const staff = (role) => {
+      signedInAs({ role, hasProfile: false });
+      const account = { userId: "u1", email: "user@vera.test", fullName: null, accountStatus: "active", role, hasProfile: false };
+      api.get.mockImplementation(async (path) => (path === "/me" ? account : path.startsWith("/admin/board") ? EMPTY_BOARD : []));
+    };
+    const boardGets = () => api.get.mock.calls.map(([p]) => p).filter((p) => p.startsWith("/admin/board"));
+
+    it("HR: keeps every query param, with view=board first; the board asks the API for the same filters", async () => {
+      staff("hr");
+      const router = renderAt("/admin/board?vacancyId=v1&companyId=c1&cityCode=0301402000");
+      await waitFor(() => expect(router.state.location.pathname).toBe("/admin/endorsements"));
+      expect(router.state.location.search).toBe("?view=board&vacancyId=v1&companyId=c1&cityCode=0301402000");
+      expect(router.state.historyAction).toBe("REPLACE");
+      expect(await screen.findByRole("heading", { name: "Endorsement Management", level: 1 })).toBeInTheDocument();
+      expect(await screen.findByText("No published vacancy yet")).toBeInTheDocument();
+      expect(boardGets()).toEqual(["/admin/board?vacancyId=v1&companyId=c1&cityCode=0301402000"]);
+    });
+
+    it("admin: the bare address → ?view=board; an old view param is replaced by board", async () => {
+      staff("admin");
+      const router = renderAt("/admin/board");
+      await waitFor(() => expect(router.state.location.pathname).toBe("/admin/endorsements"));
+      expect(router.state.location.search).toBe("?view=board");
+      staff("admin");
+      const again = renderAt("/admin/board?view=outcomes&vacancyId=v1");
+      await waitFor(() => expect(again.state.location.search).toBe("?view=board&vacancyId=v1"));
+    });
+
+    it("Back after the redirect goes to the page before the old address (replace)", async () => {
+      staff("hr");
+      const router = renderAt("/admin/board?vacancyId=v1", ["/admin"]);
+      await waitFor(() => expect(router.state.location.pathname).toBe("/admin/endorsements"));
+      await router.navigate(-1);
+      await waitFor(() => expect(router.state.location.pathname).toBe("/admin"));
+      expect(router.state.location.search).toBe("");
+    });
+
+    it("an applicant is sent home by the role guard and nothing is asked of /admin", async () => {
+      signedInAs({ role: "applicant", hasProfile: true });
+      const router = renderAt("/admin/board?vacancyId=v1");
+      await waitFor(() => expect(router.state.location.pathname).toBe("/applicant"));
+      expect([...api.get.mock.calls, ...api.list.mock.calls].map(([p]) => p).filter((p) => p.startsWith("/admin"))).toEqual([]);
+    });
+  });
 
   it("shows the staff navigation inside the admin shell", async () => {
     signedInAs({ role: "hr", hasProfile: false, fullName: "Hannah Reyes" });

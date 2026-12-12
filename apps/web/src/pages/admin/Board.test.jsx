@@ -3,7 +3,9 @@
 // /advance request (Undo = nothing sent; a second move, a filter change or leaving the page sends it at once); a move
 // with consequences opens its existing dialog (Cancel sends nothing) or page; a refused move stays with its reason; a
 // 409 after the commit shows the server's message and refetches. Desktop drags with the keyboard sensor (dnd-kit);
-// phones use stage chips and "Move to…".
+// phones use stage chips and "Move to…". Decision 71: the board is the Board view of Endorsement Management (the default
+// view of /admin/endorsements), so it is rendered through that page; leaving the view (the Outcomes tab) sends a
+// waiting move like leaving the page.
 import { BOARD_COLUMNS, boardColumnOf, notifyMessageDefault } from "@vera/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -22,7 +24,7 @@ const { toast } = await import("sonner");
 const { ADMIN_NAV, navFor } = await import("@/layouts/navigation");
 const { REASONS } = await import("@/features/board/moves");
 const { noShowDescription } = await import("@/features/interviews/rules");
-const { default: Board } = await import("./Board");
+const { default: Endorsements } = await import("./Endorsements");
 
 const VACANCY_ID = "77777777-7777-4777-8777-777777777701";
 const KABAYAN = "66666666-6666-4666-8666-666666666601";
@@ -97,17 +99,17 @@ function LocationProbe() {
   return <span data-testid="location">{`${location.pathname}${location.search}`}</span>;
 }
 
-function renderBoard(path = "/admin/board") {
+function renderBoard(path = "/admin/endorsements?view=board") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[path]}>
         <Routes>
           <Route
-            path="/admin/board"
+            path="/admin/endorsements"
             element={
               <>
-                <Board />
+                <Endorsements />
                 <Link to="/admin/elsewhere">Leave the board</Link>
               </>
             }
@@ -157,12 +159,51 @@ afterEach(() => {
 // ---------------------------------------------------------------- page, navigation, states
 
 describe("Application board: page and states", () => {
-  it("is the nav item after Resume Screening for HR and admin, at /admin/board", () => {
+  it("decision 71: no nav item of its own; HR and admin reach it through Endorsement Management", () => {
     for (const role of ["hr", "admin"]) {
-      const labels = navFor(ADMIN_NAV, role).map((i) => i.label);
-      expect(labels[labels.indexOf("Resume Screening") + 1]).toBe("Application Board");
+      const nav = navFor(ADMIN_NAV, role);
+      expect(nav.map((i) => i.label)).not.toContain("Application Board");
+      expect(nav.some((i) => i.to.startsWith("/admin/board"))).toBe(false);
+      expect(nav.find((i) => i.label === "Endorsement Management").to).toBe("/admin/endorsements");
+      const labels = nav.map((i) => i.label);
+      expect(labels[labels.indexOf("Resume Screening") + 1]).toBe("Interview Assessment");
     }
-    expect(ADMIN_NAV.find((i) => i.label === "Application Board").to).toBe("/admin/board");
+  });
+
+  it("decision 71: the page heading is Endorsement Management with the views Board (selected) and Outcomes", async () => {
+    renderBoard();
+    expect(await screen.findByText("Ana Reyes")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Endorsement Management", level: 1 })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Application Board" })).not.toBeInTheDocument();
+    const tabs = within(screen.getByRole("tablist", { name: "Endorsement Management" })).getAllByRole("tab");
+    expect(tabs.map((t) => t.textContent)).toEqual(["Board", "Outcomes"]);
+    expect(screen.getByRole("tab", { name: "Board" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Outcomes" })).toHaveAttribute("aria-selected", "false");
+    // the board view never asks for the Outcomes list
+    expect(api.get.mock.calls.map(([p]) => p).filter((p) => p.startsWith("/admin/endorsements"))).toEqual([]);
+  });
+
+  it.each(["/admin/endorsements", "/admin/endorsements?view=nonsense"])("decision 71: %s opens the board (the default view)", async (path) => {
+    renderBoard(path);
+    expect(await screen.findByText("Ana Reyes")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Board" })).toHaveAttribute("aria-selected", "true");
+    expect(boardCalls()[0][0]).toBe("/admin/board");
+  });
+
+  it("decision 71: the Outcomes tab shows the list (view=outcomes in the address) without loading the board", async () => {
+    api.get.mockImplementation(async (path) => {
+      if (path.startsWith("/admin/board")) return board;
+      if (path === "/admin/endorsements") return [{ vacancyId: VACANCY_ID, jobTitle: "Cashier", companyName: "Kabayan Mart", status: "endorsing", slotsNeeded: 3, endorsementCount: 4, endorsed: 1, hired: 0 }];
+      return null;
+    });
+    const user = userEvent.setup();
+    renderBoard();
+    await screen.findByText("Ana Reyes");
+    await user.click(screen.getByRole("tab", { name: "Outcomes" }));
+    expect(await screen.findByRole("link", { name: "Endorsements for Cashier at Kabayan Mart" })).toHaveAttribute("href", `/admin/endorsements/${VACANCY_ID}`);
+    expect(screen.getByTestId("location")).toHaveTextContent(/^\/admin\/endorsements\?view=outcomes$/);
+    expect(screen.queryByText("Ana Reyes")).not.toBeInTheDocument();
+    expect(boardCalls()).toHaveLength(1); // only the first load, before the switch
   });
 
   it("shows the stages, cards, badges and 'N applicants · M slots'; Closed is collapsed", async () => {
@@ -206,7 +247,8 @@ describe("Application board: page and states", () => {
     renderBoard();
     await screen.findByText("Ana Reyes");
     await user.selectOptions(screen.getByLabelText("Client"), CLAYGO);
-    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent(`/admin/board?companyId=${CLAYGO}`));
+    // decision 71: the board's own address keeps view=board
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent(`/admin/endorsements?view=board&companyId=${CLAYGO}`));
     await user.selectOptions(screen.getByLabelText("City / Municipality"), "0301402000");
     await waitFor(() => expect(boardCalls().at(-1)[0]).toBe(`/admin/board?companyId=${CLAYGO}&cityCode=0301402000`));
   });
@@ -278,6 +320,21 @@ describe("simple moves: 6 s Undo, then the existing /advance", () => {
     expect(api.post).toHaveBeenCalledWith("/admin/endorsement-items/item-ana/advance", { to: "for_training" });
     await act(() => vi.advanceTimersByTimeAsync(10_000));
     expect(api.post).toHaveBeenCalledTimes(1); // never twice
+  });
+
+  it("decision 71: switching to the Outcomes tab sends it at once, never twice", async () => {
+    api.get.mockImplementation(async (path) => (path.startsWith("/admin/board") ? board : []));
+    renderBoard();
+    await screen.findByText("Ana Reyes");
+    fakeTimers();
+    moveNow("Ana Reyes", "For training · Proceed");
+    expect(api.post).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("tab", { name: "Outcomes" }));
+    expect(screen.getByTestId("location")).toHaveTextContent(/^\/admin\/endorsements\?view=outcomes$/);
+    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(api.post).toHaveBeenCalledWith("/admin/endorsement-items/item-ana/advance", { to: "for_training" });
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(api.post).toHaveBeenCalledTimes(1);
   });
 
   it("unmounting the page sends it too", async () => {

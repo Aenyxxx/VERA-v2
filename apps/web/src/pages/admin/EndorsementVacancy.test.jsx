@@ -65,8 +65,11 @@ beforeEach(() => {
 
 describe("Endorsement Management list", () => {
   it("shows each vacancy with its endorsed and deployed counts (decision 39-3: no to-endorse count)", async () => {
-    renderAt("/admin/endorsements");
+    // decision 71: the list is the Outcomes view (the mock throws on any other path, so the board is not loaded)
+    renderAt("/admin/endorsements?view=outcomes");
     const card = await screen.findByRole("link", { name: "Endorsements for Cashier at Kabayan Mart" });
+    expect(screen.getByRole("tab", { name: "Outcomes" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Board" })).toHaveAttribute("aria-selected", "false");
     expect(card).toHaveAttribute("href", `/admin/endorsements/${V}`);
     expect(within(card).queryByText("To endorse")).not.toBeInTheDocument();
     expect(within(card).getAllByRole("term").map((t) => t.textContent)).toEqual(["Endorsed", "Deployed"]);
@@ -103,6 +106,28 @@ describe("Endorsement vacancy page (decision 39-3: Outcomes only)", () => {
     expect(screen.queryByRole("tab")).not.toBeInTheDocument();
   });
 
+  it("decision 71: View on the board opens this vacancy on the Board view; Back returns to the Outcomes view", async () => {
+    renderAt(`/admin/endorsements/${V}`);
+    await screen.findByRole("heading", { name: "Cashier", level: 1 });
+    expect(screen.getByRole("link", { name: "View on the board" })).toHaveAttribute("href", `/admin/endorsements?view=board&vacancyId=${V}`);
+    expect(screen.getByRole("link", { name: "Endorsement Management" })).toHaveAttribute("href", "/admin/endorsements?view=outcomes");
+  });
+
+  it("decision 71: Back opens the Outcomes list (not the board)", async () => {
+    const user = userEvent.setup();
+    renderAt(`/admin/endorsements/${V}`);
+    await screen.findByRole("heading", { name: "Cashier", level: 1 });
+    await user.click(screen.getByRole("link", { name: "Endorsement Management" }));
+    expect(await screen.findByRole("link", { name: "Endorsements for Cashier at Kabayan Mart" })).toBeInTheDocument();
+    expect(api.get.mock.calls.map(([p]) => p).filter((p) => p.startsWith("/admin/board"))).toEqual([]);
+  });
+
+  it("decision 71: no board link on an archived vacancy (the board lists published vacancies only)", async () => {
+    view.vacancy.status = "archived";
+    renderAt(`/admin/endorsements/${V}`);
+    await screen.findByRole("heading", { name: "Cashier", level: 1 });
+    expect(screen.queryByRole("link", { name: "View on the board" })).not.toBeInTheDocument();
+  });
 });
 
 describe("Outcomes tab (FR-END-07/08/09; decision 37C)", () => {

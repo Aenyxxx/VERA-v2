@@ -163,7 +163,7 @@ Images are in `docs/design/pages/`. Phase 0 reviewed only **01, 02, 15, 33**; ea
 | `/admin/screening/:vacancyId(/:applicationId)` | `pages/admin/ScreeningVacancy.jsx` (+ `features/screening/ReviewSheet.jsx`, `features/interviews/ScheduleInterviewDialog.jsx`) | 15, 16, 17, 18 |
 | `/admin/interviews(/:vacancyId)` | `pages/admin/Interviews.jsx` | 19 |
 | `/admin/interviews/:vacancyId/:applicationId` | `pages/admin/InterviewEvaluation.jsx` | 20 |
-| `/admin/endorsements` | `pages/admin/Endorsements.jsx` | 21 |
+| `/admin/endorsements` | `pages/admin/Endorsements.jsx` (decision 71: tabs Board, the default, and Outcomes, the vacancy list) | 21 |
 | `/admin/endorsements/:vacancyId` | `pages/admin/EndorsementVacancy.jsx` (+ `features/endorsements/*`) | 22 |
 | `/admin/endorsements/:vacancyId/print/:endorsementId` | `pages/admin/EndorsementPrint.jsx` | — (print page, no shell) |
 | `/admin/talent-pool` | `pages/admin/TalentPool.jsx` | 23, 24 (25–30: **skip**) |
@@ -184,7 +184,7 @@ Images are in `docs/design/pages/`. Phase 0 reviewed only **01, 02, 15, 33**; ea
 | *v2:* `/admin/vacancies/new` step 1 | `features/vacancies/NewVacancyStart.jsx` (decision 51) | panel p14 |
 | *v2:* `/admin/interviews/:vacancyId/:applicationId/score-sheet` | `pages/admin/ScoreSheet.jsx` + `features/score-sheet/` (decision 56; no admin layout, like the printable endorsement) | panel p11 |
 | *v2:* `/admin/interviews/competency-profile` | `pages/admin/CompetencyProfile.jsx` + `features/competency-profile/` (decision 54; the **Competency profile** button on Interview Assessment) | panel p10 |
-| *v2:* `/admin/board` | `pages/admin/Board.jsx` + `features/board/` (decision 58: moves, delayed commit, BoardCard, BoardColumn, MoveToSheet, announcements, keyboard) | panel p13; phones p15 |
+| *v2:* `/admin/board` | `pages/admin/Board.jsx` + `features/board/` (decision 58: moves, delayed commit, BoardCard, BoardColumn, MoveToSheet, announcements, keyboard) *(since decision 71: Board view of Endorsement Management: `features/board/BoardView.jsx` inside `pages/admin/Endorsements.jsx` (tabs Board · Outcomes, no heading of its own); `/admin/board` is `routes/BoardRedirect.jsx`)* | panel p13; phones p15 |
 | *v2:* `/client` | `pages/client/ApproveVacancies.jsx` + `features/client-vacancies/` (decision 59: VacancyList, VacancyDetailPanel, the comment schemas) in `layouts/ClientLayout.jsx` (one sidebar item, no bottom bar) | `docs/design/v2/client-approve-vacancies.pdf` |
 | *v2:* `/client/notifications` | `pages/Notifications.jsx` (shared; decision 59 notices link to their vacancy) | — |
 | *v2:* `/admin/users` | `pages/admin/Users.jsx` (decision 59: one heading, tabs for the admin) + `features/users/StaffAccountsTab.jsx`, `ClientAccountsTab.jsx`, `CreateClientDialog.jsx` | — (decision 19 page + the tab) |
@@ -289,7 +289,7 @@ Built Dec 2, 2026 (V2_PANEL_CHANGES decision 60). Replaces the 1440px content ru
    - cell truncation (`max-w-56`) and tooltips.
 9. **Setup** (`pages/applicant/Setup.jsx`) keeps its `max-w-4xl` for now. Decisions 42, 43 (capture check), 46 and 48 rebuild Setup and the profile form, and they apply rules 1–7 there. *(Done Dec 5, 2026, audit L1, `1d61cd8`: Setup has no width cap any more, like My Profile.)*
 10. **Phones (decision 61, shell part):**
-    - Below `md` a bottom tab bar (`layouts/BottomNav.jsx`) is fixed to the screen: applicant Profile · Jobs · Applications · Documents; staff Home · Screening · Board · Reports (Board added by decision 58).
+    - Below `md` a bottom tab bar (`layouts/BottomNav.jsx`) is fixed to the screen: applicant Profile · Jobs · Applications · Documents; staff Home · Screening · Board · Reports (Board added by decision 58). *(Decision 71: staff **Home · Screening · Endorsements · Reports**; Endorsements, Handshake icon, takes Board's slot.)*
     - The bar has 56px tabs, a blue active tab with a top indicator and `aria-current`, and the safe-area inset. The content column gets `pb-[calc(4rem+env(safe-area-inset-bottom))]` (none from `md`). The drawer still lists everything.
     - Below `sm`, confirmations (ConfirmDialog, DeclarationDialog) open as bottom sheets.
     - Every dialog and sheet uses `max-h-[calc(100dvh-2rem)]` with inner scrolling, never `vh`.

@@ -15,7 +15,7 @@ vi.mock("@/hooks/useAuth", () => ({ useAuth: () => auth }));
 
 const { api } = await import("@/lib/apiClient");
 const { AppShell } = await import("./AppShell");
-const { APPLICANT_BOTTOM_NAV, APPLICANT_NAV } = await import("./navigation");
+const { ADMIN_NAV, APPLICANT_BOTTOM_NAV, APPLICANT_NAV, STAFF_BOTTOM_NAV } = await import("./navigation");
 
 function renderShell(props = { items: [] }, path = "/") {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -23,6 +23,7 @@ function renderShell(props = { items: [] }, path = "/") {
     [
       { path: "/", element: <AppShell {...props} />, children: [{ index: true, element: <p>Page content</p> }] },
       { path: "/applicant", element: <AppShell {...props} />, children: [{ index: true, element: <p>Page content</p> }] },
+      { path: "/admin/endorsements", element: <AppShell {...props} />, children: [{ index: true, element: <p>Page content</p> }] },
     ],
     { initialEntries: [path] },
   );
@@ -70,6 +71,17 @@ describe("decision 61: phone bottom bar in the shell", () => {
     const column = screen.getByRole("main").parentElement;
     expect(column).toHaveClass("pb-[calc(4rem+env(safe-area-inset-bottom))]", "md:pb-0");
     expect(within(column).getByRole("contentinfo")).toBeInTheDocument(); // the footer sits inside the padded column
+  });
+
+  it("decision 71: staff shell on the board view: no Application Board item; Endorsement Management and the Endorsements tab are current", () => {
+    renderShell({ items: ADMIN_NAV, bottomItems: STAFF_BOTTOM_NAV }, "/admin/endorsements?view=board");
+    const bar = screen.getByRole("navigation", { name: "Quick navigation" });
+    expect(within(bar).getAllByRole("link").map((a) => a.textContent)).toEqual(["Home", "Screening", "Endorsements", "Reports"]);
+    expect(within(bar).getByRole("link", { name: "Endorsements" })).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("link", { name: /Application Board/ })).not.toBeInTheDocument();
+    const sidebarItem = screen.getAllByRole("link", { name: /Endorsement Management/ });
+    expect(sidebarItem.length).toBeGreaterThan(0);
+    for (const link of sidebarItem) expect(link).toHaveAttribute("aria-current", "page");
   });
 
   it("without bottom items: no bar and no extra bottom padding", () => {

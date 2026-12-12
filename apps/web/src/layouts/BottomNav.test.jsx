@@ -31,19 +31,29 @@ describe("BottomNav (decision 61)", () => {
     expect(current(nav)).toEqual(["Jobs"]);
   });
 
-  it("staff: Home · Screening · Board · Reports (decision 58, p15); a sub-page keeps its tab active", () => {
+  it("staff: Home · Screening · Endorsements · Reports (decision 71 replaces 58's Board tab); a sub-page keeps its tab active", () => {
     const nav = renderAt("/admin/screening/v1/a1", STAFF_BOTTOM_NAV);
     expect(linkInfo(nav)).toEqual([
       ["Home", "/admin"],
       ["Screening", "/admin/screening"],
-      ["Board", "/admin/board"],
+      ["Endorsements", "/admin/endorsements"],
       ["Reports", "/admin/reports"],
     ]);
     expect(current(nav)).toEqual(["Screening"]);
   });
 
-  it("on /admin/board only Board is active", () => {
-    expect(current(renderAt("/admin/board?vacancyId=v1", STAFF_BOTTOM_NAV))).toEqual(["Board"]);
+  it.each(["/admin/endorsements?view=board&vacancyId=v1", "/admin/endorsements?view=outcomes", "/admin/endorsements/v1"])(
+    "decision 71: on %s only Endorsements is active",
+    (path) => {
+      expect(current(renderAt(path, STAFF_BOTTOM_NAV))).toEqual(["Endorsements"]);
+    },
+  );
+
+  it("decision 71: no sidebar item or tab points at the old board address; the header context is Endorsement Management", () => {
+    for (const role of ["hr", "admin"]) expect(navFor(ADMIN_NAV, role).some((i) => i.to.startsWith("/admin/board"))).toBe(false);
+    expect(STAFF_BOTTOM_NAV.some((i) => i.to.startsWith("/admin/board"))).toBe(false);
+    expect(pageContextFor("/admin/endorsements", ADMIN_NAV)).toBe("Endorsement Management");
+    expect(pageContextFor("/admin/endorsements/v1", ADMIN_NAV)).toBe("Endorsement Management");
   });
 
   it("Home is exact: /admin/reports marks only Reports", () => {

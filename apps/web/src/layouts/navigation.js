@@ -1,5 +1,7 @@
 // Sidebar destinations (UI_GUIDELINES §5). Competencies stay deferred (ROADMAP §6). User Management is back (Phase 4,
-// decision 19); since decision 59 HR sees it too (Client accounts tab; the Staff accounts tab stays admin only). Application Board (v2 decision 58, A13) follows Resume Screening, as in mockup p13. Skills Bank (v2 decision 50, A13), then Recruitment Reports (decision 34; real data
+// decision 19); since decision 59 HR sees it too (Client accounts tab; the Staff accounts tab stays admin only). The
+// Application Board (v2 decision 58) has no item since decision 71: it is the Board view of Endorsement Management.
+// Skills Bank (v2 decision 50, A13), then Recruitment Reports (decision 34; real data
 // since decision 57), then System Settings (v2 decision 51, p8; HR and admin, A14), always the last item.
 import {
   BarChart3,
@@ -10,7 +12,6 @@ import {
   FileText,
   Handshake,
   House,
-  Kanban,
   LayoutDashboard,
   Library,
   ListChecks,
@@ -27,9 +28,8 @@ export const ADMIN_NAV = [
   { label: "Job Vacancies", to: "/admin/vacancies", icon: BriefcaseBusiness },
   { label: "Applicant Management", to: "/admin/applicants", icon: Users },
   { label: "Resume Screening", to: "/admin/screening", icon: FileSearch },
-  { label: "Application Board", to: "/admin/board", icon: Kanban }, // decision 58 (A13; HR and admin)
   { label: "Interview Assessment", to: "/admin/interviews", icon: ClipboardCheck },
-  { label: "Endorsement Management", to: "/admin/endorsements", icon: Handshake },
+  { label: "Endorsement Management", to: "/admin/endorsements", icon: Handshake }, // decision 71: Board · Outcomes
   { label: "Applicant Pool", to: "/admin/talent-pool", icon: UsersRound },
   { label: "User Management", to: "/admin/users", icon: UserCog }, // decision 59: HR and admin (tabs inside)
   { label: "Skills Bank", to: "/admin/skills", icon: Library }, // decision 50 Part A (A13; HR and admin, A14)
@@ -52,8 +52,8 @@ export const APPLICANT_NAV = [
   { label: "My Documents", to: "/applicant/documents", icon: FileText },
 ];
 
-// Decision 61 (mockup p15): the phone bottom tab bar, below md. The drawer keeps every item. Staff "Board" comes from
-// decision 58 (the Application Board, p15).
+// Decision 61 (mockup p15): the phone bottom tab bar, below md. The drawer keeps every item. Staff "Endorsements"
+// (decision 71) replaces decision 58's "Board" tab in the same slot: Endorsement Management opens on its Board view.
 export const APPLICANT_BOTTOM_NAV = [
   { label: "Profile", to: "/applicant", icon: UserRound, end: true },
   { label: "Jobs", to: "/applicant/jobs", icon: BriefcaseBusiness },
@@ -68,7 +68,7 @@ export const CLIENT_NAV = [{ label: "Job Vacancies", to: "/client", icon: Briefc
 export const STAFF_BOTTOM_NAV = [
   { label: "Home", to: "/admin", icon: House, end: true },
   { label: "Screening", to: "/admin/screening", icon: FileSearch },
-  { label: "Board", to: "/admin/board", icon: Kanban },
+  { label: "Endorsements", to: "/admin/endorsements", icon: Handshake },
   { label: "Reports", to: "/admin/reports", icon: BarChart3 },
 ];
 

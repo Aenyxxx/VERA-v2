@@ -19,7 +19,6 @@ import Setup from "@/pages/applicant/Setup";
 import Applicants from "@/pages/admin/Applicants";
 import Companies from "@/pages/admin/Companies";
 import CompetencyProfile from "@/pages/admin/CompetencyProfile";
-import Board from "@/pages/admin/Board";
 import AdminDashboard from "@/pages/admin/Dashboard";
 import EndorsementPrint from "@/pages/admin/EndorsementPrint";
 import Endorsements from "@/pages/admin/Endorsements";
@@ -44,6 +43,7 @@ import ApproveVacancies from "@/pages/client/ApproveVacancies";
 import ComingSoon from "@/pages/ComingSoon";
 import NotFound from "@/pages/NotFound";
 import Notifications from "@/pages/Notifications";
+import { BoardRedirect } from "@/routes/BoardRedirect";
 import { RedirectIfSignedIn } from "@/routes/RedirectIfSignedIn";
 import { RequireAuth } from "@/routes/RequireAuth";
 import { RequireNoProfile, RequireProfile } from "@/routes/RequireProfile";
@@ -112,7 +112,9 @@ export const routes = [
               { path: "/admin/screening/:vacancyId", element: <ScreeningVacancy /> },
               { path: "/admin/screening/:vacancyId/:applicationId", element: <ScreeningVacancy /> },
               { path: "/admin/screening/:vacancyId/:applicationId/history", element: <ResumeHistory /> }, // decision 44 (p6)
-              { path: "/admin/board", element: <Board /> }, // decision 58 (p13 / p15): Application board, HR and admin
+              // decision 71: the Application board (58) is the Board view of Endorsement Management; the old address
+              // redirects there with its query string (replace)
+              { path: "/admin/board", element: <BoardRedirect /> },
               // decision 53: the Schedule interview page (schedule / edit time / approve a reschedule)
               { path: "/admin/screening/:vacancyId/:applicationId/schedule", element: <ScheduleInterview mode="schedule" /> },
               { path: "/admin/interviews", element: <Interviews /> },
@@ -123,7 +125,7 @@ export const routes = [
               { path: "/admin/interviews/:vacancyId/:applicationId", element: <InterviewEvaluation /> },
               { path: "/admin/interviews/:vacancyId/:interviewId/edit", element: <ScheduleInterview mode="edit" /> },
               { path: "/admin/interviews/:vacancyId/:interviewId/approve", element: <ScheduleInterview mode="approve" /> },
-              { path: "/admin/endorsements", element: <Endorsements /> },
+              { path: "/admin/endorsements", element: <Endorsements /> }, // decision 71: ?view=board (default) | outcomes
               { path: "/admin/endorsements/:vacancyId", element: <EndorsementVacancy /> },
               { path: "/admin/talent-pool", element: <TalentPool /> },
               // decision 50 Part A: Skills Bank (HR and admin); :id opens the skill panel ("new" = add a skill)
