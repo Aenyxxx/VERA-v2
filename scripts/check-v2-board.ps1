@@ -256,11 +256,14 @@ function Eval-Body([string]$AppId, $Ratings) {
 # BOARD_COLUMNS in packages/shared/src/board.js, in stage order (Closed last).
 $ColumnIds = "applied,shortlisted,interview,evaluated,endorsed,training,requirements,orientation,deployed,closed"
 # The card fields (board.service.js toCard, photoPath -> photoUrl) and its badges; nothing else may be on a card.
-$CardKeys  = @("applicationId", "applicantName", "photoUrl", "applicantType", "appliedAt", "status", "matchingScore", "finalScore", "nextStep", "interview", "itemId", "badges")
+# Decision 74 (Applicant Management moved onto the board; staff only): applicantId, email, lastUpdate, accountStatus,
+# deactivationReason (HR's, null while active) and currentApplication ({ status, jobTitle } or null).
+$CardKeys  = @("applicationId", "applicantId", "applicantName", "email", "photoUrl", "applicantType", "appliedAt", "lastUpdate", "accountStatus", "deactivationReason", "currentApplication", "status", "matchingScore", "finalScore", "nextStep", "interview", "itemId", "badges")
 $BadgeKeys = @("belowThreshold", "prescreenFailed", "newResumeToVerify", "changedAfterInterview", "docsVerified", "docsRequested", "inviteSent", "awaitingClient")
-# Never on a card (decision 58): contact data, the address or city, reasons, remarks. The client is in the board's
-# vacancy header (HR may see it), never on a card.
-$CardBanned = '(?i)email|contact|phone|address|city|barangay|zip|reason|remark|company'
+# Never on a card (decision 58): phone or contact number, the address or city, status reasons, remarks. The client is in
+# the board's vacancy header (HR may see it), never on a card. Decision 74: the email and HR's deactivationReason are
+# allowed (checked by exact key list above), so the ban is on statusReason, not on every "reason".
+$CardBanned = '(?i)contact|phone|address|city|barangay|zip|statusreason|remark|company'
 # A city / municipality that is not the test applicant's (PSGC: Bulacan, Bulacan).
 $OtherCityCode = "0301405000"
 
@@ -289,7 +292,7 @@ function Check-CardFields([string]$Label, $Card) {
   $k = Same-Keys $Card.badges $BadgeKeys
   Check "$Label card: the 8 board badges" $k.Ok "badges: $($k.Got)"
   $bad = @(Get-Keys $Card | Where-Object { $_ -match $CardBanned } | Sort-Object -Unique)
-  Check "$Label card: no contact, address, city, reason, remark or company field" ($bad.Count -eq 0) "keys: $($bad -join ', ')"
+  Check "$Label card: no contact, address, city, status reason, remark or company field" ($bad.Count -eq 0) "keys: $($bad -join ', ')"
 }
 
 function Sheet([string]$AppId) { return (Req Get "/api/admin/applications/$AppId" $hrTok).Json.data }

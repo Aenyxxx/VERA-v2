@@ -56,6 +56,27 @@ describe("BottomNav (decision 61)", () => {
     expect(pageContextFor("/admin/endorsements/v1", ADMIN_NAV)).toBe("Endorsement Management");
   });
 
+  it("decision 74: no Applicant Management item; the staff sidebar has 11 items in order", () => {
+    for (const role of ["hr", "admin"]) {
+      const nav = navFor(ADMIN_NAV, role);
+      expect(nav.some((i) => i.label === "Applicant Management" || i.to.startsWith("/admin/applicants"))).toBe(false);
+      expect(nav.map((i) => i.label)).toEqual([
+        "Dashboard",
+        "Company List",
+        "Job Vacancies",
+        "Resume Screening",
+        "Interview Assessment",
+        "Endorsement Management",
+        "Applicant Pool",
+        "User Management",
+        "Skills Bank",
+        "Recruitment Reports",
+        "System Settings",
+      ]);
+    }
+    expect(STAFF_BOTTOM_NAV.some((i) => i.to.startsWith("/admin/applicants"))).toBe(false);
+  });
+
   it("Home is exact: /admin/reports marks only Reports", () => {
     const nav = renderAt("/admin/reports", STAFF_BOTTOM_NAV);
     expect(current(nav)).toEqual(["Reports"]);

@@ -13,7 +13,8 @@ import { useApplicantReapply, useGrantEarlyReapply } from "./api";
 const day = new Intl.DateTimeFormat("en-PH", { month: "short", day: "numeric", year: "numeric", timeZone: "Asia/Manila" });
 
 /**
- * Decision 52: "Allow early reapply" (Applicant Management and Applicant Pool rows; HR and admin). Lists the clients
+ * Decision 52: "Allow early reapply" (Applicant Pool rows; decision 74: the board's card menu and Not applied list, which
+ * replaced Applicant Management; HR and admin). Lists the clients
  * the applicant applied to before, with the date the client's rule lets them apply again (RANK-06) and whether the
  * rule allows an early reapply. HR picks an allowed client without a waiting exception, writes the reason (5–500) and
  * confirms. One use: the applicant's next application to that client uses it. The applicant is not told (rule 4).

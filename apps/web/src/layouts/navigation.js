@@ -1,6 +1,7 @@
 // Sidebar destinations (UI_GUIDELINES §5). Competencies stay deferred (ROADMAP §6). User Management is back (Phase 4,
 // decision 19); since decision 59 HR sees it too (Client accounts tab; the Staff accounts tab stays admin only). The
 // Application Board (v2 decision 58) has no item since decision 71: it is the Board view of Endorsement Management.
+// Applicant Management has no item since decision 74: its features moved onto that board (11 items).
 // Skills Bank (v2 decision 50, A13), then Recruitment Reports (decision 34; real data
 // since decision 57), then System Settings (v2 decision 51, p8; HR and admin, A14), always the last item.
 import {
@@ -18,7 +19,6 @@ import {
   Settings,
   UserCog,
   UserRound,
-  Users,
   UsersRound,
 } from "lucide-react";
 
@@ -26,7 +26,6 @@ export const ADMIN_NAV = [
   { label: "Dashboard", to: "/admin", icon: LayoutDashboard, end: true },
   { label: "Company List", to: "/admin/companies", icon: Building2 },
   { label: "Job Vacancies", to: "/admin/vacancies", icon: BriefcaseBusiness },
-  { label: "Applicant Management", to: "/admin/applicants", icon: Users },
   { label: "Resume Screening", to: "/admin/screening", icon: FileSearch },
   { label: "Interview Assessment", to: "/admin/interviews", icon: ClipboardCheck },
   { label: "Endorsement Management", to: "/admin/endorsements", icon: Handshake }, // decision 71: Board · Outcomes

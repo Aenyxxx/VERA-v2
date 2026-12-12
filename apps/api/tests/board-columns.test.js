@@ -28,6 +28,9 @@ const ALIASES = {
   i: "endorsement_item",
   dv: "applicant_data_version", // decision 44 fragments
   nr: "resume",
+  u: "user_account", // decision 74: email, account status, HR's reason
+  ca: "application", // decision 74: the applicant's current application (any vacancy)
+  cv: "job_vacancy",
 };
 
 /** The SQL each repository function sends (a fake db records it). */
@@ -63,6 +66,17 @@ describe("every column the board SQL names exists in the migrations", () => {
         "s.attempt_number",
         "s.confirm_due_at",
         "i.outcome",
+        // decision 74
+        "a.applicant_id",
+        "a.updated_at",
+        "p.user_account_id",
+        "u.user_account_id",
+        "u.email",
+        "u.account_status",
+        "u.deactivation_reason",
+        "ca.applicant_id",
+        "ca.updated_at",
+        "cv.job_title",
       ]),
     );
     // the decision 44 fragments are only in the sent text

@@ -1,4 +1,5 @@
-// SQL for Applicant Management (S18, PRD FR-ADM-02). HR only: may show the company.
+// SQL for Applicant Management (S18, PRD FR-ADM-02; decision 74: the page is gone, the list feeds the board's "Not
+// applied to a job" list and its "Other jobs" search, and check-s18 / check-p3). HR only: may show the company.
 // Current application = the ongoing or hired one (unique by application_one_ongoing_per_applicant), else the latest
 // by updated_at. Any $n used twice in one statement carries the same explicit cast. Decision 39-4: the account
 // status (+ HR's reason) per row and the queries of the account deactivation; functions that write take the
@@ -6,6 +7,7 @@
 import {
   APPLICATION_OUTCOME,
   BLOCKS_APPLYING_STATUSES,
+  BOARD_VACANCY_STATUSES,
   ENDORSEMENT_OUTCOME,
   INTERVIEW_STATUS as I,
 } from "@vera/shared";
@@ -17,15 +19,19 @@ import { freePoolEntry } from "../../domain/pool.js";
 const escapeLike = (text) => text.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 
 // $1 search pattern · $2 BLOCKS_APPLYING_STATUSES · $3 status set of the chosen tile (or null) · $4 applicant-pool filter
-// · $5 skill (decision 50 Part B: the skill is in the applicant's applicant_skill, or null)
+// · $5 skill (decision 50 Part B: the skill is in the applicant's applicant_skill, or null) · $6 the vacancy statuses
+// the board lists (BOARD_VACANCY_STATUSES) · $7 "Not applied to a job" (decision 74: no application on such a vacancy).
+// Decision 74: among finished applications the current one is on a listed vacancy first, so its vacancyId opens the
+// board whenever the applicant has a card there (the ongoing / hired first rule, and so every tile filter, is unchanged).
 const FROM_WHERE = `
   with cur as (
     select distinct on (a.applicant_id)
-           a.applicant_id, a.application_id, a.status, a.updated_at, v.job_title, c.company_name
+           a.applicant_id, a.application_id, a.status, a.updated_at, a.job_vacancy_id, v.status as vacancy_status,
+           v.job_title, c.company_name
       from public.application a
       join public.job_vacancy v on v.job_vacancy_id = a.job_vacancy_id
       join public.company c on c.company_id = v.company_id
-     order by a.applicant_id, (a.status = any($2::public.application_status[])) desc, a.updated_at desc, a.application_id desc
+     order by a.applicant_id, (a.status = any($2::public.application_status[])) desc, (v.status = any($6::public.vacancy_status[])) desc, a.updated_at desc, a.application_id desc
   )
   select %COLUMNS%
     from public.applicant p
@@ -36,27 +42,32 @@ const FROM_WHERE = `
      and (not $4::boolean or exists (select 1 from public.talent_pool tp
                                       where tp.applicant_id = p.applicant_id and ${freePoolEntry("tp", "$2")}))
      and ($5::uuid is null or exists (select 1 from public.applicant_skill x
-                                        where x.applicant_id = p.applicant_id and x.skill_id = $5::uuid))`;
+                                        where x.applicant_id = p.applicant_id and x.skill_id = $5::uuid))
+     and (not $7::boolean or not exists (select 1 from public.application n
+                                           join public.job_vacancy nv on nv.job_vacancy_id = n.job_vacancy_id
+                                          where n.applicant_id = p.applicant_id
+                                            and nv.status = any($6::public.vacancy_status[])))`;
 
 const COLUMNS = `p.applicant_id as "applicantId",
          trim(concat_ws(' ', p.first_name, p.middle_name, p.last_name, p.suffix)) as "applicantName",
          p.photo_path as "photoPath", -- decision 48: signed into photoUrl by the service, never returned
          u.email, cur.application_id as "applicationId", cur.status, cur.job_title as "jobTitle",
+         cur.job_vacancy_id as "vacancyId", cur.vacancy_status as "vacancyStatus", -- decision 74: Other jobs → the board
          cur.company_name as "companyName", coalesce(cur.updated_at, p.updated_at) as "lastUpdate",
          u.account_status as "accountStatus", u.deactivation_reason as "deactivationReason"`; // reason: null while active
 
 /**
  * One page of applicants with their current application, and the total.
- * @param {{ search: string, statuses: string[]|null, poolOnly: boolean, skillId?: string|null, page: number,
- *           pageSize: number }} query
+ * @param {{ search: string, statuses: string[]|null, poolOnly: boolean, skillId?: string|null, notApplied?: boolean,
+ *           page: number, pageSize: number }} query
  */
-export async function listApplicants({ search, statuses, poolOnly, skillId = null, page, pageSize }, db = pool) {
-  const filters = [`%${escapeLike(search)}%`, BLOCKS_APPLYING_STATUSES, statuses, poolOnly, skillId];
+export async function listApplicants({ search, statuses, poolOnly, skillId = null, notApplied = false, page, pageSize }, db = pool) {
+  const filters = [`%${escapeLike(search)}%`, BLOCKS_APPLYING_STATUSES, statuses, poolOnly, skillId, BOARD_VACANCY_STATUSES, notApplied];
   const [{ rows }, { rows: totals }] = await Promise.all([
     db.query(
       `${FROM_WHERE.replace("%COLUMNS%", COLUMNS)}
         order by "lastUpdate" desc, p.applicant_id
-        limit $6 offset $7`,
+        limit $8 offset $9`,
       [...filters, pageSize, (page - 1) * pageSize],
     ),
     db.query(FROM_WHERE.replace("%COLUMNS%", "count(*)::int as total"), filters),

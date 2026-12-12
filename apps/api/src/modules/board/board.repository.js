@@ -1,7 +1,7 @@
 // SQL for the Application board (decision 58; HR side, read-only). Two queries: the vacancies the board can show, and
 // every application of one vacancy with what its card needs. Only constants from @vera/shared are written into the text;
 // every value is a $n parameter (rule 9).
-import { APPLICATION_STATUS, ENDORSEMENT_OUTCOME, REQUEST_STATUS } from "@vera/shared";
+import { APPLICATION_STATUS, BLOCKS_APPLYING_STATUSES, ENDORSEMENT_OUTCOME, REQUEST_STATUS } from "@vera/shared";
 
 import { pool } from "../../db/pool.js";
 import { LIVE_INTERVIEW_STATUSES } from "../../domain/interview.js";
@@ -29,16 +29,21 @@ export async function listBoardVacancies(statuses, db = pool) {
 }
 
 /**
- * Every application of one vacancy with its card fields: name and photo path (never email, phone, address or reasons),
+ * Every application of one vacancy with its card fields: name and photo path (never phone, address or status reasons),
  * scores, the document summary (as Resume Screening), the open interview attempt, the endorsement item, and the
- * decision 44 flags. Ordered by matching score (highest first), then applied time and id.
+ * decision 44 flags. Decision 74 (Applicant Management moved onto the board; staff only): the applicant's email, the
+ * account status with HR's deactivation reason, the application's last update, and the applicant's current application
+ * (the ongoing or Deployed one, on any vacancy: $2 = BLOCKS_APPLYING_STATUSES) for the Deactivate warning.
+ * Ordered by matching score (highest first), then applied time and id.
  */
 export async function listBoardCards(vacancyId, db = pool) {
   const { rows } = await db.query(
-    `select a.application_id as "applicationId", a.applicant_type as "applicantType", a.status,
-            a.applied_at as "appliedAt",
+    `select a.application_id as "applicationId", a.applicant_id as "applicantId", a.applicant_type as "applicantType",
+            a.status, a.applied_at as "appliedAt", a.updated_at as "lastUpdate",
             trim(concat_ws(' ', p.first_name, p.last_name)) as "applicantName", p.photo_path as "photoPath",
             p.city_code as "cityCode",
+            u.email, u.account_status as "accountStatus", u.deactivation_reason as "deactivationReason",
+            cur.status as "currentStatus", cur.job_title as "currentJobTitle",
             m.matching_score::float as "matchingScore", fe.final_score::float as "finalScore",
             (select r.verification_status from public.resume r where r.resume_id = a.resume_id) as "resumeStatus",
             (select coalesce(array_agg(d.verification_status::text), '{}') from public.supporting_document d
@@ -55,6 +60,14 @@ export async function listBoardCards(vacancyId, db = pool) {
             i.endorsement_item_id as "itemId", i.outcome as "itemOutcome"
        from public.application a
        join public.applicant p on p.applicant_id = a.applicant_id
+       join public.user_account u on u.user_account_id = p.user_account_id
+       left join lateral (
+             select ca.status, cv.job_title
+               from public.application ca
+               join public.job_vacancy cv on cv.job_vacancy_id = ca.job_vacancy_id
+              where ca.applicant_id = a.applicant_id and ca.status = any($2::public.application_status[])
+              order by ca.updated_at desc, ca.application_id desc
+              limit 1) cur on true
        left join public.matching_result m on m.application_id = a.application_id
        left join public.final_evaluation fe on fe.application_id = a.application_id
        left join lateral (
@@ -71,7 +84,7 @@ export async function listBoardCards(vacancyId, db = pool) {
               limit 1) i on true
       where a.job_vacancy_id = $1
       order by m.matching_score desc nulls last, a.applied_at, a.application_id`,
-    [vacancyId],
+    [vacancyId, BLOCKS_APPLYING_STATUSES],
   );
   return rows;
 }

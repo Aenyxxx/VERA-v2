@@ -1,7 +1,6 @@
 import { VACANCY_STATUS_LABELS } from "@vera/shared";
 import { Loader2, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { Link } from "react-router-dom";
 import { toast } from "sonner";
 
 import { Chip } from "@/components/shared/Chip";
@@ -18,7 +17,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/apiClient";
 import { formatDate } from "@/lib/format";
 
-import { useDeleteSkill, useSaveSkill, useSetSkillStatus, useSkill, useSkillApplicants, useSkillCategories } from "./api";
+import { SKILL_APPLICANTS_ALL, useDeleteSkill, useSaveSkill, useSetSkillStatus, useSkill, useSkillApplicants, useSkillCategories } from "./api";
 
 const NEW_CATEGORY = "__new__";
 const clean = (text) => text.trim().replace(/\s+/g, " ");
@@ -214,7 +213,7 @@ function SkillForm({ skill, categories, onSaved, onClose }) {
         </section>
       )}
 
-      {skill && <SkillApplicants skillId={skill.skillId} />}
+      {skill && <SkillApplicants key={skill.skillId} skillId={skill.skillId} />}
 
       <div className="flex flex-col-reverse gap-3 border-t pt-5 sm:flex-row sm:justify-between">
         <div className="flex gap-2">
@@ -289,10 +288,15 @@ function SkillForm({ skill, categories, onSaved, onClose }) {
   );
 }
 
-/** Decision 50 Part B: the applicants whose latest skills save has this skill (most recent first) → Applicant Management. */
+/**
+ * Decision 50 Part B: the applicants whose latest skills save has this skill (most recent first). Decision 74 (Applicant
+ * Management removed): "Show all (N)" expands the list here, up to SKILL_APPLICANTS_ALL.
+ */
 function SkillApplicants({ skillId }) {
-  const applicants = useSkillApplicants(skillId);
+  const [all, setAll] = useState(false);
+  const applicants = useSkillApplicants(skillId, all ? SKILL_APPLICANTS_ALL : 5);
   const total = applicants.data?.total ?? 0;
+  const shown = applicants.data?.applicants.length ?? 0;
   return (
     <section aria-label="Applicants with this skill" className="flex flex-col gap-2">
       <h3 className="text-body font-semibold text-heading">Applicants with this skill ({applicants.isPending ? "…" : total})</h3>
@@ -313,9 +317,17 @@ function SkillApplicants({ skillId }) {
               </li>
             ))}
           </ul>
-          <Link to={`/admin/applicants?skill=${skillId}`} className="text-body-sm font-semibold text-primary hover:underline">
-            View all ({total})
-          </Link>
+          {!all && total > shown && (
+            <button type="button" onClick={() => setAll(true)} className="self-start text-body-sm font-semibold text-primary hover:underline">
+              Show all ({total})
+            </button>
+          )}
+          {all && applicants.isPlaceholderData && <p className="text-body-sm text-muted-foreground">Loading…</p>}
+          {all && !applicants.isPlaceholderData && total > shown && (
+            <p className="text-body-sm text-muted-foreground">
+              Showing the {shown} most recent of {total}.
+            </p>
+          )}
         </>
       )}
     </section>

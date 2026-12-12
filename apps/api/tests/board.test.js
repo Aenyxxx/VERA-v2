@@ -1,7 +1,8 @@
 // Decision 58: Application board API (GET /api/admin/board; HR and admin, read-only). The two queries are checked as text
-// with their parameters (no applicant contact data, only $n values), then the service through HTTP with the pool
-// mocked: the default vacancy, the client and city filters, the grouping of every status into its column, each badge
-// rule, the exact card fields, roles and the 400 / 404s.
+// with their parameters (no phone, address or status reasons, only $n values), then the service through HTTP with the
+// pool mocked: the default vacancy, the client and city filters, the grouping of every status into its column, each
+// badge rule, the exact card fields, roles and the 400 / 404s. Decision 74: the card's account fields (email, status,
+// HR's reason, last update, current application) for the features moved from Applicant Management.
 import { APPLICATION_STATUS as A, BOARD_COLUMNS, INTERVIEW_STATUS as I } from "@vera/shared";
 import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -26,6 +27,12 @@ const V_FILLED = "77777777-7777-4777-8777-777777777704";
 const BALIWAG = "0301402000"; // in the API tests' PSGC fixture (tests/setup.js)
 const MALOLOS = "0301410000";
 const norm = (sql) => sql.replace(/\s+/g, " ").trim();
+// Decision 74: the cards query's $2 (BLOCKS_APPLYING_STATUSES: ongoing and hired), for the applicant's current application.
+const ONGOING_AND_HIRED = [
+  "waiting_pool", "shortlisted", "interview_scheduled", "interview_confirmed",
+  "passed", "passed_awaiting_confirmation", "for_endorsement", "endorsed",
+  "final_interview_scheduled", "for_hiring", "for_training", "for_requirements", "for_orientation", "hired",
+];
 
 const vacancy = (vacancyId, status, companyId, extra = {}) => ({
   vacancyId,
@@ -51,12 +58,19 @@ function cardRow(status, extra = {}) {
   n += 1;
   return {
     applicationId: `88888888-8888-4888-8888-${String(n).padStart(12, "0")}`,
+    applicantId: `55555555-5555-4555-8555-${String(n).padStart(12, "0")}`,
     applicantType: "experienced",
     status,
     appliedAt: "2026-12-01T01:00:00.000Z",
+    lastUpdate: "2026-12-02T03:00:00.000Z",
     applicantName: `Applicant ${n}`,
     photoPath: null,
     cityCode: BALIWAG,
+    email: `applicant${n}@vera.test`,
+    accountStatus: "active",
+    deactivationReason: null,
+    currentStatus: null,
+    currentJobTitle: null,
     matchingScore: 70,
     finalScore: null,
     resumeStatus: "pending",
@@ -147,17 +161,31 @@ describe("board SQL", () => {
     expect(q.sql).toContain("h.status = 'hired'");
   });
 
-  it("cards: one parameter (the vacancy), every application of it, matching score first; no contact data or reasons", async () => {
+  it("cards: the vacancy and the ongoing-or-hired set as parameters, every application of it, matching score first; no phone, address or status reasons", async () => {
     await boardOf();
     const q = cardsQuery();
-    expect(q.params).toEqual([V_OPEN_CLAYGO]);
+    expect(q.params).toEqual([V_OPEN_CLAYGO, ONGOING_AND_HIRED]);
     expect(q.sql).toContain("where a.job_vacancy_id = $1 order by m.matching_score desc nulls last, a.applied_at, a.application_id");
     expect(q.sql).toContain("s.status in ('pending_confirmation', 'confirmed', 'reschedule_requested')");
     expect(q.sql).toContain("q.status = 'pending'");
     expect(q.sql).toContain("order by (i.outcome = 'pending') desc");
-    for (const word of ["email", "contact_number", "status_reason", "remarks", "address", "barangay", "message", "body"]) {
+    // decision 74: the email and HR's deactivation reason are on a card (staff only); never these
+    for (const word of ["contact_number", "status_reason", "remarks", "address", "barangay", "message", "body", "company"]) {
       expect(q.sql).not.toContain(word);
     }
+  });
+
+  it("decision 74: the account (email, status, HR's reason) from user_account, the last update, and the current application on any vacancy", async () => {
+    await boardOf();
+    const { sql } = cardsQuery();
+    expect(sql).toContain("join public.user_account u on u.user_account_id = p.user_account_id");
+    expect(sql).toContain('u.email, u.account_status as "accountStatus", u.deactivation_reason as "deactivationReason"');
+    expect(sql).toContain('a.applicant_id as "applicantId"');
+    expect(sql).toContain('a.updated_at as "lastUpdate"');
+    expect(sql).toContain(
+      "left join lateral ( select ca.status, cv.job_title from public.application ca join public.job_vacancy cv on cv.job_vacancy_id = ca.job_vacancy_id where ca.applicant_id = a.applicant_id and ca.status = any($2::public.application_status[]) order by ca.updated_at desc, ca.application_id desc limit 1) cur on true",
+    );
+    expect(sql).toContain('cur.status as "currentStatus", cur.job_title as "currentJobTitle"');
   });
 });
 
@@ -175,7 +203,7 @@ describe("the vacancy shown", () => {
       slotsNeeded: 3,
       hiredCount: 0,
     });
-    expect(cardsQuery().params).toEqual([V_OPEN_CLAYGO]);
+    expect(cardsQuery().params).toEqual([V_OPEN_CLAYGO, ONGOING_AND_HIRED]);
     expect(board.vacancies.map((v) => v.vacancyId)).toEqual([V_CLOSED_NEW, V_OPEN_CLAYGO, V_OPEN_OLD, V_FILLED]);
     expect(Object.keys(board.vacancies[0]).sort()).toEqual(["companyId", "companyName", "jobTitle", "status", "vacancyId"]);
     expect(board.clients).toEqual([
@@ -260,7 +288,7 @@ describe("columns and cards", () => {
     expect(columnOf(board, "shortlisted").cards.map((c) => c.matchingScore)).toEqual([90, 60]);
   });
 
-  it("a card has exactly the board's fields: no photo path, city, contact data or reasons; the photo is a signed URL", async () => {
+  it("a card has exactly the board's fields: no photo path, city, phone, address or status reasons; the photo is a signed URL", async () => {
     cards = [
       cardRow(A.FINAL_INTERVIEW_SCHEDULED, {
         photoPath: "photos/a1/p.jpg",
@@ -271,7 +299,11 @@ describe("columns and cards", () => {
     ];
     const [card] = (await boardOf()).columns.flatMap((c) => c.cards);
     expect(Object.keys(card).sort()).toEqual(
-      ["applicantName", "applicantType", "applicationId", "appliedAt", "badges", "finalScore", "interview", "itemId", "matchingScore", "nextStep", "photoUrl", "status"].sort(),
+      [
+        "applicantName", "applicantType", "applicationId", "appliedAt", "badges", "finalScore", "interview", "itemId", "matchingScore", "nextStep", "photoUrl", "status",
+        // decision 74 (staff only)
+        "accountStatus", "applicantId", "currentApplication", "deactivationReason", "email", "lastUpdate",
+      ].sort(),
     );
     expect(Object.keys(card.badges).sort()).toEqual(
       ["awaitingClient", "belowThreshold", "changedAfterInterview", "docsRequested", "docsVerified", "inviteSent", "newResumeToVerify", "prescreenFailed"].sort(),
@@ -279,6 +311,37 @@ describe("columns and cards", () => {
     expect(card.photoUrl).toBe("https://storage.test/photos/photos/a1/p.jpg");
     expect(card).toMatchObject({ applicantName: "Applicant 1", finalScore: 81.25, matchingScore: 70, itemId: "99999999-9999-4999-8999-999999999901", interview: null, nextStep: null });
     expect(JSON.stringify(card)).not.toContain(BALIWAG);
+    expect(card).toMatchObject({
+      applicantId: "55555555-5555-4555-8555-000000000001",
+      email: "applicant1@vera.test",
+      lastUpdate: "2026-12-02T03:00:00.000Z",
+      accountStatus: "active",
+      deactivationReason: null,
+      currentApplication: null,
+    });
+  });
+
+  it("decision 74: an inactive card carries HR's reason; the current application may be on another vacancy (or this one)", async () => {
+    cards = [
+      cardRow(A.NOT_SELECTED, {
+        accountStatus: "inactive",
+        deactivationReason: "Duplicate account.",
+        currentStatus: A.SHORTLISTED,
+        currentJobTitle: "Store Crew", // ongoing elsewhere: the Deactivate dialog warns about that one
+      }),
+      cardRow(A.HIRED, { currentStatus: A.HIRED, currentJobTitle: "Cashier" }),
+      cardRow(A.DROPPED, { deactivationReason: undefined }),
+    ];
+    const board = await boardOf();
+    const [closed, dropped] = columnOf(board, "closed").cards;
+    expect(closed).toMatchObject({
+      status: A.NOT_SELECTED,
+      accountStatus: "inactive",
+      deactivationReason: "Duplicate account.",
+      currentApplication: { status: A.SHORTLISTED, jobTitle: "Store Crew" },
+    });
+    expect(columnOf(board, "deployed").cards[0].currentApplication).toEqual({ status: A.HIRED, jobTitle: "Cashier" });
+    expect(dropped).toMatchObject({ accountStatus: "active", deactivationReason: null, currentApplication: null });
   });
 
   it("the open interview attempt: id, status, time and old confirm-by; Invite sent only while confirmed", async () => {

@@ -512,6 +512,21 @@ describe("decision 50 Part B: counts, job-role filter, applicants with a skill, 
     expect((await as("get", `/api/admin/skills/${id(9)}/applicants`)).status).toBe(404);
   });
 
+  it("decision 74: Show all asks for up to 200 (default 5); 0 or 201 → 400, nothing read", async () => {
+    const panelCalls = () => pool.query.mock.calls.filter(([sql]) => sql.includes("from public.applicant_skill x"));
+    expect((await as("get", `/api/admin/skills/${id(1)}/applicants?limit=200`)).status).toBe(200);
+    expect(panelCalls().at(-1)[1]).toEqual([id(1), 200]);
+    await as("get", `/api/admin/skills/${id(1)}/applicants`);
+    expect(panelCalls().at(-1)[1]).toEqual([id(1), 5]);
+    const before = pool.query.mock.calls.length;
+    for (const limit of [0, 201]) {
+      const res = await as("get", `/api/admin/skills/${id(1)}/applicants?limit=${limit}`);
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe("VALIDATION_ERROR");
+    }
+    expect(pool.query.mock.calls.slice(before).some(([sql]) => sql.includes("applicant_skill"))).toBe(false);
+  });
+
   it("Review terms: one status at a time (new by default), most often added first", async () => {
     const res = await as("get", "/api/admin/skills/terms");
     expect(res.status).toBe(200);

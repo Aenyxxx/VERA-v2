@@ -1,4 +1,4 @@
-import { DASHBOARD_TILE_ORDER } from "@vera/shared";
+import { DASHBOARD_TILE_ORDER, REPORT_TYPE } from "@vera/shared";
 import {
   AlertCircle,
   BadgeCheck,
@@ -21,27 +21,31 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useDashboard } from "@/features/dashboard/api";
 import { tileLabel } from "@/features/dashboard/tileLabels";
+import { presetRange } from "@/features/reports/params";
 import { formatDateTime } from "@/lib/format";
 
 /**
  * Decision 40-1: the Waiting pool tile is not shown (7 tiles). The API still sends all 8 (@vera/shared
- * DASHBOARD_TILE_ORDER, check-s18), and Applicant Management keeps its Waiting pool filter.
+ * DASHBOARD_TILE_ORDER, check-s18; GET /api/admin/applicants keeps its Waiting pool filter).
  */
 const SHOWN_TILES = DASHBOARD_TILE_ORDER.filter((key) => key !== "waitingPool");
 
 /**
- * Where each tile leads (owner, Oct 24): the page that works on those applicants, or Applicant Management filtered
- * by the same tile (Deployed) where no page of its own exists.
+ * Where each tile leads (owner, Oct 24): the page that works on those applicants. Decision 74 (Applicant Management
+ * removed): Total applicants → the board; Deployed → the Deployed report over All time (decision 64's list of names).
  */
-const TILE_LINKS = {
-  applicants: "/admin/applicants",
-  forScreening: "/admin/screening",
-  forInterview: "/admin/interviews",
-  forEndorsement: "/admin/endorsements?view=outcomes", // decision 71: the Outcomes list (the page opens on the Board)
-  hired: "/admin/applicants?status=hired",
-  applicantPool: "/admin/talent-pool",
-  activeVacancies: "/admin/vacancies",
-};
+function tileLinks() {
+  const { from, to } = presetRange("all");
+  return {
+    applicants: "/admin/endorsements?view=board",
+    forScreening: "/admin/screening",
+    forInterview: "/admin/interviews",
+    forEndorsement: "/admin/endorsements?view=outcomes", // decision 71: the Outcomes list (the page opens on the Board)
+    hired: `/admin/reports?${new URLSearchParams({ type: REPORT_TYPE.HIRES, from, to })}`,
+    applicantPool: "/admin/talent-pool",
+    activeVacancies: "/admin/vacancies",
+  };
+}
 
 /**
  * Look of each tile (visual only): icon and tint. Tints follow the badge tones (docs/UI_REDESIGN.md §2.2, §3.3):
@@ -117,11 +121,12 @@ const interviewColumns = [
 
 /**
  * HR Dashboard (FR-ADM-01, S18): 7 totals (definitions in @vera/shared DASHBOARD_TILES; Waiting pool not shown,
- * decision 40-1), each linking to its page (TILE_LINKS), and the next upcoming interviews.
+ * decision 40-1), each linking to its page (tileLinks), and the next upcoming interviews.
  */
 export default function Dashboard() {
   const dashboard = useDashboard();
   const values = Object.fromEntries((dashboard.data?.tiles ?? []).map((tile) => [tile.key, tile.value]));
+  const links = tileLinks();
 
   return (
     <>
@@ -144,7 +149,7 @@ export default function Dashboard() {
                     key={key}
                     label={tileLabel(key)}
                     value={values[key]}
-                    to={TILE_LINKS[key]}
+                    to={links[key]}
                     icon={TILE_LOOK[key].icon}
                     tone={TILE_LOOK[key].tone}
                   />

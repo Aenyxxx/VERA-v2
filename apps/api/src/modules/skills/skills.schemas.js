@@ -66,7 +66,8 @@ export const importBodySchema = z.object({
 // ---------------------------------------------------------------- decision 50 Part B
 
 export const TERM_STATUSES = ["new", "ignored", "mapped"];
-export const skillApplicantsQuery = z.object({ limit: z.coerce.number().int().min(1).max(20).default(5) });
+// Decision 74: "Show all (N)" in the skill panel asks for up to 200 (it replaced View all → Applicant Management).
+export const skillApplicantsQuery = z.object({ limit: z.coerce.number().int().min(1).max(200).default(5) });
 
 export const termsQuery = z.object({
   status: z.enum(TERM_STATUSES).default("new"),

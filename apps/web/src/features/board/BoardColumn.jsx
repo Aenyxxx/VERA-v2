@@ -36,8 +36,9 @@ function ClosedZone({ action, over }) {
  * A desktop column (p13): header with the count, its cards, and the drop feedback. The Closed column is collapsed
  * (count only; Show lists its cards read-only); while a card is dragged it shows that card's closing actions as drop
  * zones (Not hired, Remove, Drop, …), or itself as one target when the card has none (so the refusal is explained).
+ * Decision 74: onAccount / onEarly open the card menu's account dialogs.
  */
-export function BoardColumn({ column, cards, jobTitle, pendingId, onMoveTo, over, overTarget, closingActions }) {
+export function BoardColumn({ column, cards, jobTitle, pendingId, onMoveTo, onAccount, onEarly, over, overTarget, closingActions }) {
   const closed = column.id === C.CLOSED;
   const zones = closed && closingActions?.length > 0;
   const { setNodeRef } = useDroppable({ id: column.id, disabled: zones });
@@ -74,7 +75,15 @@ export function BoardColumn({ column, cards, jobTitle, pendingId, onMoveTo, over
       {showCards && cards.length > 0 && (
         <ul className="flex flex-col gap-2">
           {cards.map((card) => (
-            <DraggableCard key={card.applicationId} card={card} jobTitle={jobTitle} pending={pendingId === card.applicationId} onMoveTo={onMoveTo} />
+            <DraggableCard
+              key={card.applicationId}
+              card={card}
+              jobTitle={jobTitle}
+              pending={pendingId === card.applicationId}
+              onMoveTo={onMoveTo}
+              onAccount={onAccount}
+              onEarly={onEarly}
+            />
           ))}
         </ul>
       )}

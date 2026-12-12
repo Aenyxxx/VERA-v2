@@ -89,12 +89,19 @@ export function useImportSkills() {
 
 // ---------------------------------------------------------------- decision 50 Part B
 
-/** GET /api/admin/skills/:id/applicants?limit=5 → { total, applicants: [{ applicantId, name, inTalentPool, since }] }. */
-export function useSkillApplicants(skillId) {
+/** Decision 74: "Show all (N)" in the skill panel asks for this many (the API's cap). */
+export const SKILL_APPLICANTS_ALL = 200;
+
+/**
+ * GET /api/admin/skills/:id/applicants?limit=N → { total, applicants: [{ applicantId, name, inTalentPool, since }] }.
+ * The panel asks for 5; decision 74: Show all asks for SKILL_APPLICANTS_ALL (the first 5 stay visible meanwhile).
+ */
+export function useSkillApplicants(skillId, limit = 5) {
   return useQuery({
-    queryKey: ["skills", "applicants", skillId],
-    queryFn: () => api.get(`/admin/skills/${skillId}/applicants?limit=5`),
+    queryKey: ["skills", "applicants", skillId, limit],
+    queryFn: () => api.get(`/admin/skills/${skillId}/applicants?limit=${limit}`),
     enabled: Boolean(skillId),
+    placeholderData: keepPreviousData,
   });
 }
 

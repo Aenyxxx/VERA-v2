@@ -158,7 +158,7 @@ Images are in `docs/design/pages/`. Phase 0 reviewed only **01, 02, 15, 33**; ea
 | `/admin/vacancies` | `pages/admin/Vacancies.jsx` | 06 |
 | `/admin/vacancies/new`, `/admin/vacancies/:id/edit` | `pages/admin/VacancyEdit.jsx` (+ `features/vacancies/VacancyForm.jsx`) | 07 |
 | `/admin/vacancies/:id` (details, Ranking tab) | `pages/admin/VacancyDetail.jsx` | 08, 09, 10, 11 |
-| `/admin/applicants` | `pages/admin/Applicants.jsx` | 12 (13 = applicant detail: **skip**) |
+| `/admin/applicants` | `pages/admin/Applicants.jsx` | 12 (13 = applicant detail: **skip**) *(decision 74, Dec 12, 2026: page deleted; the route redirects to `/admin/endorsements?view=board`, whose cards and lists in `features/board/` (`BoardCard.jsx`, `NotAppliedList.jsx`, `OtherJobs.jsx`) carry design 12's account look)* |
 | `/admin/screening` | `pages/admin/Screening.jsx` | 14 |
 | `/admin/screening/:vacancyId(/:applicationId)` | `pages/admin/ScreeningVacancy.jsx` (+ `features/screening/ReviewSheet.jsx`, `features/interviews/ScheduleInterviewDialog.jsx`) | 15, 16, 17, 18 |
 | `/admin/interviews(/:vacancyId)` | `pages/admin/Interviews.jsx` | 19 |

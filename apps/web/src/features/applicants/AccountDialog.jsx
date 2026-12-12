@@ -15,7 +15,9 @@ import { useChangeApplicantAccount } from "./api";
  * (HR and admin), the same mechanism as staff accounts. Deactivate needs a reason (HR only, never shown to the
  * applicant); the applicant can no longer sign in, an ongoing application is closed neutrally (warned below), a pending
  * job offer or invitation ends, and pool matching skips them. A Deployed application stays. Activate reverses the
- * account only. `row` is an Applicant Management row (applicantId, applicantName, accountStatus, status, jobTitle).
+ * account only. `row` = { applicantId, applicantName, accountStatus, status, jobTitle }, where status and jobTitle are
+ * the applicant's CURRENT application (decision 74: a board card passes its currentApplication, which may be on another
+ * vacancy; the Not applied list passes its row).
  */
 export function AccountDialog({ row, onClose }) {
   const change = useChangeApplicantAccount();

@@ -20,7 +20,8 @@ export const accountSchema = z
 export const listApplicantsQuery = z.object({
   search: z.string().trim().max(100).optional().default(""),
   status: z.enum(APPLICANT_FILTERS, "Unknown status filter").optional(),
-  skillId: z.uuid("Unknown skill").optional(), // decision 50 Part B: "Applicants with this skill" → View all
+  skillId: z.uuid("Unknown skill").optional(), // decision 50 Part B (the filter stays for the API; no page uses it since 74)
+  notApplied: z.enum(["true"], "Unknown filter").optional(), // decision 74: the board's "Not applied to a job"
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce
     .number()

@@ -14,6 +14,7 @@ vi.mock("@/lib/apiClient", async (importOriginal) => ({
 
 const { api } = await import("@/lib/apiClient");
 const { default: Dashboard } = await import("./Dashboard");
+const { ALL_TIME_FROM, presetRange } = await import("@/features/reports/params");
 
 const VALUES = {
   applicants: 12,
@@ -79,19 +80,22 @@ describe("HR Dashboard", () => {
     const tiles = await within(totals).findAllByRole("link"); // the region holds skeletons until the data arrives
     expect(screen.getByRole("heading", { name: "Dashboard", level: 1 })).toBeInTheDocument();
     expect(screen.queryByText("Where every applicant and vacancy stands right now.")).not.toBeInTheDocument(); // decision 35
+    const { from, to } = presetRange("all");
+    expect(from).toBe(ALL_TIME_FROM);
     expect(tiles.map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
-      ["Total applicants12", "/admin/applicants"],
+      ["Total applicants12", "/admin/endorsements?view=board"], // decision 74: the board (Applicant Management removed)
       ["For screening4", "/admin/screening"],
       ["For interview2", "/admin/interviews"],
       ["For endorsement5", "/admin/endorsements?view=outcomes"], // decision 71: the Outcomes list
-      ["Deployed1", "/admin/applicants?status=hired"], // decision 37C: the hired tile reads Deployed; the filter key stays
+      // decision 74: the Deployed report (decision 64's names) over All time, Philippine time
+      ["Deployed1", `/admin/reports?type=hires&from=${from}&to=${to}`],
       ["Applicant pool0", "/admin/talent-pool"],
       ["Active vacancies2", "/admin/vacancies"],
     ]);
-    // the API's waitingPool tile (value 3) is received but not shown, and no link points at its filter
+    // the API's waitingPool tile (value 3) is received but not shown, and no link points at Applicant Management
     expect(TILES.some((t) => t.key === "waitingPool")).toBe(true);
     expect(within(totals).queryByText("Waiting pool")).not.toBeInTheDocument();
-    expect(document.querySelector('a[href="/admin/applicants?status=waitingPool"]')).toBeNull();
+    expect(document.querySelector('a[href^="/admin/applicants"]')).toBeNull();
     expect(api.get).toHaveBeenCalledWith("/admin/dashboard");
   });
 

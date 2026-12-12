@@ -4,6 +4,7 @@
 import {
   APPLICATION_STATUS as A,
   BOARD_COLUMNS,
+  BOARD_VACANCY_STATUSES,
   boardColumnOf,
   ENDORSEMENT_OUTCOME,
   INTERVIEW_STATUS,
@@ -18,9 +19,6 @@ import { findCity } from "../geo/geo.data.js";
 import { withPhotoUrls } from "../photos/photos.service.js";
 
 import { listBoardCards, listBoardVacancies } from "./board.repository.js";
-
-/** Published, not archived: drafts have no applications, archived vacancies are hidden like on Job Vacancies. */
-export const BOARD_VACANCY_STATUSES = Object.freeze([V.OPEN, V.CLOSED, V.ENDORSING, V.FILLED]);
 
 const option = ({ vacancyId, jobTitle, companyId, companyName, status }) => ({ vacancyId, jobTitle, companyId, companyName, status });
 
@@ -37,8 +35,11 @@ function citiesOf(rows) {
 }
 
 /**
- * One card: the fields the board shows, nothing else (no email, phone, address, city, reasons or remarks).
+ * One card: the fields the board shows, nothing else (no phone, address, city, status reasons or remarks).
  * nextStep and Docs verified follow Resume Screening (isFullyVerified; ratings on file → reuse, BR-21).
+ * Decision 74 (Applicant Management moved onto the board; HR and admin only): applicantId, email, lastUpdate, the
+ * account (status + HR's deactivation reason, null while active) and currentApplication (the applicant's ongoing or
+ * Deployed application on any vacancy, or null) for the Deactivate / Activate dialog.
  */
 function toCard(row) {
   const shortlisted = row.status === A.SHORTLISTED;
@@ -54,10 +55,16 @@ function toCard(row) {
     : null;
   return {
     applicationId: row.applicationId,
+    applicantId: row.applicantId,
     applicantName: row.applicantName,
+    email: row.email,
     photoPath: row.photoPath, // → photoUrl (withPhotoUrls)
     applicantType: row.applicantType,
     appliedAt: row.appliedAt,
+    lastUpdate: row.lastUpdate,
+    accountStatus: row.accountStatus,
+    deactivationReason: row.deactivationReason ?? null,
+    currentApplication: row.currentStatus ? { status: row.currentStatus, jobTitle: row.currentJobTitle } : null,
     status: row.status,
     matchingScore: row.matchingScore,
     finalScore: row.finalScore,

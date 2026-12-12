@@ -479,7 +479,7 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
   - **Counts:** `applicant_skill` = the skills of the latest mapping version (Skills Bank **Applicants** / **Talent pool** columns, tile **Applicants with skills**). Unmapped terms: tile **Unmapped resume terms · Need review**; occurrences grow only when a term is new for the applicant.
   - **Skills Bank page:**
     - **Job role** filter (templates or vacancies of the role, 51);
-    - panel **Applicants with this skill** (top 5, View all → Applicant Management `?skill=`);
+    - panel **Applicants with this skill** (top 5, View all → Applicant Management `?skill=`) *(decision 74, Dec 12, 2026: Applicant Management is removed; **Show all (N)** expands the list in the panel, `limit` up to 200; the API's `skillId` filter stays)*;
     - **Review terms** sheet (Need review / Ignored / Mapped): Map to a skill (50A rules) / Add as new skill / Ignore, each asking first.
   - **Applicant chips:** labelled "Skills bank", "→ Cash handling" or "Not in the bank" (`POST /api/applicant/skills/lookup`).
 
@@ -608,7 +608,7 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 - **Applicants still only see blocked jobs hidden / 404** (no "apply again on" date: it would tie the job to the client).
 
 **Early reapply:**
-- An **Early reapply** row action on Applicant Management and the Applicant Pool opens a dialog.
+- An **Early reapply** row action on Applicant Management and the Applicant Pool opens a dialog. *(Decision 74, Dec 12, 2026: Applicant Management is removed; the action is in each board card's **Account actions** menu and on the **Not applied to a job** list, and stays on the Applicant Pool.)*
 - The dialog lists the applicant's clients with "Can apply again on {date}" and whether the client rule allows early reapply.
 - HR picks an allowed client, writes a reason (5–500 characters) and confirms.
 - The applicant's next application to that client uses it up: apply, invitation accept or rematch accept, in the same transaction.
@@ -619,7 +619,7 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 - Rule = **wait** (value + unit months/years) · **applies to** (`any_failed` default · `not_hired_or_training_failed` · `not_hired` · `all_previous`) · **counts from** (`result_date` = the status change date of that application, or `application_date` = `applied_at`) · **allow one early reapply with a reason** (bool).
 - Where: **Default** (system_setting `default_reapply_rule`: 1 year, any_failed, result_date, early off) → **per client** rule (Settings → Reapply rules, p9, "Edit rule" panel; HR and admin, A14) → **copied into each new vacancy** (vacancy form "Reapply after", "Applies to", badge "Using the {client} rule", **Override for this vacancy**).
 - Check (**RANK-06**, new registry row, `domain/eligibility.js` → `reapplyBlock(vacancyRule)` SQL fragment): an applicant is blocked from vacancy V if they have an earlier application at V's company whose status is in V's `applies_to` set and `now() < from_date + wait`. Same fragment in apply, job list/detail (hidden or "You can apply again on {date}"), pool matching, rematch (RANK-04/05 text updated). Existing v1 rows: every vacancy gets 1 year + any_failed = today's behaviour.
-- Early reapply: HR action on Applicant Management / pool row "Allow early reapply" (company, reason 5–500, confirm) when the rule allows it; one use, consumed by the next application to that company.
+- Early reapply: HR action on Applicant Management / pool row "Allow early reapply" (company, reason 5–500, confirm) when the rule allows it; one use, consumed by the next application to that company. *(Since decision 74: board card menu / Not applied list / pool row.)*
 
 **DB (proposed, #20)**
 - New enums `reapply_wait_unit` = `month | year`; `reapply_scope` = `any_failed | not_hired_or_training_failed | not_hired | all_previous`; `reapply_counts_from` = `result_date | application_date`.
@@ -828,6 +828,7 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
 
 **Status: built (Dec 6, 2026), one stage; no migration, no status-machine change, no new write route** (core diffs reviewed in `private-notes/58-batch1.diff`, `58-batch2.diff`, then `58-fix.diff`: Drop was refused on a shortlisted card by the endorsement-item guard; the announcements moved to `features/board/announcements.js`).
 - *(Decision 71, Dec 12, 2026, post-team-test revisions; web only, no API change: the board is the **Board** view of Endorsement Management (`/admin/endorsements`, tabs **Board** (default) · **Outcomes**, `?view=board | outcomes`), unchanged inside (its own picker over every published vacancy, moves, Undo, dialogs, phone chips; `features/board/BoardView.jsx`, no heading of its own). `/admin/board` redirects to `/admin/endorsements?view=board&…` keeping the query string (replace). No **Application Board** nav item; the phone tab **Board** became **Endorsements** (61). A vacancy's Outcomes page has **View on the board** (not for an archived vacancy). FINAL_DESIGN_DECISIONS row 71; TC-261 to TC-265. The text below is decision 58 as built.)*
+- *(**Decision 74**, Dec 12, 2026, owner correction of the team-test revision "Application Board Removal and Kanban Integration": the duplicate section removed is **Applicant Management** (`/admin/applicants`), not the board; decision 71 stays as built. **Status: built (Dec 12, 2026); no migration, VERA-ALGO block, status-machine or lock change** (API diff `private-notes/74.diff` + `74-fix.diff`, web `74-web.diff`). Sidebar 11 items; `/admin/applicants` and `/admin/applicants/:id` redirect to `/admin/endorsements?view=board` (replace; query params dropped). **Cards** + `applicantId`, `email`, `lastUpdate`, `accountStatus`, `deactivationReason`, `currentApplication` (staff only; this replaces "No email … reasons" below for the email and HR's deactivation reason): email, "Updated {date}", **Inactive** badge, and an **Account actions** menu on every card ("Inactive: {reason}", Deactivate / Activate account with decision 39-4's dialog and API unchanged, Early reapply of 52). **Search name or email** (in the address); from 2 characters **Other jobs** (matches on other vacancies, from `GET /api/admin/applicants`, each opening its vacancy with the search kept, or Not applied). Vacancy picker **Not applied to a job** (`?list=notApplied`): applicants with no application on a listed vacancy (never applied, or only archived vacancies). `GET /api/admin/applicants` stays (+ `notApplied`, rows + `vacancyId` / `vacancyStatus`; the current application prefers a listed vacancy among finished ones). Dashboard: Total applicants → the board, Deployed → the Deployed report (All time). FINAL_DESIGN_DECISIONS row 74; TC-273 to TC-282.)*
 - **API** `modules/board/` (read-only; HR and admin, applicants 403): `GET /api/admin/board?vacancyId&companyId&cityCode` → `{ vacancy, vacancies, clients, cities, applicantCount, columns }`.
   - **One vacancy at a time** (slots, the shortlist and Notify are per vacancy). Without `vacancyId`: the newest open vacancy (of the client when chosen), else the newest open / closed / endorsing / filled one, else `vacancy: null` ("No published vacancy yet"). A draft, archived or unknown vacancy → 404.
   - Client narrows the vacancy list; City = **the applicant's city** (as in 57), choices from the vacancy's applicants (PSGC names).
@@ -1029,7 +1030,7 @@ New dependencies to approve: `pytesseract`, `Pillow`, `python-docx` (svc) · `@d
 | 55 Applicant emails, templates, log — **built** (core Dec 2, remainder Dec 6, 2026; HTML email and Retry not built, owner) | L | yes (#18 written) | — |
 | 56 Score sheet PDF/print — **built (Dec 6, 2026)** | M | no | 44, 45, 48, 54 |
 | 57 Reports builder + CSV export (A24) — **built (Dec 6, 2026)** | L | no (`saved_report` cut, A24) | 47, 51 |
-| 58 Application board — **built (Dec 6, 2026)** (since decision 71: Board view of Endorsement Management) | L | no | 49, 53, 55 |
+| 58 Application board — **built (Dec 6, 2026)** (since decision 71: Board view of Endorsement Management; since decision 74: it also holds Applicant Management's features) | L | no | 49, 53, 55 |
 | 59 Client accounts + client approval — **built (Dec 6, 2026)**, with the client page (A24's data-only cut lifted by the owner) | M | yes (15–16, not applied) | — |
 | 60 Full width — **Built (Dec 2, 2026)** | S | no | — |
 | 61 Mobile — **built** (shell Dec 2, 2026; table cards Dec 7, Filters sheet and p15 fixes Dec 8, 2026) | M | no | 60, 58, 47 |

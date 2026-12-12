@@ -3,19 +3,20 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { api } from "@/lib/apiClient";
 
 /**
- * GET /api/admin/applicants?search=&status=&page=&pageSize= → { data, meta: { page, pageSize, total } } (FR-ADM-02, S18).
- * `status` is a tile key from APPLICANT_FILTERS (or empty for every applicant). The server pages the list.
+ * GET /api/admin/applicants?search=&notApplied=&page=&pageSize= → { data, meta: { page, pageSize, total } } (FR-ADM-02,
+ * S18). Decision 74: the Applicant Management page is gone; the board uses this list for "Not applied to a job"
+ * (`notApplied`) and the "Other jobs" search (`enabled` only from 2 characters). The server pages the list.
  */
-export function useApplicants({ search, status, skillId, page, pageSize }) {
+export function useApplicants({ search, notApplied = false, page, pageSize, enabled = true }) {
   const query = new URLSearchParams({ search });
-  if (status) query.set("status", status);
-  if (skillId) query.set("skillId", skillId); // decision 50 Part B: applicants with this skill
+  if (notApplied) query.set("notApplied", "true");
   query.set("page", String(page));
   query.set("pageSize", String(pageSize));
   return useQuery({
-    queryKey: ["applicants", "list", { search, status, skillId, page, pageSize }],
+    queryKey: ["applicants", "list", { search, notApplied, page, pageSize }],
     queryFn: () => api.list(`/admin/applicants?${query}`),
     placeholderData: keepPreviousData, // keep the rows visible while the next page or search loads
+    enabled,
   });
 }
 
@@ -35,14 +36,15 @@ export function useApplicantPhotoUrl(applicantId) {
 /**
  * Decision 39-4: PATCH /api/admin/applicants/:applicantId/account { accountStatus, reason? } → { accountStatus,
  * signInBlocked, closedApplication?, expiredOffers? } (HR and admin; any applicant). Deactivating may close an ongoing
- * application, end a pending offer or invitation, and refresh a shortlist, so those views refresh too.
+ * application, end a pending offer or invitation, and refresh a shortlist, so those views refresh too (decision 74: and
+ * the board, where the control now is).
  */
 export function useChangeApplicantAccount() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ applicantId, ...body }) => api.patch(`/admin/applicants/${applicantId}/account`, body),
     onSettled: () => {
-      for (const key of [["applicants"], ["pool"], ["vacancies"], ["endorsements"], ["ranking"], ["screening"], ["interviews"]]) {
+      for (const key of [["applicants"], ["board"], ["pool"], ["vacancies"], ["endorsements"], ["ranking"], ["screening"], ["interviews"]]) {
         queryClient.invalidateQueries({ queryKey: key });
       }
     },

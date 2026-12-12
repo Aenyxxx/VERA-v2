@@ -39,9 +39,23 @@ const PANEL = {
   s1: { total: 7, applicants: [{ applicantId: "p1", name: "Juan Dela Cruz", inTalentPool: true, since: "2026-12-03T02:00:00Z" }] },
   s2: { total: 0, applicants: [] },
 };
+// decision 74: Show all (limit 200) returns every applicant with the skill
+const PANEL_ALL = {
+  s1: {
+    total: 7,
+    applicants: [
+      PANEL.s1.applicants[0],
+      ...Array.from({ length: 6 }, (_, i) => ({ applicantId: `q${i}`, name: `Skilled ${i + 1}`, inTalentPool: false, since: "2026-12-01T02:00:00Z" })),
+    ],
+  },
+};
+// s9: more applicants (250) than one Show all brings (the 7 below stand for the API's 200)
+PANEL.s9 = { total: 250, applicants: PANEL.s1.applicants };
+PANEL_ALL.s9 = { total: 250, applicants: PANEL_ALL.s1.applicants };
 const DETAIL = {
   s1: { ...CASHIERING, vacancies: [{ vacancyId: "v1", jobTitle: "Cashier", companyName: "Kabayan Mart", status: "open" }] },
   s2: { ...QUALITY, vacancies: [] },
+  s9: { ...CASHIERING, skillId: "s9", vacancies: [] }, // decision 74: Show all with more than the API's cap
 };
 
 let total;
@@ -75,6 +89,8 @@ beforeEach(() => {
     if (path === "/admin/job-roles?status=all") return JOB_ROLES; // decision 50 Part B: the job-role filter (51)
     const panel = path.match(/^\/admin\/skills\/(\w+)\/applicants\?limit=5$/)?.[1];
     if (panel) return PANEL[panel];
+    const all = path.match(/^\/admin\/skills\/(\w+)\/applicants\?limit=200$/)?.[1]; // decision 74: Show all
+    if (all) return PANEL_ALL[all];
     const id = path.match(/^\/admin\/skills\/(\w+)$/)?.[1];
     if (id && DETAIL[id]) return DETAIL[id];
     throw new Error(`unexpected ${path}`);
@@ -354,13 +370,32 @@ describe("decision 50 Part B: counts, job-role filter, applicants with a skill, 
     await waitFor(() => expect(api.list).toHaveBeenLastCalledWith(expect.stringContaining("jobRoleId=r1")));
   });
 
-  it("the panel lists the applicants with the skill (talent pool marked) and View all opens Applicant Management filtered", async () => {
+  it("the panel lists the applicants with the skill (talent pool marked); decision 74: Show all expands the list in place", async () => {
+    const user = userEvent.setup();
     renderAt("/admin/skills/s1");
     const section = await screen.findByRole("region", { name: "Applicants with this skill" });
     await waitFor(() => expect(section).toHaveTextContent("Applicants with this skill (7)"));
     expect(section).toHaveTextContent("Juan Dela Cruz");
     expect(within(section).getByText("Talent pool")).toBeInTheDocument();
-    expect(within(section).getByRole("link", { name: "View all (7)" })).toHaveAttribute("href", "/admin/applicants?skill=s1");
+    expect(within(section).queryByRole("link")).not.toBeInTheDocument(); // no link to the removed Applicant Management
+    expect(within(section).getAllByRole("listitem")).toHaveLength(1);
+    expect(api.get).toHaveBeenCalledWith("/admin/skills/s1/applicants?limit=5");
+
+    await user.click(within(section).getByRole("button", { name: "Show all (7)" }));
+    await waitFor(() => expect(within(section).getAllByRole("listitem")).toHaveLength(7));
+    expect(api.get).toHaveBeenCalledWith("/admin/skills/s1/applicants?limit=200");
+    expect(section).toHaveTextContent("Skilled 6");
+    expect(within(section).queryByRole("button", { name: /Show all/ })).not.toBeInTheDocument();
+    expect(section).not.toHaveTextContent(/most recent of/); // all 7 shown
+  });
+
+  it("decision 74: more applicants than Show all brings → the most recent ones, said so", async () => {
+    const user = userEvent.setup();
+    renderAt("/admin/skills/s9");
+    const section = await screen.findByRole("region", { name: "Applicants with this skill" });
+    await user.click(await within(section).findByRole("button", { name: "Show all (250)" }));
+    expect(await within(section).findByText("Showing the 7 most recent of 250.")).toBeInTheDocument();
+    expect(api.get).toHaveBeenCalledWith("/admin/skills/s9/applicants?limit=200");
   });
 
   it("a skill no applicant has: 'No applicant has this skill yet.'", async () => {

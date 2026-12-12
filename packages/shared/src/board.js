@@ -1,7 +1,13 @@
 // Decision 58 (panel p13 / p15; A18): the Application board's columns. The API groups the cards with them and the web
 // resolves the moves with them (apps/web/src/features/board/moves.js). Every application status is in exactly one
 // column (apps/api/tests/shared-enums.test.js). The order is the stage order; Closed is last and collapsed.
-import { APPLICATION_STATUS as A } from "./statuses.js";
+import { APPLICATION_STATUS as A, VACANCY_STATUS as V } from "./statuses.js";
+
+/**
+ * The vacancies the board lists: published, not archived (drafts have no applications; archived vacancies are hidden
+ * like on Job Vacancies). Decision 74: an applicant with no application on one of these is "Not applied to a job".
+ */
+export const BOARD_VACANCY_STATUSES = Object.freeze([V.OPEN, V.CLOSED, V.ENDORSING, V.FILLED]);
 
 export const BOARD_COLUMN = Object.freeze({
   APPLIED: "applied",

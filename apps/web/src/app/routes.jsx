@@ -16,7 +16,6 @@ import Documents from "@/pages/applicant/Documents";
 import JobDetailPage from "@/pages/applicant/JobDetailPage";
 import Jobs from "@/pages/applicant/Jobs";
 import Setup from "@/pages/applicant/Setup";
-import Applicants from "@/pages/admin/Applicants";
 import Companies from "@/pages/admin/Companies";
 import CompetencyProfile from "@/pages/admin/CompetencyProfile";
 import AdminDashboard from "@/pages/admin/Dashboard";
@@ -40,7 +39,6 @@ import Vacancies from "@/pages/admin/Vacancies";
 import VacancyDetail from "@/pages/admin/VacancyDetail";
 import VacancyEdit from "@/pages/admin/VacancyEdit";
 import ApproveVacancies from "@/pages/client/ApproveVacancies";
-import ComingSoon from "@/pages/ComingSoon";
 import NotFound from "@/pages/NotFound";
 import Notifications from "@/pages/Notifications";
 import { BoardRedirect } from "@/routes/BoardRedirect";
@@ -49,8 +47,6 @@ import { RequireAuth } from "@/routes/RequireAuth";
 import { RequireNoProfile, RequireProfile } from "@/routes/RequireProfile";
 import { RequireRole } from "@/routes/RequireRole";
 import { RootRedirect } from "@/routes/RootRedirect";
-
-const soon = (path, title, slice) => ({ path, element: <ComingSoon title={title} slice={slice} /> });
 
 export const routes = [
   {
@@ -106,8 +102,9 @@ export const routes = [
               { path: "/admin/vacancies/new", element: <VacancyEdit /> },
               { path: "/admin/vacancies/:id", element: <VacancyDetail /> },
               { path: "/admin/vacancies/:id/edit", element: <VacancyEdit /> },
-              { path: "/admin/applicants", element: <Applicants /> },
-              soon("/admin/applicants/:id", "Applicant", "S18"),
+              // decision 74: Applicant Management is removed (its features are on the board); old links open the board
+              { path: "/admin/applicants", element: <Navigate to="/admin/endorsements?view=board" replace /> },
+              { path: "/admin/applicants/:id", element: <Navigate to="/admin/endorsements?view=board" replace /> },
               { path: "/admin/screening", element: <Screening /> },
               { path: "/admin/screening/:vacancyId", element: <ScreeningVacancy /> },
               { path: "/admin/screening/:vacancyId/:applicationId", element: <ScreeningVacancy /> },
