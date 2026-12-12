@@ -1,4 +1,11 @@
-import { DEFAULT_EMAIL_TEMPLATE, EMAIL_PLACEHOLDERS, emailTemplateErrors } from "@vera/shared";
+import {
+  DEFAULT_EMAIL_TEMPLATE,
+  EMAIL_NO_MESSAGE_WARNING,
+  EMAIL_PLACEHOLDER_HELP,
+  emailLeavesOutNotice,
+  emailPlaceholdersFor,
+  emailTemplateErrors,
+} from "@vera/shared";
 import { RotateCcw, Save } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -28,12 +35,16 @@ export const PREVIEW_DELAY_MS = 400;
 export const MESSAGE_HELP =
   "{message} is the system notice (job, schedule, link). VERA writes it, and the in-app notice shows the same text, so it cannot be edited here.";
 
+/** Decision 73: "{title} the notice title; {message} the notice (job, time, link); …" for one email type. */
+const placeholderHelp = (names) => names.map((name) => `{${name}} ${EMAIL_PLACEHOLDER_HELP[name]}`).join("; ");
+
 /**
- * Decision 55 remainder: edit one applicant email (Settings → Email templates). The template only WRAPS the in-app
- * notice (Q29): subject and body may use {title} {message} {first_name} {link}; the body must keep {message}; never
- * {client_name} (rule 4). Item 65: the preview follows the draft (the server's renderEmail with sample values and the
- * saved footer, so it is the email as sent); the footer is edited on the tab. Save and Restore default ask first.
- * A bottom sheet on phones.
+ * Decision 55 remainder: edit one applicant email (Settings → Email templates). Decision 73: HR and the admin write the
+ * whole email: subject and body may use {title} {message} {first_name} {link} and this type's detail placeholders
+ * (emailPlaceholdersFor); {message} is optional, and without it a warning shows (repeated in the Save confirm; Save
+ * stays enabled); never {client_name} (rule 4). Item 65: the preview follows the draft (the server's renderEmail with
+ * sample values and the saved footer, so it is the email as sent); the footer is edited on the tab. Save and Restore
+ * default ask first. A bottom sheet on phones.
  */
 export function EmailTemplateDialog({ template, onClose }) {
   const phone = useMediaQuery(PHONE_QUERY);
@@ -45,7 +56,9 @@ export function EmailTemplateDialog({ template, onClose }) {
   const save = useSaveEmailTemplate();
   const reset = useResetEmailTemplate();
 
-  const errors = emailTemplateErrors(draft);
+  const placeholders = emailPlaceholdersFor(template.templateKey);
+  const errors = emailTemplateErrors(draft, template.templateKey);
+  const leavesOutNotice = emailLeavesOutNotice(draft);
   // the API saves trimmed text, so spaces alone are not a change
   const changed = draft.subject.trim() !== template.subject || draft.body.trim() !== template.body;
 
@@ -58,7 +71,7 @@ export function EmailTemplateDialog({ template, onClose }) {
   const atDefault = template.subject === DEFAULT_EMAIL_TEMPLATE.subject && template.body === DEFAULT_EMAIL_TEMPLATE.body;
 
   const shown = useDebounce(draft, PREVIEW_DELAY_MS);
-  const shownValid = emailTemplateErrors(shown).length === 0;
+  const shownValid = emailTemplateErrors(shown, template.templateKey).length === 0;
   const preview = useEmailPreview(template.templateKey, { subject: shown.subject, body: shown.body }, shownValid);
 
   /** Inserts a placeholder at the cursor of the last field used (the body by default). */
@@ -114,8 +127,8 @@ export function EmailTemplateDialog({ template, onClose }) {
       <DialogHeader>
         <DialogTitle>Edit email: {template.label}</DialogTitle>
         <DialogDescription>
-          The email wraps the notice VERA shows in the app. Placeholders: {"{title}"} the notice title, {"{message}"} the notice,
-          {" {first_name}"} the applicant&apos;s first name, {"{link}"} the link to VERA.
+          Write the email applicants get. Keep {"{message}"} to include the notice VERA shows in the app. Placeholders:{" "}
+          {placeholderHelp(placeholders)}.
         </DialogDescription>
       </DialogHeader>
 
@@ -161,7 +174,7 @@ export function EmailTemplateDialog({ template, onClose }) {
           rows={8}
           value={draft.body}
           aria-invalid={bodyErrors.length ? true : undefined}
-          aria-describedby={bodyErrors.length ? "email-body-error email-body-help" : "email-body-help"}
+          aria-describedby={[bodyErrors.length && "email-body-error", leavesOutNotice && "email-body-warning", "email-body-help"].filter(Boolean).join(" ")}
           onFocus={() => (lastField.current = "body")}
           onChange={(e) => setDraft((d) => ({ ...d, body: e.target.value }))}
         />
@@ -170,11 +183,16 @@ export function EmailTemplateDialog({ template, onClose }) {
             {bodyErrors.join(" ")}
           </p>
         )}
+        {leavesOutNotice && (
+          <p id="email-body-warning" className="rounded-md bg-warning-soft px-3 py-2 text-body-sm text-warning">
+            {EMAIL_NO_MESSAGE_WARNING}
+          </p>
+        )}
         <p id="email-body-help" className="text-body-sm text-muted-foreground">
           {MESSAGE_HELP}
         </p>
         <div className="flex flex-wrap gap-2" role="group" aria-label="Insert a placeholder">
-          {EMAIL_PLACEHOLDERS.map((name) => (
+          {placeholders.map((name) => (
             <Button key={name} type="button" variant="secondary" size="sm" onClick={() => insert(name)}>
               {`{${name}}`}
             </Button>
@@ -225,8 +243,8 @@ export function EmailTemplateDialog({ template, onClose }) {
           title={confirm === "save" ? `Save the email for "${template.label}"?` : `Restore the default text of "${template.label}"?`}
           description={
             confirm === "save"
-              ? "Emails of this type not sent yet, and new ones, use this text. Emails already sent do not change."
-              : `Subject "${DEFAULT_EMAIL_TEMPLATE.subject}"; the body greets the applicant, then the notice and the link to VERA. Emails not sent yet use it too; emails already sent do not change.`
+              ? `Emails of this type not sent yet, and new ones, use this text. Emails already sent do not change.${leavesOutNotice ? ` ${EMAIL_NO_MESSAGE_WARNING}` : ""}`
+              :`Subject "${DEFAULT_EMAIL_TEMPLATE.subject}"; the body greets the applicant, then the notice and the link to VERA. Emails not sent yet use it too; emails already sent do not change.`
           }
           confirmLabel={confirm === "save" ? "Save email" : "Restore default"}
           pending={pending.isPending}

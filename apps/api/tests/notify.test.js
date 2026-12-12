@@ -1,7 +1,14 @@
 // Notification templates (docs/TRD.md §9): no company names, neutral shortlist wording.
 import { describe, expect, it, vi } from "vitest";
 
-import { APPLICANT_EMAIL_TYPES, finalInterviewLine, messageFor, notify } from "../src/domain/notify.js";
+import {
+  APPLICANT_EMAIL_TYPES,
+  emailDetails,
+  FINAL_INTERVIEW_EMAIL_TYPES,
+  finalInterviewLine,
+  messageFor,
+  notify,
+} from "../src/domain/notify.js";
 
 const vars = { jobTitle: "Cashier", conditions: ["Age must be between 18 and 35 (you are 40)."] };
 // Enough values for every applicant template (decision 55 test).
@@ -462,6 +469,65 @@ describe("decision 59 notices", () => {
   it("the client types are not applicant email types (no email_template row, never queued)", () => {
     for (const type of ["client_vacancy_sent", "client_vacancy_withdrawn", "hr_vacancy_approved", "hr_vacancy_changes_requested"]) {
       expect(APPLICANT_EMAIL_TYPES).not.toContain(type);
+    }
+  });
+});
+
+describe("emailDetails (decision 73: the detail placeholders of one email)", () => {
+  const RAW = {
+    jobTitle: "Cashier",
+    interviewAt: "2026-10-12T02:00:00.000Z",
+    finalInterviewAt: "2026-10-16T01:30:00.000Z",
+    meetingLink: "https://meet.google.com/abc-defg-hij",
+    interviewerName: "  Maria Santos ",
+    documentName: "Diploma",
+    dueAt: "2026-10-11T04:00:00.000Z",
+  };
+
+  it("an agency interview type: job, interview time in Philippine time (like the notices), link and interviewer", () => {
+    expect(emailDetails("interview_scheduled", RAW)).toEqual({
+      job_title: "Cashier",
+      interview_time: "Oct 12, 2026, 10:00 AM (Philippine time)",
+      meeting_link: "https://meet.google.com/abc-defg-hij",
+      interviewer: "Maria Santos",
+    });
+  });
+
+  it("the final-interview types read the client's final interview time, never the agency interview", () => {
+    for (const type of FINAL_INTERVIEW_EMAIL_TYPES) {
+      expect(emailDetails(type, RAW)).toEqual({ job_title: "Cashier", interview_time: "Oct 16, 2026, 9:30 AM (Philippine time)" });
+    }
+    expect(FINAL_INTERVIEW_EMAIL_TYPES).toEqual(["endorsement_notice", "final_interview_scheduled", "final_interview_rescheduled"]);
+  });
+
+  it("document_requested: job, document and deadline; job_invitation / rematch_offer: job and deadline; others: job only", () => {
+    expect(emailDetails("document_requested", RAW)).toEqual({
+      job_title: "Cashier",
+      document_name: "Diploma",
+      response_deadline: "Oct 11, 2026, 12:00 PM (Philippine time)",
+    });
+    for (const type of ["job_invitation", "rematch_offer"]) {
+      expect(emailDetails(type, RAW)).toEqual({ job_title: "Cashier", response_deadline: "Oct 11, 2026, 12:00 PM (Philippine time)" });
+    }
+    for (const type of ["hired", "job_invitation_expired", "rematch_offer_expired", "application_submitted"]) {
+      expect(emailDetails(type, RAW)).toEqual({ job_title: "Cashier" });
+    }
+  });
+
+  it("a missing value is null (renderEmail leaves it empty); a blank interviewer name too", () => {
+    expect(emailDetails("interview_rescheduled", { interviewerName: "   " })).toEqual({
+      job_title: null,
+      interview_time: null,
+      meeting_link: null,
+      interviewer: null,
+    });
+    expect(emailDetails("document_requested")).toEqual({ job_title: null, document_name: null, response_deadline: null });
+  });
+
+  it("a staff type gets no detail at all, and nothing ever names a company", () => {
+    expect(emailDetails("hr_rematch_offered", { ...RAW, companyName: "ClayGo" })).toEqual({});
+    for (const type of APPLICANT_EMAIL_TYPES) {
+      expect(JSON.stringify(emailDetails(type, { ...RAW, companyName: "ClayGo" }))).not.toMatch(/claygo|company/i);
     }
   });
 });

@@ -9,9 +9,21 @@
 // but the mark / COMMIT then failed, the row is still pending and is sent again (at-least-once delivery).
 // Decision 53: an interview email carries the calendar invite (.ics, METHOD:REQUEST) and a close-out email the CANCEL,
 // looked up at send time by the row's application_id + notification_type (Q30; no column on notification).
-import { applicantInviteText, EMAIL_EXPIRED_ERROR, INTERVIEW_STATUS as I, NOTIFICATION_TYPE as N } from "@vera/shared";
+// Decision 73: a template that uses detail placeholders ({job_title} {interview_time} …) gets their values read at send
+// time (the current state); a lookup error retries the email like a send error.
+import {
+  applicantInviteText,
+  DOCUMENT_TYPE_LABELS,
+  EMAIL_DETAIL_PLACEHOLDERS,
+  EMAIL_EXPIRED_ERROR,
+  ENDORSEMENT_OUTCOME,
+  INTERVIEW_STATUS as I,
+  INVITATION_KIND,
+  NOTIFICATION_TYPE as N,
+} from "@vera/shared";
 
 import { LIVE_INTERVIEW_STATUSES } from "../domain/interview.js";
+import { emailDetails } from "../domain/notify.js";
 import { dbErrorInfo } from "../lib/dbErrorInfo.js";
 import { addressOf, buildInvite, ICS_METHOD } from "../lib/ics.js";
 import { createMailer, missingSmtpKeys, renderEmail } from "../lib/mailer.js";
@@ -133,6 +145,97 @@ async function lookUpInvite(client, row, { organizer, now, logger }) {
   }
 }
 
+// ---------------------------------------------------------------- decision 73: the detail placeholders
+
+/** email_error of an attempt whose detail lookup failed (shown as the code in the Email log). */
+export const DETAILS_LOOKUP_FAILED = "DETAILS_LOOKUP_FAILED";
+
+/** The invitation notices have no application_id: their job and deadline come from the applicant's pool_invitation. */
+export const INVITATION_KIND_OF = Object.freeze({
+  [N.JOB_INVITATION]: INVITATION_KIND.JOB_INVITATION,
+  [N.JOB_INVITATION_EXPIRED]: INVITATION_KIND.JOB_INVITATION,
+  [N.REMATCH_OFFER]: INVITATION_KIND.REMATCH_OFFER,
+  [N.REMATCH_OFFER_EXPIRED]: INVITATION_KIND.REMATCH_OFFER,
+});
+
+/**
+ * Every value a detail placeholder can use, for one notification ($1), read at send time (owner: the current state).
+ * Job title only from job_vacancy: never a company column (rule 4). The application's latest interview attempt and its
+ * interviewer's name; its endorsement item's final interview time (one item, picked like the board's: the pending one
+ * first, board.repository.js); its latest document request up to this notice (same transaction = same created_at).
+ * Each alias names one table (email-details-columns.test.js checks every alias.column against the migrations). Without an application ($2 = the invitation kind): the applicant's latest
+ * pool_invitation of that kind up to this notice. A missing row gives nulls (the value is left empty).
+ */
+export const EMAIL_DETAILS_SQL = `
+  select coalesce(v.job_title, pv.job_title) as "jobTitle",
+         s.scheduled_at as "interviewAt", s.meeting_link as "meetingLink", iu.full_name as "interviewerName",
+         ei.client_interview_at as "finalInterviewAt",
+         r.document_type as "documentType", coalesce(r.due_at, pi.due_at) as "dueAt"
+    from public.notification n
+    left join public.application a on a.application_id = n.application_id
+    left join public.job_vacancy v on v.job_vacancy_id = a.job_vacancy_id
+    left join lateral (select s.scheduled_at, s.meeting_link, s.interviewer_id from public.interview_schedule s
+                        where s.application_id = n.application_id
+                        order by s.attempt_number desc limit 1) s on true
+    left join public.user_account iu on iu.user_account_id = s.interviewer_id
+    left join lateral (select ei.client_interview_at from public.endorsement_item ei
+                        where ei.application_id = n.application_id
+                        order by (ei.outcome = '${ENDORSEMENT_OUTCOME.PENDING}') desc, ei.endorsement_item_id
+                        limit 1) ei on true
+    left join lateral (select r.document_type, r.due_at from public.document_request r
+                        where r.application_id = n.application_id and r.created_at <= n.created_at
+                        order by r.created_at desc limit 1) r on true
+    left join lateral (select pi.job_vacancy_id, pi.due_at from public.pool_invitation pi
+                         join public.talent_pool tp on tp.talent_pool_id = pi.talent_pool_id
+                         join public.applicant ap on ap.applicant_id = tp.applicant_id
+                        where n.application_id is null and pi.kind = $2::public.invitation_kind
+                          and ap.user_account_id = n.user_account_id and pi.invited_at <= n.created_at
+                        order by pi.invited_at desc limit 1) pi on true
+    left join public.job_vacancy pv on pv.job_vacancy_id = pi.job_vacancy_id
+   where n.notification_id = $1::uuid`;
+
+const DETAIL_TOKEN = new RegExp(`\\{(${Object.keys(EMAIL_DETAIL_PLACEHOLDERS).join("|")})\\}`);
+
+/** Only a template that uses a detail placeholder looks them up (the default templates run no extra query). */
+export function usesDetails(row) {
+  return DETAIL_TOKEN.test(`${row.subject}\n${row.body}`);
+}
+
+/** The detail placeholders of one pending email (notify.js emailDetails keeps only those its type may use). */
+export async function findDetailsFor(client, row) {
+  const type = row.notification_type;
+  const { rows } = await client.query(EMAIL_DETAILS_SQL, [row.notification_id, INVITATION_KIND_OF[type] ?? null]);
+  const found = rows[0] ?? {};
+  return emailDetails(type, {
+    jobTitle: found.jobTitle,
+    interviewAt: found.interviewAt,
+    finalInterviewAt: found.finalInterviewAt,
+    meetingLink: found.meetingLink,
+    interviewerName: found.interviewerName,
+    documentName: found.documentType ? DOCUMENT_TYPE_LABELS[found.documentType] : null,
+    dueAt: found.dueAt,
+  });
+}
+
+/**
+ * Decision 73 (owner): the lookup runs inside a savepoint. A query error rolls the savepoint back and returns null: the
+ * email is NOT sent and the attempt counts like a send error (pending again, failed after MAX_ATTEMPTS). Only
+ * { notificationId, code } is logged. No detail placeholder in the template → {} without a query.
+ */
+async function lookUpDetails(client, row, { logger }) {
+  if (!usesDetails(row)) return {};
+  await client.query("savepoint details_lookup");
+  try {
+    const details = await findDetailsFor(client, row);
+    await client.query("release savepoint details_lookup");
+    return details;
+  } catch (error) {
+    await client.query("rollback to savepoint details_lookup");
+    logger?.warn({ notificationId: row.notification_id, code: error?.code ?? DETAILS_LOOKUP_FAILED }, "email not sent: details lookup failed");
+    return null;
+  }
+}
+
 /** A short, PII-free error for email_error: the nodemailer code and SMTP reply code only, never the message. */
 export function shortError(error) {
   return [error?.code, error?.responseCode].filter(Boolean).join(" ").slice(0, 40) || "SEND_FAILED";
@@ -141,6 +244,13 @@ export function shortError(error) {
 async function mark(client, id, fields) {
   const sets = Object.keys(fields).map((column, i) => `${column} = $${i + 2}`);
   await client.query(`update public.notification set ${sets.join(", ")} where notification_id = $1`, [id, ...Object.values(fields)]);
+}
+
+/** A failed attempt (a send error, or decision 73's details lookup): pending again, failed after MAX_ATTEMPTS. */
+async function markNotSent(client, id, attempts, code) {
+  const status = attempts >= MAX_ATTEMPTS ? "failed" : "pending";
+  await mark(client, id, { email_status: status, email_attempts: attempts, email_error: code });
+  return status === "failed" ? "failed" : "retry";
 }
 
 /**
@@ -184,21 +294,24 @@ export async function processOne({ pool, mailer, origin, now, tried, logger, org
       outcome = "expired";
     } else {
       const attempts = row.email_attempts + 1;
-      const invite = await lookUpInvite(client, row, { organizer, now, logger });
-      try {
-        const email = renderEmail(
-          { subject: row.subject, body: row.body },
-          { title: row.title, message: row.message, firstName: row.first_name, link: `${origin}${row.link_path ?? "/applicant"}` },
-          row.footer,
-        );
-        await mailer.send({ to: row.email, ...email, ...(invite ? { icalEvent: invite } : {}) });
-        await mark(client, row.notification_id, { email_status: "sent", email_sent_at: now, email_attempts: attempts, email_error: null });
-        outcome = "sent";
-      } catch (error) {
-        const status = attempts >= MAX_ATTEMPTS ? "failed" : "pending";
-        await mark(client, row.notification_id, { email_status: status, email_attempts: attempts, email_error: shortError(error) });
-        logger?.warn({ notificationId: row.notification_id, code: shortError(error), attempts }, "email not sent");
-        outcome = status === "failed" ? "failed" : "retry";
+      const details = await lookUpDetails(client, row, { logger }); // decision 73: null = the lookup failed
+      if (!details) {
+        outcome = await markNotSent(client, row.notification_id, attempts, DETAILS_LOOKUP_FAILED);
+      } else {
+        const invite = await lookUpInvite(client, row, { organizer, now, logger });
+        try {
+          const email = renderEmail(
+            { subject: row.subject, body: row.body },
+            { title: row.title, message: row.message, firstName: row.first_name, link: `${origin}${row.link_path ?? "/applicant"}`, details },
+            row.footer,
+          );
+          await mailer.send({ to: row.email, ...email, ...(invite ? { icalEvent: invite } : {}) });
+          await mark(client, row.notification_id, { email_status: "sent", email_sent_at: now, email_attempts: attempts, email_error: null });
+          outcome = "sent";
+        } catch (error) {
+          outcome = await markNotSent(client, row.notification_id, attempts, shortError(error));
+          logger?.warn({ notificationId: row.notification_id, code: shortError(error), attempts }, "email not sent");
+        }
       }
     }
     await client.query("COMMIT");

@@ -1,7 +1,8 @@
 // Decision 55 remainder (A14 HR and admin; A20; A2 / rule 4; Q29): Settings → Email templates.
-// A template only WRAPS the in-app notice ({title} {message} {first_name} {link}); the notice wording stays in
-// domain/notify.js TEMPLATES. Rules: @vera/shared emailTemplateErrors (length, known placeholders only, {message}
-// required, never {client_name}; the database check refuses {client_name} too). The footer is added by renderEmail.
+// The notice wording stays in domain/notify.js TEMPLATES. Decision 73: HR and the admin write the whole email; {message}
+// (the notice) is optional, and each type has its own detail placeholders. Rules: @vera/shared emailTemplateErrors
+// (length, only the type's placeholders, never {client_name}; the database check refuses {client_name} too). The
+// footer is added by renderEmail.
 // Every change writes one audit_log row (area email_template, entity = the type).
 // Item 65: the footer is editable (one system_setting key, email_footer; no row = the default EMAIL_FOOTER). Rules:
 // @vera/shared emailFooterErrors (plain text, 1–500, never {client_name}); its changes are audited in the same area
@@ -21,7 +22,7 @@ import {
 
 import { env } from "../../config/env.js";
 import { withTransaction } from "../../db/tx.js";
-import { APPLICANT_EMAIL_TYPES, messageFor } from "../../domain/notify.js";
+import { APPLICANT_EMAIL_TYPES, emailDetails, messageFor } from "../../domain/notify.js";
 import { notFound, validationError } from "../../lib/errors.js";
 import { EMAIL_FOOTER_SETTING, renderEmail } from "../../lib/mailer.js";
 import { insertAuditRows } from "../competencies/competencies.repository.js";
@@ -77,11 +78,16 @@ function throwIfErrors(errors) {
   if (errors.length > 0) throw validationError(errors.map((e) => e.message).join(" "), errors);
 }
 
-/** The draft, trimmed, or a 400 naming every problem. */
-function checkedDraft({ subject, body }) {
+/** The draft, trimmed, or a 400 naming every problem (decision 73: the placeholders of this type). */
+function checkedDraft({ subject, body }, key) {
   const draft = { subject: subject.trim(), body: body.trim() };
-  throwIfErrors(emailTemplateErrors(draft));
+  throwIfErrors(emailTemplateErrors(draft, key));
   return draft;
+}
+
+/** Decision 73: the type's detail placeholders filled from the samples, by the same emailDetails the worker uses. */
+function sampleDetails(key) {
+  return emailDetails(key, { ...SAMPLE_VARS, interviewAt: SAMPLE_VARS.scheduledAt, documentName: SAMPLE_VARS.documentLabel });
 }
 
 /** The footer draft, trimmed, or a 400 naming every problem. */
@@ -116,7 +122,7 @@ async function writeText(actorId, key, next, action) {
 /** PUT /api/admin/email-templates/:key { subject, body } */
 export async function saveTemplate(actorId, key, body) {
   assertKnownType(key);
-  return writeText(actorId, key, checkedDraft(body), AUDIT_ACTION.TEMPLATE_UPDATED);
+  return writeText(actorId, key, checkedDraft(body, key), AUDIT_ACTION.TEMPLATE_UPDATED);
 }
 
 /**
@@ -158,17 +164,18 @@ export async function setTemplateStatus(actorId, key, { isActive }) {
 
 /**
  * POST /api/admin/email-templates/:key/preview { subject, body, footer? }: the unsaved draft around this type's real
- * notice (sample values, the type's own link), through the same renderEmail the worker uses. Footer: the draft one when
- * given (the footer editor), else the saved one (default when none). Every problem of both drafts → one 400. Read-only.
+ * notice (sample values, the type's own link and detail placeholders), through the same renderEmail the worker uses.
+ * Footer: the draft one when given (the footer editor), else the saved one (default when none). Every problem of both
+ * drafts → one 400. Read-only.
  */
 export async function previewTemplate(key, { subject, body, footer }) {
   assertKnownType(key);
   const draft = { subject: subject.trim(), body: body.trim() };
-  throwIfErrors([...emailTemplateErrors(draft), ...(footer === undefined ? [] : emailFooterErrors(footer))]);
+  throwIfErrors([...emailTemplateErrors(draft, key), ...(footer === undefined ? [] : emailFooterErrors(footer))]);
   const usedFooter = footer === undefined ? ((await readFooter())?.footer ?? null) : footer.trim();
   const notice = messageFor(key, SAMPLE_VARS);
   const link = `${env.WEB_ORIGIN}${SAMPLE_LINK_PATH[key] ?? "/applicant"}`;
-  return renderEmail(draft, { ...notice, firstName: SAMPLE_FIRST_NAME, link }, usedFooter);
+  return renderEmail(draft, { ...notice, firstName: SAMPLE_FIRST_NAME, link, details: sampleDetails(key) }, usedFooter);
 }
 
 // ---------------------------------------------------------------- item 65: the footer

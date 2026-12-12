@@ -10,7 +10,7 @@ vi.mock("../src/db/pool.js", () => ({ pool: { query: vi.fn() } }));
 vi.mock("../src/db/tx.js", () => ({ withTransaction: vi.fn(async (_actor, fn) => fn(txClient)) }));
 vi.mock("../src/lib/supabaseAdmin.js", () => ({ supabaseAdmin: { auth: { getUser: vi.fn() } } }));
 
-const { DEFAULT_EMAIL_TEMPLATE, EMAIL_FOOTER, EMAIL_TYPE_LABELS } = await import("@vera/shared");
+const { DEFAULT_EMAIL_TEMPLATE, EMAIL_FOOTER, EMAIL_TYPE_LABELS, emailPlaceholdersFor } = await import("@vera/shared");
 const { pool } = await import("../src/db/pool.js");
 const { withTransaction } = await import("../src/db/tx.js");
 const { supabaseAdmin } = await import("../src/lib/supabaseAdmin.js");
@@ -215,10 +215,18 @@ describe("PUT /api/admin/email-templates/:key", () => {
     expect(audit).toEqual([]);
   });
 
+  // Decision 73: {job_title} is now a placeholder of every type, so the unknown one is {date}, and the message lists the
+  // type's own placeholders; "a body without {message}" is no longer refused (it saves, test below) and its case
+  // becomes a detail placeholder of another type.
   it.each([
-    ["an unknown placeholder", { subject: "{title} for {job_title}", body: DEFAULT_EMAIL_TEMPLATE.body }, "subject", "Unknown placeholder {job_title}. Use {title}, {message}, {first_name} or {link}."],
+    [
+      "an unknown placeholder",
+      { subject: "{title} on {date}", body: DEFAULT_EMAIL_TEMPLATE.body },
+      "subject",
+      "Unknown placeholder {date}. Use {title}, {message}, {first_name}, {link}, {job_title}, {interview_time}, {meeting_link} or {interviewer}.",
+    ],
     ["{client_name} (rule 4)", { subject: "{title}", body: "{message} at {client_name}" }, "body", "Emails never name the client company ({client_name})."],
-    ["a body without {message}", { subject: "{title}", body: "Hello {first_name}, see {link}" }, "body", "The body must contain {message}, the notice itself."],
+    ["a detail placeholder of another type", { subject: "{title}", body: "{message} Bring {document_name}." }, "body", "{document_name} is not available in this email."],
     ["an empty subject", { subject: " ", body: DEFAULT_EMAIL_TEMPLATE.body }, "subject", "Enter the subject."],
     ["a subject over 200", { subject: "x".repeat(201), body: DEFAULT_EMAIL_TEMPLATE.body }, "subject", "Use at most 200 characters in the subject."],
     ["a body over 5000", { subject: "{title}", body: `{message}${"x".repeat(4992)}` }, "body", "Use at most 5000 characters in the body."],
@@ -229,6 +237,25 @@ describe("PUT /api/admin/email-templates/:key", () => {
     expect(res.body.error.details).toContainEqual({ path: field, message });
     expect(withTransaction).not.toHaveBeenCalled();
     expect(audit).toEqual([]);
+  });
+
+  it("decision 73: the whole email without {message}, with the type's own placeholders, saves (a warning in the editor, not an error)", async () => {
+    const whole = {
+      subject: "Your interview for {job_title}",
+      body: "Hi {first_name},\n\nYour interview is on {interview_time} with {interviewer}.\nJoin: {meeting_link}\n\n{link}",
+    };
+    const res = await call("put", `/api/admin/email-templates/${INTERVIEW}`).send(whole);
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({ ...whole, isDefault: false, changed: true });
+    expect(rows[INTERVIEW]).toMatchObject({ ...whole, updatedBy: USER_ID });
+    expect(audit).toEqual([expect.objectContaining({ entityId: INTERVIEW, action: "template_updated", after: whole })]);
+  });
+
+  it("decision 73: the same detail placeholder is checked per type ({meeting_link} on 'hired' → 400, nothing written)", async () => {
+    const res = await call("put", "/api/admin/email-templates/hired").send({ subject: "{job_title}", body: "Hi. {meeting_link}" });
+    expect(res.status).toBe(400);
+    expect(res.body.error.details).toEqual([{ path: "body", message: "{meeting_link} is not available in this email." }]);
+    expect(withTransaction).not.toHaveBeenCalled();
   });
 
   it("an unknown type (a staff notice, or nonsense) → 404; a malformed key → 400", async () => {
@@ -322,6 +349,41 @@ describe("POST /api/admin/email-templates/:key/preview", () => {
     expect(res.body.data.text.trimEnd().endsWith(EMAIL_FOOTER)).toBe(true);
   });
 
+  // Decision 73: the type's detail placeholders are filled with the same sample values, through the worker's emailDetails.
+  it.each(APPLICANT_EMAIL_TYPES)("%s with every placeholder of its own and no {message}: all filled, never a company", async (key) => {
+    const own = emailPlaceholdersFor(key).filter((name) => name !== "message");
+    const res = await call("post", `/api/admin/email-templates/${key}/preview`).send({
+      subject: "{job_title}",
+      body: own.map((name) => `${name}=[{${name}}]`).join("\n"),
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.data.subject).toBe("Cashier");
+    const all = `${res.body.data.subject}\n${res.body.data.text}`;
+    expect(all).not.toMatch(/undefined|null|NaN|Invalid Date|\{[a-z_]+\}|=\[\]/);
+    expect(all).not.toMatch(/Kabayan|ClayGo|company/i);
+  });
+
+  it("decision 73: the interview preview, exactly (sample time in Philippine time, interviewer, link)", async () => {
+    const res = await call("post", `/api/admin/email-templates/${INTERVIEW}/preview`).send({
+      subject: "Interview: {job_title}",
+      body: "Hi {first_name}, {interview_time} with {interviewer}. Join: {meeting_link}",
+    });
+    expect(res.body.data).toEqual({
+      subject: "Interview: Cashier",
+      text: `Hi Juan, Dec 9, 2026, 9:00 AM (Philippine time) with Ana Reyes. Join: https://meet.google.com/abc-defg-hij\n\n--\n${EMAIL_FOOTER}\n`,
+    });
+    const final = await call("post", "/api/admin/email-templates/final_interview_scheduled/preview").send({ subject: "{title}", body: "{interview_time}" });
+    expect(final.body.data.text.startsWith("Dec 12, 2026, 10:00 AM (Philippine time)\n")).toBe(true); // the final interview's sample
+    const doc = await call("post", "/api/admin/email-templates/document_requested/preview").send({ subject: "{title}", body: "{document_name} by {response_deadline}" });
+    expect(doc.body.data.text.startsWith("Diploma by Dec 10, 2026, 5:00 PM (Philippine time)\n")).toBe(true);
+  });
+
+  it("decision 73: a detail placeholder the type does not have → 400 on the preview too", async () => {
+    const res = await call("post", "/api/admin/email-templates/hired/preview").send({ subject: "{title}", body: "{message} {interview_time}" });
+    expect(res.status).toBe(400);
+    expect(res.body.error.details).toEqual([{ path: "body", message: "{interview_time} is not available in this email." }]);
+  });
+
   it("an invalid draft → 400 like the save (e.g. {client_name})", async () => {
     const res = await call("post", `/api/admin/email-templates/${INTERVIEW}/preview`).send({ subject: "{client_name}", body: "{message}" });
     expect(res.status).toBe(400);
@@ -352,10 +414,11 @@ describe("POST /api/admin/email-templates/:key/preview", () => {
   });
 
   it("a footer draft is checked like the save: {client_name} or {link} → 400 naming it (with the template's own problems)", async () => {
-    const res = await call("post", `/api/admin/email-templates/${INTERVIEW}/preview`).send({ subject: "{title}", body: "no notice", footer: "For {client_name} at {link}" });
+    // Decision 73: "no notice" alone is valid now, so the template's own problem is a detail placeholder of another type.
+    const res = await call("post", `/api/admin/email-templates/${INTERVIEW}/preview`).send({ subject: "{title}", body: "no notice {document_name}", footer: "For {client_name} at {link}" });
     expect(res.status).toBe(400);
     expect(res.body.error.details).toEqual([
-      { path: "body", message: "The body must contain {message}, the notice itself." },
+      { path: "body", message: "{document_name} is not available in this email." },
       { path: "footer", message: "Emails never name the client company ({client_name})." },
       { path: "footer", message: "The footer is plain text: remove {link}." },
     ]);

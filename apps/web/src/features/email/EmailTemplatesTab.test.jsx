@@ -2,7 +2,8 @@
 // the pending count, the editor (inline errors from emailTemplateErrors, placeholder chips, the server preview), Save
 // and Restore default asking first. Item 65: the preview follows the draft (as sent, footer included), the {message}
 // helper, the Off note, no stale confirm error, spaces alone are no change; the footer card and its editor (inline
-// errors from emailFooterErrors, preview with the draft footer, Save and Restore default asking first).
+// errors from emailFooterErrors, preview with the draft footer, Save and Restore default asking first). Decision 73:
+// the type's own placeholders (chips, description, inline errors); without {message} a warning, repeated in the confirm.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -34,6 +35,8 @@ const TEMPLATES = [
 ];
 const PREVIEW = { subject: "VERA: Interview scheduled: Cashier", text: `Hi Juan,\n\nYour online interview…\n\nhttp://localhost:5173/applicant\n\n--\n${EMAIL_FOOTER}\n` };
 const DEFAULT_FOOTER = { footer: EMAIL_FOOTER, isDefault: true, updatedAt: null, updatedByName: null };
+// Decision 73: the owner's exact warning text (a template without {message}).
+const NO_MESSAGE_WARNING = "This email will not include the notice details (job, time, link). Applicants still see them in VERA.";
 const SAVED_FOOTER = { footer: "Confiable Manpower Solutions Inc.\nBulacan office", isDefault: false, updatedAt: "2026-12-06T03:00:00.000Z", updatedByName: "Ana Reyes" };
 let footer;
 
@@ -150,7 +153,7 @@ describe("Email templates tab: the editor", () => {
     expect(within(dialog).getByText("This email is off: applicants get only the notice in VERA until it is turned on.")).toBeInTheDocument();
   });
 
-  it("inline errors: an unknown placeholder, {client_name}, a body without {message}; Save stays disabled", async () => {
+  it("inline errors: an unknown placeholder (the type's names listed), {client_name}; a body without {message} is no error (decision 73); Save stays disabled", async () => {
     const user = renderTab();
     const dialog = await openEditor(user);
     const subject = within(dialog).getByLabelText("Subject");
@@ -161,11 +164,94 @@ describe("Email templates tab: the editor", () => {
     const body = within(dialog).getByLabelText("Body");
     await user.clear(body);
     await user.type(body, "Hello {{date}");
-    expect(within(dialog).getByText("Unknown placeholder {date}. Use {title}, {message}, {first_name} or {link}. The body must contain {message}, the notice itself.")).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(
+        "Unknown placeholder {date}. Use {title}, {message}, {first_name}, {link}, {job_title}, {interview_time}, {meeting_link} or {interviewer}.",
+        { selector: "#email-body-error" },
+      ),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByText(/The body must contain \{message\}/)).not.toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
     // no preview of text that cannot be sent; the old preview is not left on screen
     expect(within(dialog).getByText("Fix the text above to see the preview.")).toBeInTheDocument();
     expect(within(dialog).queryByLabelText("Preview message")).not.toBeInTheDocument();
+  });
+
+  it("decision 73: the description and the chips list this type's placeholders (the 4 of every type, then its details)", async () => {
+    const user = renderTab();
+    const dialog = await openEditor(user);
+    const chips = within(within(dialog).getByRole("group", { name: "Insert a placeholder" })).getAllByRole("button");
+    expect(chips.map((chip) => chip.textContent)).toEqual([
+      "{title}", "{message}", "{first_name}", "{link}", "{job_title}", "{interview_time}", "{meeting_link}", "{interviewer}",
+    ]);
+    expect(dialog).toHaveAccessibleDescription(
+      "Write the email applicants get. Keep {message} to include the notice VERA shows in the app. Placeholders: {title} the notice title; " +
+        "{message} the notice (job, time, link); {first_name} the applicant's first name; {link} the link to VERA; {job_title} the job title; " +
+        "{interview_time} the interview date and time (Philippine time); {meeting_link} the meeting link; {interviewer} the interviewer's name.",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    const deployed = await openEditor(user, "Deployed");
+    const deployedChips = within(within(deployed).getByRole("group", { name: "Insert a placeholder" })).getAllByRole("button");
+    expect(deployedChips.map((chip) => chip.textContent)).toEqual(["{title}", "{message}", "{first_name}", "{link}", "{job_title}"]);
+    expect(within(deployed).queryByRole("button", { name: "{interview_time}" })).not.toBeInTheDocument();
+  });
+
+  it("decision 73: a detail placeholder of another type is an inline error; Save stays disabled, no preview", async () => {
+    const user = renderTab();
+    const dialog = await openEditor(user);
+    const body = within(dialog).getByLabelText("Body");
+    await user.clear(body);
+    await user.type(body, "{{message} Bring your {{document_name}.");
+    expect(within(dialog).getByText("{document_name} is not available in this email.")).toBeInTheDocument();
+    expect(body).toHaveAttribute("aria-invalid", "true");
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(within(dialog).getByText("Fix the text above to see the preview.")).toBeInTheDocument();
+  });
+
+  it("decision 73: without {message} a warning shows (not an error), Save stays enabled, the confirm repeats it, and the draft is saved", async () => {
+    const user = renderTab();
+    const dialog = await openEditor(user);
+    expect(within(dialog).queryByText(NO_MESSAGE_WARNING)).not.toBeInTheDocument(); // the saved text keeps {message}
+    const body = within(dialog).getByLabelText("Body");
+    await user.clear(body);
+    await user.type(body, "Hi {{first_name}, your {{job_title} interview is on {{interview_time}: {{meeting_link}");
+    expect(within(dialog).getByText(NO_MESSAGE_WARNING)).toHaveClass("bg-warning-soft", "text-warning"); // the "This email is off" style
+    expect(body).not.toHaveAttribute("aria-invalid");
+    expect(body).toHaveAccessibleDescription(
+      `${NO_MESSAGE_WARNING} {message} is the system notice (job, schedule, link). VERA writes it, and the in-app notice shows the same text, so it cannot be edited here.`,
+    );
+    const sent = { subject: "VERA: {title}", body: "Hi {first_name}, your {job_title} interview is on {interview_time}: {meeting_link}" };
+    await waitFor(() => expect(api.post).toHaveBeenLastCalledWith("/admin/email-templates/interview_scheduled/preview", sent));
+    expect(await within(dialog).findByLabelText("Preview message")).toBeInTheDocument();
+    const save = within(dialog).getByRole("button", { name: "Save" });
+    expect(save).toBeEnabled();
+    await user.click(save);
+    const confirm = await screen.findByRole("dialog", { name: 'Save the email for "Interview scheduled"?' });
+    expect(confirm).toHaveTextContent(`Emails of this type not sent yet, and new ones, use this text. Emails already sent do not change. ${NO_MESSAGE_WARNING}`);
+    await user.click(within(confirm).getByRole("button", { name: "Save email" }));
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith("/admin/email-templates/interview_scheduled", sent));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Email template saved"));
+  });
+
+  it("decision 73: {message} in the subject alone is enough (no warning); putting it back removes the warning; the confirm has no warning", async () => {
+    const user = renderTab();
+    const dialog = await openEditor(user);
+    const subject = within(dialog).getByLabelText("Subject");
+    const body = within(dialog).getByLabelText("Body");
+    await user.clear(body);
+    await user.type(body, "Hi {{first_name}");
+    expect(within(dialog).getByText(NO_MESSAGE_WARNING)).toBeInTheDocument();
+    await user.clear(subject);
+    await user.type(subject, "{{message}");
+    expect(within(dialog).queryByText(NO_MESSAGE_WARNING)).not.toBeInTheDocument();
+    await user.clear(subject);
+    await user.type(subject, "VERA: {{title}");
+    expect(within(dialog).getByText(NO_MESSAGE_WARNING)).toBeInTheDocument();
+    await user.type(body, " {{message}");
+    expect(within(dialog).queryByText(NO_MESSAGE_WARNING)).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    const confirm = await screen.findByRole("dialog", { name: 'Save the email for "Interview scheduled"?' });
+    expect(confirm).not.toHaveTextContent("This email will not include the notice details");
   });
 
   it("spaces alone are not a change: Save stays disabled", async () => {

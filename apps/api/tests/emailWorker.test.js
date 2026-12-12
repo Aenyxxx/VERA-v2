@@ -2,6 +2,8 @@
 // with "for update of n skip locked" → send → mark → commit); a database error rolls back only that row. Staff notices
 // are never emailed (they are never 'pending'); the worker is off unless JOBS_ENABLED is true and SMTP is set.
 import { EventEmitter } from "node:events";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
@@ -10,7 +12,11 @@ import { NOTIFICATION_TYPE as N } from "@vera/shared";
 import { notifyStaff } from "../src/domain/notify.js";
 import {
   BATCH_SIZE,
+  DETAILS_LOOKUP_FAILED,
+  EMAIL_DETAILS_SQL,
+  findDetailsFor,
   findInviteFor,
+  INVITATION_KIND_OF,
   INVITE_SQL,
   MAX_ATTEMPTS,
   NEXT_PENDING_SQL,
@@ -18,6 +24,7 @@ import {
   runEmailBatch,
   shortError,
   startEmailWorker,
+  usesDetails,
 } from "../src/jobs/emailWorker.js";
 import { EMAIL_FOOTER_SETTING } from "../src/lib/mailer.js";
 
@@ -597,5 +604,244 @@ describe("decision 53: the calendar invite (.ics) on interview emails (Q30)", ()
 
   it("NEXT_PENDING_SQL reads the type and the application id for the lookup", () => {
     expect(NEXT_PENDING_SQL).toContain("n.notification_type, n.application_id");
+  });
+});
+
+// ---------------------------------------------------------------- decision 73: detail placeholders at send time
+
+describe("decision 73: the detail placeholders are read when the email is sent", () => {
+  const ID = "11111111-1111-4111-8111-111111111111";
+  const DETAIL_TEMPLATE = {
+    subject: "Interview: {job_title}",
+    body: "Hi {first_name},\n{interview_time} with {interviewer}\nJoin: {meeting_link}\nVERA: {link}",
+  };
+  const interviewRow = (over = {}) =>
+    pendingRow({ notification_id: ID, notification_type: "interview_scheduled", application_id: "app-1", ...DETAIL_TEMPLATE, ...over });
+  const FOUND = {
+    jobTitle: "Cashier",
+    interviewAt: "2026-12-09T01:00:00.000Z",
+    meetingLink: "https://meet.google.com/abc-defg-hij",
+    interviewerName: "Maria Santos",
+    finalInterviewAt: "2026-12-12T02:00:00.000Z",
+    documentType: "diploma",
+    dueAt: "2026-12-10T09:00:00.000Z",
+  };
+  const FOOTER = "\n\n--\nThis is an automated message. Please do not reply to this email.\nConfiable Manpower Solutions Inc.\n";
+
+  /** A pool whose clients answer EMAIL_DETAILS_SQL with `found` (a row, null = no row, or an Error to throw). */
+  function detailsPool(queue, found) {
+    const { pool, clients } = fakePool(queue);
+    const connect = pool.connect;
+    pool.connect = vi.fn(async () => {
+      const client = await connect();
+      const base = client.query.getMockImplementation();
+      client.query.mockImplementation(async (sql, params) => {
+        if (sql !== EMAIL_DETAILS_SQL) return base(sql, params);
+        client.queries.push([sql.trim(), params]);
+        if (found instanceof Error) throw found;
+        return { rows: found ? [found] : [] };
+      });
+      return client;
+    });
+    return { pool, clients };
+  }
+  async function run(queue, found) {
+    const { pool, clients } = detailsPool(queue, found);
+    const mailer = { send: vi.fn().mockResolvedValue({ messageId: "m" }) };
+    const warn = vi.fn();
+    const counts = await runEmailBatch({ pool, mailer, origin: "https://vera.example", now: NOW, logger: { warn, info: vi.fn(), error: vi.fn() } });
+    return { counts, mailer, warn, clients };
+  }
+  const detailCalls = (client) => client.queries.filter(([sql]) => sql === EMAIL_DETAILS_SQL.trim());
+
+  it("EMAIL_DETAILS_SQL: one notification; job title only (never a company column, rule 4); latest attempt; up to this notice", () => {
+    expect(EMAIL_DETAILS_SQL).not.toMatch(/company/i);
+    expect(EMAIL_DETAILS_SQL).toMatch(/where n\.notification_id = \$1::uuid/);
+    expect(EMAIL_DETAILS_SQL).toMatch(/select coalesce\(v\.job_title, pv\.job_title\) as "jobTitle"/);
+    expect([...EMAIL_DETAILS_SQL.matchAll(/\b(v|pv)\.(\w+)/g)].map(([, , column]) => column).sort()).toEqual([
+      "job_title", "job_title", "job_vacancy_id", "job_vacancy_id",
+    ]);
+    expect(EMAIL_DETAILS_SQL).toMatch(/from public\.interview_schedule s\s+where s\.application_id = n\.application_id\s+order by s\.attempt_number desc limit 1\) s on true/);
+    expect(EMAIL_DETAILS_SQL).toMatch(/left join public\.user_account iu on iu\.user_account_id = s\.interviewer_id/);
+    expect(EMAIL_DETAILS_SQL).toMatch(/r\.application_id = n\.application_id and r\.created_at <= n\.created_at\s+order by r\.created_at desc limit 1\) r on true/);
+    expect(EMAIL_DETAILS_SQL).toMatch(/where n\.application_id is null and pi\.kind = \$2::public\.invitation_kind/);
+    expect(EMAIL_DETAILS_SQL).toMatch(/ap\.user_account_id = n\.user_account_id and pi\.invited_at <= n\.created_at\s+order by pi\.invited_at desc limit 1\) pi on true/);
+    expect(EMAIL_DETAILS_SQL).not.toMatch(/for update/);
+  });
+
+  it("EMAIL_DETAILS_SQL: ONE endorsement item per application, picked with the board's exact order (the pending one first)", () => {
+    expect(EMAIL_DETAILS_SQL).not.toMatch(/left join public\.endorsement_item ei on/);
+    expect(EMAIL_DETAILS_SQL).toMatch(
+      /left join lateral \(select ei\.client_interview_at from public\.endorsement_item ei\s+where ei\.application_id = n\.application_id\s+order by \(ei\.outcome = 'pending'\) desc, ei\.endorsement_item_id\s+limit 1\) ei on true/,
+    );
+    // The board's endorsement item (board.repository.js) still uses this order; the worker copies it with alias ei.
+    const board = readFileSync(path.join(import.meta.dirname, "../src/modules/board/board.repository.js"), "utf8");
+    expect(board).toMatch(
+      /from public\.endorsement_item i\s+where i\.application_id = a\.application_id\s+order by \(i\.outcome = '\$\{ENDORSEMENT_OUTCOME\.PENDING\}'\) desc, i\.endorsement_item_id\s+limit 1\) i on true/,
+    );
+  });
+
+  it("two endorsement items for one application: the pending one's client_interview_at is used, not the first or the latest row", async () => {
+    // A mock cannot run SQL: this fake answers EMAIL_DETAILS_SQL by applying the order the SQL text pins above
+    // ((outcome = 'pending') desc, endorsement_item_id) to the application's items, then limit 1.
+    const items = [
+      { endorsement_item_id: "1aaaaaaa-0000-4000-8000-000000000000", application_id: "app-1", outcome: "not_hired", client_interview_at: "2026-12-01T02:00:00.000Z" },
+      { endorsement_item_id: "2bbbbbbb-0000-4000-8000-000000000000", application_id: "app-1", outcome: "pending", client_interview_at: "2026-12-12T02:00:00.000Z" },
+      { endorsement_item_id: "3ccccccc-0000-4000-8000-000000000000", application_id: "app-1", outcome: "hired", client_interview_at: "2026-12-20T02:00:00.000Z" },
+    ];
+    const [picked] = items
+      .filter((item) => item.application_id === "app-1")
+      .sort((x, y) => (y.outcome === "pending") - (x.outcome === "pending") || x.endorsement_item_id.localeCompare(y.endorsement_item_id));
+    const row = interviewRow({ notification_type: "final_interview_scheduled", subject: "{job_title}", body: "On {interview_time}." });
+    const { mailer, clients } = await run([row], { jobTitle: "Cashier", finalInterviewAt: picked.client_interview_at });
+    expect(picked.outcome).toBe("pending");
+    expect(detailCalls(clients[0])).toHaveLength(1);
+    expect(mailer.send.mock.calls[0][0].text).toBe(`On Dec 12, 2026, 10:00 AM (Philippine time).${FOOTER}`);
+  });
+
+  it("usesDetails: only a template with a detail placeholder; INVITATION_KIND_OF covers the 4 invitation notices", () => {
+    expect(usesDetails(pendingRow())).toBe(false);
+    expect(usesDetails(pendingRow({ subject: "{job_title}" }))).toBe(true);
+    expect(usesDetails(pendingRow({ body: "{response_deadline}" }))).toBe(true);
+    expect(usesDetails(pendingRow({ body: "{job} {company}" }))).toBe(false);
+    expect(INVITATION_KIND_OF).toEqual({
+      job_invitation: "job_invitation",
+      job_invitation_expired: "job_invitation",
+      rematch_offer: "rematch_offer",
+      rematch_offer_expired: "rematch_offer",
+    });
+  });
+
+  it("the default template never runs the lookup: the same queries and the same email as before", async () => {
+    const { counts, mailer, clients } = await run([pendingRow({ notification_type: "interview_scheduled", application_id: "app-1" })], new Error("never"));
+    expect(counts.sent).toBe(1);
+    expect(sqlOf(clients[0])).toEqual(["BEGIN", "select", "update", "COMMIT"]);
+    expect(detailCalls(clients[0])).toHaveLength(0);
+    expect(mailer.send.mock.calls[0][0].text).toBe(
+      `Hello Ana,\n\nYour application for Cashier was received.\n\nSee it in VERA: https://vera.example/applicant${FOOTER}`,
+    );
+  });
+
+  it("an interview email: the values of the latest attempt, in Philippine time, inside a released savepoint", async () => {
+    const { counts, mailer, clients } = await run([interviewRow()], FOUND);
+    expect(counts.sent).toBe(1);
+    expect(mailer.send.mock.calls[0][0]).toEqual({
+      to: "ana@example.com",
+      subject: "Interview: Cashier",
+      text:
+        "Hi Ana,\nDec 9, 2026, 9:00 AM (Philippine time) with Maria Santos\n" +
+        `Join: https://meet.google.com/abc-defg-hij\nVERA: https://vera.example/applicant${FOOTER}`,
+    });
+    expect(detailCalls(clients[0])[0][1]).toEqual([ID, null]);
+    const sqls = clients[0].queries.map(([sql]) => sql);
+    expect(sqls).toContain("savepoint details_lookup");
+    expect(sqls).toContain("release savepoint details_lookup");
+    expect(sqls).not.toContain("rollback to savepoint details_lookup");
+    expect(updatesOf(clients[0])[0][1]).toEqual([ID, "sent", NOW, 1, null]);
+  });
+
+  it("a final-interview email reads the client's final interview time; a document request its document and deadline", async () => {
+    const final = await run([interviewRow({ notification_type: "final_interview_scheduled", subject: "{job_title}", body: "On {interview_time}." })], FOUND);
+    expect(final.mailer.send.mock.calls[0][0].text).toBe(`On Dec 12, 2026, 10:00 AM (Philippine time).${FOOTER}`);
+    const doc = await run(
+      [interviewRow({ notification_type: "document_requested", subject: "{document_name}", body: "Upload it by {response_deadline}." })],
+      FOUND,
+    );
+    expect(doc.mailer.send.mock.calls[0][0]).toMatchObject({
+      subject: "Diploma",
+      text: `Upload it by Dec 10, 2026, 5:00 PM (Philippine time).${FOOTER}`,
+    });
+  });
+
+  it("an invitation (no application_id) looks up its own kind of pool_invitation", async () => {
+    const row = interviewRow({ notification_type: "rematch_offer", application_id: null, subject: "{job_title}", body: "Answer by {response_deadline}." });
+    const { mailer, clients } = await run([row], { jobTitle: "Store Crew", dueAt: FOUND.dueAt });
+    expect(detailCalls(clients[0])[0][1]).toEqual([ID, "rematch_offer"]);
+    expect(mailer.send.mock.calls[0][0]).toMatchObject({ subject: "Store Crew", text: `Answer by Dec 10, 2026, 5:00 PM (Philippine time).${FOOTER}` });
+  });
+
+  it("a value that is simply missing (no attempt row, no deadline) renders empty and the email is sent", async () => {
+    for (const found of [null, { jobTitle: null, interviewAt: null, meetingLink: null, interviewerName: null }]) {
+      const { counts, mailer } = await run([interviewRow()], found);
+      expect(counts.sent).toBe(1);
+      const { subject, text } = mailer.send.mock.calls[0][0];
+      expect(subject).toBe("Interview: ");
+      expect(text).toBe(`Hi Ana,\n with \nJoin: \nVERA: https://vera.example/applicant${FOOTER}`);
+      expect(`${subject}${text}`).not.toMatch(/undefined|null/);
+    }
+  });
+
+  it("owner: a lookup ERROR is a failed attempt: not sent, attempts + 1, still pending; savepoint rolled back; id + code logged", async () => {
+    const lost = Object.assign(new Error('relation "public.endorsement_item" does not exist'), { code: "42P01" });
+    const { counts, mailer, warn, clients } = await run([interviewRow()], lost);
+    expect(counts).toMatchObject({ retry: 1, sent: 0, error: 0 });
+    expect(mailer.send).not.toHaveBeenCalled();
+    expect(updatesOf(clients[0])).toHaveLength(1);
+    expect(updatesOf(clients[0])[0][1]).toEqual([ID, "pending", 1, DETAILS_LOOKUP_FAILED]);
+    expect(DETAILS_LOOKUP_FAILED).toBe("DETAILS_LOOKUP_FAILED");
+    const sqls = clients[0].queries.map(([sql]) => sql);
+    expect(sqls.indexOf("rollback to savepoint details_lookup")).toBeGreaterThan(sqls.indexOf("savepoint details_lookup"));
+    expect(sqls.indexOf("rollback to savepoint details_lookup")).toBeLessThan(sqls.findIndex((sql) => sql.startsWith("update public.notification")));
+    expect(sqls).not.toContain("release savepoint details_lookup");
+    expect(sqls.at(-1)).toBe("COMMIT");
+    expect(warn).toHaveBeenCalledOnce();
+    expect(warn).toHaveBeenCalledWith({ notificationId: ID, code: "42P01" }, "email not sent: details lookup failed");
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(/ana@example|Cashier|endorsement_item/);
+  });
+
+  it("the 3rd failed lookup marks the email failed (the existing maximum; shown in the Email log); a code-less error still logs a code", async () => {
+    const results = [];
+    for (const attempts of [0, 1, 2]) {
+      const { pool, clients } = detailsPool([interviewRow({ email_attempts: attempts })], new Error("boom"));
+      const warn = vi.fn();
+      const mailer = { send: vi.fn() };
+      const outcome = await processOne({ pool, mailer, origin: "https://vera.example", now: NOW, tried: [], logger: { warn } });
+      expect(mailer.send).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith({ notificationId: ID, code: DETAILS_LOOKUP_FAILED }, "email not sent: details lookup failed");
+      results.push([outcome, updatesOf(clients[0])[0][1]]);
+    }
+    expect(results).toEqual([
+      ["retry", [ID, "pending", 1, DETAILS_LOOKUP_FAILED]],
+      ["retry", [ID, "pending", 2, DETAILS_LOOKUP_FAILED]],
+      ["failed", [ID, "failed", 3, DETAILS_LOOKUP_FAILED]],
+    ]);
+  });
+
+  it("a failed lookup is not retried in the same run, and the next row (default template) is still sent", async () => {
+    const second = pendingRow({ notification_id: "22222222-2222-4222-8222-222222222222" });
+    const { counts, mailer, clients } = await run([interviewRow(), second], new Error("boom"));
+    expect(counts).toMatchObject({ retry: 1, sent: 1, error: 0 });
+    expect(mailer.send).toHaveBeenCalledOnce();
+    expect(detailCalls(clients[0])).toHaveLength(1);
+    expect(detailCalls(clients[1])).toHaveLength(0);
+  });
+
+  it("a detail template still carries the calendar invite: the details are looked up first, then the invite", async () => {
+    const { pool, clients } = detailsPool([interviewRow()], FOUND);
+    const connect = pool.connect;
+    pool.connect = vi.fn(async () => {
+      const client = await connect();
+      const base = client.query.getMockImplementation();
+      client.query.mockImplementation(async (sql, params) => {
+        if (sql !== INVITE_SQL) return base(sql, params);
+        client.queries.push([sql.trim(), params]);
+        return {
+          rows: [{ status: "confirmed", scheduledAt: FOUND.interviewAt, durationMinutes: 30, meetingLink: FOUND.meetingLink, reminders: [], jobTitle: "Cashier", before: 0, after: 0, inviteSent: false, inviteWithNotice: true }],
+        };
+      });
+      return client;
+    });
+    const mailer = { send: vi.fn().mockResolvedValue({ messageId: "m" }) };
+    await runEmailBatch({ pool, mailer, origin: "https://vera.example", now: NOW, organizer: "agency@gmail.com" });
+    expect(mailer.send.mock.calls[0][0].icalEvent.method).toBe("REQUEST");
+    expect(mailer.send.mock.calls[0][0].subject).toBe("Interview: Cashier");
+    const sqls = clients[0].queries.map(([sql]) => sql);
+    expect(sqls.indexOf(EMAIL_DETAILS_SQL.trim())).toBeLessThan(sqls.indexOf(INVITE_SQL.trim()));
+  });
+
+  it("findDetailsFor keeps only the type's own placeholders (a 'hired' row gets job_title only)", async () => {
+    const client = { query: vi.fn().mockResolvedValue({ rows: [FOUND] }) };
+    expect(await findDetailsFor(client, interviewRow({ notification_type: "hired" }))).toEqual({ job_title: "Cashier" });
+    expect(client.query).toHaveBeenCalledWith(EMAIL_DETAILS_SQL, [ID, null]);
   });
 });

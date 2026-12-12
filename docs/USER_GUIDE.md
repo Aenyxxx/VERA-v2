@@ -493,13 +493,18 @@ Response deadline 3 days · max 2 reschedule requests · default matching thresh
 ### 4.21 Email templates and email log (HR and Admin; v2, decision 55)
 **Email templates** (System Settings → **Email templates**)
 1. The table has one row for each applicant notice that is emailed: **Notice**, **Subject**, **Status** (**Active** / **Off**) and **Last edited** ("Default text" until someone edits it).
-2. **Edit** opens the email. The email wraps the notice VERA already shows the applicant, so you edit only the text around it:
-   - **Subject** and **Body** may use four placeholders: {title} (the notice title), {message} (the notice), {first_name} (the applicant's first name) and {link} (the link to VERA). Click a placeholder button to insert it at the cursor.
-   - The body must contain {message}. {message} is the system notice (job, schedule, link): VERA writes it, and the in-app notice shows the same text, so it cannot be edited here.
-   - {client_name} is never allowed, because applicants never see the client company. Any other {word} is refused too.
+2. **Edit** opens the email. You write the whole email (subject and body); keep {message} if it should include the notice VERA shows the applicant in the app *(decision 73, Dec 12, 2026)*:
+   - **Subject** and **Body** may use the placeholders listed in the editor for that email. Every email has {title} (the notice title), {message} (the notice: job, time, link), {first_name} (the applicant's first name), {link} (the link to VERA) and {job_title} (the job title). Some emails have more:
+     - **Interview scheduled**, **Interview time changed**, **Reschedule request declined:** {interview_time} (the interview date and time, Philippine time), {meeting_link} (the meeting link), {interviewer} (the interviewer's name).
+     - **Selected for endorsement**, **Final interview scheduled**, **Final interview time changed:** {interview_time} (the client's final interview, Philippine time).
+     - **Document requested:** {document_name} (the requested document) and {response_deadline} (the deadline to respond, Philippine time).
+     - **Job invitation**, **Another job for you (rematch offer):** {response_deadline}.
+   - Click a placeholder button to insert it at the cursor. VERA fills the values when it sends the email; a value that does not exist yet (for example no deadline) is left empty.
+   - {message} is optional. Without it, the editor shows "This email will not include the notice details (job, time, link). Applicants still see them in VERA." and **Save** repeats it; you can still save. {message} is the system notice (job, schedule, link): VERA writes it, and the in-app notice shows the same text, so it cannot be edited here.
+   - {client_name} is never allowed, because applicants never see the client company. A placeholder of another email ("{document_name} is not available in this email.") and any other {word} are refused too.
    - **Preview (as sent, with sample values)** updates by itself a moment after you stop typing (first name "Juan"). It is exactly the email VERA sends: subject, text, link and footer. While the text has an error, no preview is shown.
    - An email that is turned off says so at the top of the editor.
-   - **Save** asks first: "Emails of this type not sent yet, and new ones, use this text. Emails already sent do not change."
+   - **Save** asks first: "Emails of this type not sent yet, and new ones, use this text. Emails already sent do not change." (plus the warning above when the email has no {message}).
    - **Restore default** asks first, then puts back the default text (the email stays on or off as it was).
    *(Item 65, Dec 12, 2026.)*
 2a. **Footer** (the card above the table): the text added under every email, after a "--" line. It shows **Default text** or who last edited it and when.
@@ -518,7 +523,7 @@ Response deadline 3 days · max 2 reschedule requests · default matching thresh
 2. **Delivery** is one of four:
    - **Pending:** waiting to be sent; VERA tries up to 3 times.
    - **Sent.**
-   - **Failed:** 3 tries failed. The short error code shows under the badge.
+   - **Failed:** 3 tries failed. The short error code shows under the badge. **DETAILS_LOOKUP_FAILED** means VERA could not read the values of the email's placeholders ({job_title} …) from the database; it is not sent with empty details, and each failed try shows the same code while the email is still Pending *(decision 73)*.
    - **Expired:** not sent within 24 hours, so it is never sent.
 3. **Filters:** **Delivery**, **From** / **To** (Philippine dates), **Vacancy** and **Applicant** (name or email).
    - The filters stay in the page address, so a copied link keeps them.

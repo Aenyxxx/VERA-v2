@@ -2,7 +2,7 @@
 // status change. Decision 55 (v2): an applicant notice whose type has an active email_template is also queued for
 // email (email_status 'pending', same insert, same transaction); the email worker (src/jobs/emailWorker.js) sends it.
 // Staff notices stay in-app only ('not_required'). Messages never name the client company (CLAUDE.md rule 4).
-import { ACCOUNT_STATUS, NOTIFICATION_TYPE as N, ROLES, STAFF_ROLES } from "@vera/shared";
+import { ACCOUNT_STATUS, EMAIL_DETAIL_PLACEHOLDERS, NOTIFICATION_TYPE as N, ROLES, STAFF_ROLES } from "@vera/shared";
 
 const manila = new Intl.DateTimeFormat("en-US", {
   timeZone: "Asia/Manila",
@@ -320,6 +320,28 @@ export const APPLICANT_EMAIL_TYPES = Object.freeze([
 /** Title and message for a notification type (also returned to the applicant right after applying). */
 export function messageFor(type, vars) {
   return TEMPLATES[type](vars);
+}
+
+/** Decision 73: on these types {interview_time} is the client's final interview, not the agency interview. */
+export const FINAL_INTERVIEW_EMAIL_TYPES = Object.freeze([N.ENDORSEMENT_NOTICE, N.FINAL_INTERVIEW_SCHEDULED, N.FINAL_INTERVIEW_RESCHEDULED]);
+
+/**
+ * Decision 73: the detail placeholders of one applicant email, only those EMAIL_DETAIL_PLACEHOLDERS (@vera/shared)
+ * allows for this type. Times read like the notices ("… (Philippine time)"). A missing value is null, which renderEmail
+ * leaves empty. Never the client company (rule 4): the inputs are the job title, the times, the meeting link, the
+ * interviewer's name and the document label. The email worker reads them when it sends; the previews pass samples.
+ */
+export function emailDetails(type, { jobTitle, interviewAt, finalInterviewAt, meetingLink, interviewerName, documentName, dueAt } = {}) {
+  const time = FINAL_INTERVIEW_EMAIL_TYPES.includes(type) ? finalInterviewAt : interviewAt;
+  const all = {
+    job_title: jobTitle || null,
+    interview_time: time ? due(time) : null,
+    meeting_link: meetingLink || null,
+    interviewer: interviewerName?.trim() || null,
+    document_name: documentName || null,
+    response_deadline: dueAt ? due(dueAt) : null,
+  };
+  return Object.fromEntries(Object.entries(all).filter(([name]) => EMAIL_DETAIL_PLACEHOLDERS[name].includes(type)));
 }
 
 /**

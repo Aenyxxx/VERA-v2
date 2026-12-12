@@ -3,17 +3,24 @@
 // applicant types (= notify.js APPLICANT_EMAIL_TYPES); emailTemplateErrors is the rule the API and the editor share.
 // Item 65: the footer rule (emailFooterErrors), the footer in use (emailFooterText), and the proof that its
 // system_setting key needs no migration.
+// Decision 73: {message} is optional (a warning, not an error); each type has its own detail placeholders; no
+// database constraint requires {message} (no migration).
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import {
   DEFAULT_EMAIL_TEMPLATE,
+  EMAIL_DETAIL_PLACEHOLDERS,
   EMAIL_FOOTER,
   EMAIL_FOOTER_MAX,
+  EMAIL_NO_MESSAGE_WARNING,
+  EMAIL_PLACEHOLDER_HELP,
   EMAIL_PLACEHOLDERS,
   EMAIL_TYPE_LABELS,
   emailFooterErrors,
   emailFooterText,
+  emailLeavesOutNotice,
+  emailPlaceholdersFor,
   emailTemplateErrors,
 } from "@vera/shared";
 import { describe, expect, it } from "vitest";
@@ -74,10 +81,12 @@ describe("emailTemplateErrors (the rule the API enforces and the editor shows)",
     ]);
   });
 
-  it("a body without {message} is refused (the notice would be dropped); the subject need not have it", () => {
-    expect(emailTemplateErrors({ subject: "{title}", body: "Hello {first_name}, see {link}" })).toEqual([
-      { path: "body", message: "The body must contain {message}, the notice itself." },
-    ]);
+  // Decision 73 (changed from "a body without {message} is refused"): {message} is optional; the editor warns instead.
+  it("a body without {message} can be saved (decision 73); emailLeavesOutNotice gives the warning", () => {
+    const draft = { subject: "{title}", body: "Hello {first_name}, see {link}" };
+    expect(emailTemplateErrors(draft)).toEqual([]);
+    expect(emailTemplateErrors(draft, "interview_scheduled")).toEqual([]);
+    expect(emailLeavesOutNotice(draft)).toBe(true);
   });
 
   it("lengths: subject 1–200, body 1–5000 after trimming", () => {
@@ -94,6 +103,115 @@ describe("emailTemplateErrors (the rule the API enforces and the editor shows)",
 
   it("braces that are not a placeholder ({ a b }, {}, {1x}) are plain text", () => {
     expect(emailTemplateErrors({ subject: "{title} {}", body: "{message} { see } {1x}" })).toEqual([]);
+  });
+});
+
+describe("decision 73: the detail placeholders of each type", () => {
+  const INTERVIEW = ["interview_scheduled", "interview_rescheduled", "reschedule_declined"];
+  const FINAL = ["endorsement_notice", "final_interview_scheduled", "final_interview_rescheduled"];
+
+  it("the six names, the types of each (all known applicant types), and help for every placeholder", () => {
+    expect(EMAIL_DETAIL_PLACEHOLDERS).toEqual({
+      job_title: Object.keys(EMAIL_TYPE_LABELS),
+      interview_time: [...INTERVIEW, ...FINAL],
+      meeting_link: INTERVIEW,
+      interviewer: INTERVIEW,
+      document_name: ["document_requested"],
+      response_deadline: ["document_requested", "job_invitation", "rematch_offer"],
+    });
+    expect(EMAIL_DETAIL_PLACEHOLDERS.job_title).toHaveLength(27);
+    for (const types of Object.values(EMAIL_DETAIL_PLACEHOLDERS)) {
+      for (const type of types) expect(APPLICANT_EMAIL_TYPES).toContain(type);
+    }
+    expect(Object.keys(EMAIL_PLACEHOLDER_HELP)).toEqual([...EMAIL_PLACEHOLDERS, ...Object.keys(EMAIL_DETAIL_PLACEHOLDERS)]);
+    expect(Object.keys(EMAIL_DETAIL_PLACEHOLDERS)).not.toContain("client_name");
+  });
+
+  it("emailPlaceholdersFor: the four of every type, then the type's own, in a fixed order; no type = the four", () => {
+    expect(emailPlaceholdersFor("interview_scheduled")).toEqual([
+      "title", "message", "first_name", "link", "job_title", "interview_time", "meeting_link", "interviewer",
+    ]);
+    expect(emailPlaceholdersFor("document_requested")).toEqual([
+      "title", "message", "first_name", "link", "job_title", "document_name", "response_deadline",
+    ]);
+    expect(emailPlaceholdersFor("final_interview_scheduled")).toEqual(["title", "message", "first_name", "link", "job_title", "interview_time"]);
+    expect(emailPlaceholdersFor("job_invitation")).toEqual(["title", "message", "first_name", "link", "job_title", "response_deadline"]);
+    expect(emailPlaceholdersFor("hired")).toEqual(["title", "message", "first_name", "link", "job_title"]);
+    expect(emailPlaceholdersFor(null)).toEqual(EMAIL_PLACEHOLDERS);
+    expect(emailPlaceholdersFor("hr_interview_confirmed")).toEqual(EMAIL_PLACEHOLDERS); // staff types are never emailed
+  });
+
+  it("a type's own placeholders are fine, in the subject and the body, without {message}", () => {
+    expect(
+      emailTemplateErrors(
+        { subject: "Interview: {job_title}", body: "Hi {first_name}, {interview_time} with {interviewer}: {meeting_link}" },
+        "interview_rescheduled",
+      ),
+    ).toEqual([]);
+    expect(emailTemplateErrors({ subject: "{job_title}", body: "Upload {document_name} by {response_deadline}." }, "document_requested")).toEqual([]);
+  });
+
+  it("a detail placeholder of another type → 'not available in this email' (once per name and field)", () => {
+    expect(
+      emailTemplateErrors({ subject: "{meeting_link}", body: "{message} {document_name} {document_name} {interview_time}" }, "hired"),
+    ).toEqual([
+      { path: "subject", message: "{meeting_link} is not available in this email." },
+      { path: "body", message: "{document_name} is not available in this email." },
+      { path: "body", message: "{interview_time} is not available in this email." },
+    ]);
+  });
+
+  it("an unknown placeholder names the type's own placeholders; without a type, the four", () => {
+    expect(emailTemplateErrors({ subject: "{title}", body: "{message} {date}" }, "document_requested")).toEqual([
+      {
+        path: "body",
+        message: "Unknown placeholder {date}. Use {title}, {message}, {first_name}, {link}, {job_title}, {document_name} or {response_deadline}.",
+      },
+    ]);
+    expect(emailTemplateErrors({ subject: "{title}", body: "{message} {constructor}" }, "hired")).toEqual([
+      { path: "body", message: "Unknown placeholder {constructor}. Use {title}, {message}, {first_name}, {link} or {job_title}." },
+    ]);
+  });
+
+  it("{client_name} is refused on every type (rule 4)", () => {
+    for (const type of APPLICANT_EMAIL_TYPES) {
+      expect(emailTemplateErrors({ subject: "{title}", body: "{message} {client_name}" }, type)).toEqual([
+        { path: "body", message: "Emails never name the client company ({client_name})." },
+      ]);
+    }
+  });
+
+  it("the default template passes on every type and keeps the notice", () => {
+    for (const type of APPLICANT_EMAIL_TYPES) expect(emailTemplateErrors(DEFAULT_EMAIL_TEMPLATE, type)).toEqual([]);
+    expect(emailLeavesOutNotice(DEFAULT_EMAIL_TEMPLATE)).toBe(false);
+  });
+
+  it("emailLeavesOutNotice: {message} in the subject or the body keeps the notice; split across them does not count", () => {
+    expect(emailLeavesOutNotice({ subject: "{message}", body: "Hi" })).toBe(false);
+    expect(emailLeavesOutNotice({ subject: "Hi", body: "x {message} y" })).toBe(false);
+    expect(emailLeavesOutNotice({ subject: "{mess", body: "age}" })).toBe(true);
+    expect(emailLeavesOutNotice({ subject: undefined, body: undefined })).toBe(true);
+  });
+
+  it("the owner's warning text", () => {
+    expect(EMAIL_NO_MESSAGE_WARNING).toBe(
+      "This email will not include the notice details (job, time, link). Applicants still see them in VERA.",
+    );
+  });
+});
+
+describe("decision 73 needs no migration: no database rule requires {message}", () => {
+  const migrationsDir = path.join(root, "supabase/migrations");
+  const files = readdirSync(migrationsDir).filter((f) => f.endsWith(".sql"));
+
+  it("the only email_template checks are the lengths and {client_name}; no migration mentions {message} in a check", () => {
+    const table = seedSql.match(/create table if not exists public\.email_template \(([\s\S]*?)\n\);/)[1];
+    expect(table).not.toContain("{message}");
+    expect([...table.matchAll(/check \(/g)]).toHaveLength(3);
+    for (const file of files) {
+      const code = readFileSync(path.join(migrationsDir, file), "utf8").replace(/--.*$/gm, ""); // SQL without comments
+      expect(`${file}: ${/check\s*\([^;]*\{message\}/i.test(code)}`).toBe(`${file}: false`);
+    }
   });
 });
 

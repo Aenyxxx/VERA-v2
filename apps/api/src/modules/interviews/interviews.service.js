@@ -26,7 +26,7 @@ import {
   rescheduleRequestsLeft,
   statusAfterDecline,
 } from "../../domain/interview.js";
-import { messageFor, notify, notifyStaff } from "../../domain/notify.js";
+import { emailDetails, messageFor, notify, notifyStaff } from "../../domain/notify.js";
 import { reusedRatingsSource } from "../../domain/reuse.js";
 import { transition } from "../../domain/statusMachine.js";
 import { isFullyVerified } from "../../domain/verification.js";
@@ -467,7 +467,8 @@ export async function declineReschedule(hrId, interviewId) {
 /**
  * POST /api/admin/interviews/email-preview — the exact email the applicant will get (Q29: the notice wrapped by the
  * active email_template; the JS TEMPLATES are the one source of wording). Read-only. A Meet link that does not exist
- * yet shows as a placeholder. Never the client company (rule 4).
+ * yet shows as a placeholder. Never the client company (rule 4). Decision 73: the template's detail placeholders
+ * ({job_title} {interview_time} {meeting_link} {interviewer}) are filled from the form, like the worker fills them.
  */
 export async function previewInterviewEmail({ mode, applicationId, scheduledAt, durationMinutes, interviewerId, linkMode, meetingLink }) {
   const app = await findApplicationForHr(applicationId);
@@ -475,11 +476,13 @@ export async function previewInterviewEmail({ mode, applicationId, scheduledAt, 
   const interviewer = interviewerId ? await findActiveInterviewer(interviewerId) : null;
   const type = mode === "schedule" ? N.INTERVIEW_SCHEDULED : N.INTERVIEW_RESCHEDULED;
   const link = linkMode === LINK.GOOGLE_MEET ? MEET_LINK_PLACEHOLDER : meetingLink || "(your meeting link)";
-  const notice = messageFor(type, noticeVars(app.jobTitle, { scheduledAt: scheduledAt ?? new Date().toISOString(), durationMinutes }, interviewer, link));
+  const vars = noticeVars(app.jobTitle, { scheduledAt: scheduledAt ?? new Date().toISOString(), durationMinutes }, interviewer, link);
+  const notice = messageFor(type, vars);
   const template = await findEmailTemplate(type);
   const settings = await readCalendarSettings();
   const emailEnabled = env.JOBS_ENABLED && smtpConfigured(env);
   if (!template) return { emailEnabled, active: false, subject: null, text: null, attachInvite: false, notice };
-  const email = renderEmail(template, { ...notice, firstName: app.firstName, link: `${env.WEB_ORIGIN}/applicant` });
+  const details = emailDetails(type, { ...vars, interviewAt: vars.scheduledAt });
+  const email = renderEmail(template, { ...notice, firstName: app.firstName, link: `${env.WEB_ORIGIN}/applicant`, details });
   return { emailEnabled, active: true, ...email, attachInvite: settings.inviteWithNotice, notice };
 }

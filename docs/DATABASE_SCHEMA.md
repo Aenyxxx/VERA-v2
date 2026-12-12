@@ -366,6 +366,7 @@ erDiagram
 - **Seed:** 27 rows (every applicant notice `notify()` sends; no staff `hr_*` type).
   - Subject `{title}`.
   - Body `Hello {first_name},\n\n{message}\n\nSee it in VERA: {link}`: the email repeats the in-app notice.
+  - *Decision 73 (Dec 12, 2026): no constraint change.* This is the default text only; HR and the admin may now save a subject and body without `{message}` and with the type's detail placeholders (`{job_title}` …; rules in `@vera/shared` `emailTemplates.js`, filled by the email worker at send time). The table keeps only its length checks and `email_template_no_client_name`; no check or trigger ever required `{message}`.
   - The API always appends the footer: the saved `system_setting` `email_footer` (item 65), else the default ("This is an automated message. Please do not reply to this email." / "Confiable Manpower Solutions Inc.").
 - RLS on, no policies.
 

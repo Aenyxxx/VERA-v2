@@ -49,6 +49,39 @@ describe("renderEmail", () => {
     expect(text).toContain("Bring {link} and {title} as written.");
   });
 
+  // ---------------------------------------------------------------- decision 73: the whole email, detail placeholders
+  it("fills the detail placeholders from `details` (subject and body), in the same one pass", () => {
+    const { subject, text } = renderEmail(
+      { subject: "Interview: {job_title}", body: "Hi {first_name}, {interview_time} with {interviewer}: {meeting_link}" },
+      {
+        ...FIELDS,
+        details: { job_title: "Cashier", interview_time: "Dec 9, 2026, 9:00 AM (Philippine time)", interviewer: "Ana Reyes", meeting_link: "https://meet.google.com/x {link}" },
+      },
+    );
+    expect(subject).toBe("Interview: Cashier");
+    expect(text).toBe(
+      "Hi Ana, Dec 9, 2026, 9:00 AM (Philippine time) with Ana Reyes: https://meet.google.com/x {link}\n\n--\n" +
+        "This is an automated message. Please do not reply to this email.\nConfiable Manpower Solutions Inc.\n",
+    );
+  });
+
+  it("a missing value is left empty, never 'undefined' or 'null' (no details, a null detail, an unset field)", () => {
+    const template = { subject: "{job_title}{title}", body: "[{document_name}] [{response_deadline}] [{message}] [{link}]" };
+    const { subject, text } = renderEmail(template, { title: undefined, message: null, link: undefined, details: { document_name: null } });
+    expect(subject).toBe("");
+    expect(text.startsWith("[] [] [] []\n\n--\n")).toBe(true);
+    expect(`${subject}${text}`).not.toMatch(/undefined|null/);
+  });
+
+  it("the default template is unchanged by details: the same text with or without them", () => {
+    expect(renderEmail(TEMPLATE, { ...FIELDS, details: { job_title: "Cashier", interview_time: "x" } })).toEqual(renderEmail(TEMPLATE, FIELDS));
+  });
+
+  it("details can never replace the four fields, and a name outside the placeholder list is left as written", () => {
+    const { text } = renderEmail({ subject: "{title}", body: "{title} {company} {client}" }, { ...FIELDS, details: { title: "X", company: "Y" } });
+    expect(text.startsWith("Application received {company} {client}\n")).toBe(true);
+  });
+
   it("refuses a template that names the client company ({client_name}, A2)", () => {
     expect(() => renderEmail({ subject: "{title}", body: "At {client_name}" }, FIELDS)).toThrow(/client company/);
     expect(() => renderEmail({ subject: "{client_name}", body: "x" }, FIELDS)).toThrow(/client company/);

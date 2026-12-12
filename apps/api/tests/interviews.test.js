@@ -909,3 +909,45 @@ describe("decision 48: the Interview Assessment list carries photoUrl, never pho
     ]);
   });
 });
+
+describe("decision 73: the scheduling email preview fills the detail placeholders, like the worker", () => {
+  const previewBody = (overrides = {}) => ({
+    mode: "schedule",
+    applicationId: APP_ID,
+    scheduledAt: "2026-12-09T01:00:00.000Z",
+    durationMinutes: 30,
+    interviewerId: INTERVIEWER_ID,
+    meetingLink: "https://meet.google.com/abc-defg-hij",
+    ...overrides,
+  });
+  function withTemplate(template) {
+    const base = pool.query.getMockImplementation();
+    pool.query.mockImplementation(async (sql, params) => (sql.includes("from public.email_template") ? { rows: [template] } : base(sql, params)));
+  }
+
+  it("the form's job title, time (Philippine time), interviewer and link; never the company (rule 4)", async () => {
+    withTemplate({ subject: "Interview: {job_title}", body: "Hi {first_name}, {interview_time} with {interviewer}. Join: {meeting_link}" });
+    const res = await call("post", "/api/admin/interviews/email-preview").send(previewBody());
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({ active: true, subject: "Interview: Store Crew" });
+    expect(res.body.data.text).toBe(
+      "Hi, Dec 9, 2026, 9:00 AM (Philippine time) with Maria HR. Join: https://meet.google.com/abc-defg-hij\n\n--\n" +
+        "This is an automated message. Please do not reply to this email.\nConfiable Manpower Solutions Inc.\n",
+    );
+    expect(JSON.stringify(res.body.data)).not.toMatch(/ClayGo|company/i);
+  });
+
+  it("edit mode (interview_rescheduled) and a Google Meet link not created yet: the same placeholder text as the notice", async () => {
+    withTemplate({ subject: "{title}", body: "{meeting_link} / {interviewer}" });
+    const res = await call("post", "/api/admin/interviews/email-preview").send(previewBody({ mode: "edit", linkMode: "google_meet", meetingLink: undefined }));
+    expect(res.status).toBe(200);
+    expect(res.body.data.subject).toBe("Interview time changed: Store Crew");
+    expect(res.body.data.text.startsWith("(the Google Meet link, created when you schedule) / Maria HR\n\n--\n")).toBe(true);
+  });
+
+  it("the default template is unchanged: the notice, as before", async () => {
+    withTemplate({ subject: "{title}", body: "Hello {first_name},\n\n{message}\n\nSee it in VERA: {link}" });
+    const res = await call("post", "/api/admin/interviews/email-preview").send(previewBody());
+    expect(res.body.data.text.startsWith(`Hello,\n\n${res.body.data.notice.message}\n\nSee it in VERA: `)).toBe(true);
+  });
+});

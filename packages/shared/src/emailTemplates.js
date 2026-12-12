@@ -1,8 +1,9 @@
-// Applicant email templates (decision 55; Q29 settled in 53). A template only WRAPS the in-app notice: the notice's
-// wording stays in the API's notice texts (domain/notify.js TEMPLATES); the template decides the subject and the text
-// around the notice. Applicants never see the client company (CLAUDE.md rule 4, answer A2).
+// Applicant email templates (decision 55; Q29 settled in 53). The notice's wording stays in the API's notice texts
+// (domain/notify.js TEMPLATES). Decision 73 (owner, Dec 12, 2026): HR and the admin may write the WHOLE email:
+// {message} (the notice) is optional, and per-type detail placeholders (job title, interview time, …) are filled by
+// the API when the email is sent. Applicants never see the client company (CLAUDE.md rule 4, answer A2).
 
-/** The only placeholders a template may use (filled by the API's renderEmail in one pass). */
+/** The placeholders every template may use (filled by the API's renderEmail in one pass). */
 export const EMAIL_PLACEHOLDERS = Object.freeze(["title", "message", "first_name", "link"]);
 
 /**
@@ -61,41 +62,91 @@ export const EMAIL_TYPE_LABELS = Object.freeze({
   job_invitation_expired: "Job invitation no longer available",
 });
 
+const INTERVIEW_TYPES = Object.freeze(["interview_scheduled", "interview_rescheduled", "reschedule_declined"]);
+const FINAL_INTERVIEW_TYPES = Object.freeze(["endorsement_notice", "final_interview_scheduled", "final_interview_rescheduled"]);
+
+/**
+ * Decision 73: each detail placeholder and the email types that may use it: only values the email worker can read when
+ * it sends (no migration), never the client company (rule 4). {interview_time} is the agency interview on the
+ * interview types and the client's final interview on the final-interview types. The API fills them (notify.js
+ * emailDetails); a value that is missing for one email (e.g. no deadline) is left empty.
+ */
+export const EMAIL_DETAIL_PLACEHOLDERS = Object.freeze({
+  job_title: Object.freeze(Object.keys(EMAIL_TYPE_LABELS)),
+  interview_time: Object.freeze([...INTERVIEW_TYPES, ...FINAL_INTERVIEW_TYPES]),
+  meeting_link: INTERVIEW_TYPES,
+  interviewer: INTERVIEW_TYPES,
+  document_name: Object.freeze(["document_requested"]),
+  response_deadline: Object.freeze(["document_requested", "job_invitation", "rematch_offer"]),
+});
+
+/** What each placeholder stands for (the editor's help text). */
+export const EMAIL_PLACEHOLDER_HELP = Object.freeze({
+  title: "the notice title",
+  message: "the notice (job, time, link)",
+  first_name: "the applicant's first name",
+  link: "the link to VERA",
+  job_title: "the job title",
+  interview_time: "the interview date and time (Philippine time)",
+  meeting_link: "the meeting link",
+  interviewer: "the interviewer's name",
+  document_name: "the requested document",
+  response_deadline: "the deadline to respond (Philippine time)",
+});
+
+/** Decision 73: the placeholders one email type may use: the four of every type, then its detail placeholders. */
+export function emailPlaceholdersFor(key) {
+  const details = Object.keys(EMAIL_DETAIL_PLACEHOLDERS).filter((name) => EMAIL_DETAIL_PLACEHOLDERS[name].includes(key));
+  return [...EMAIL_PLACEHOLDERS, ...details];
+}
+
+/** Decision 73: the warning (not an error) for a template without {message}; the editor and its Save confirm show it. */
+export const EMAIL_NO_MESSAGE_WARNING =
+  "This email will not include the notice details (job, time, link). Applicants still see them in VERA.";
+
+/** True when neither the subject nor the body contains {message} (the notice is left out of the email). */
+export function emailLeavesOutNotice({ subject, body }) {
+  return !(subject ?? "").includes("{message}") && !(body ?? "").includes("{message}");
+}
+
 const TOKEN = /\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
 const FIELDS = [
   ["subject", EMAIL_SUBJECT_MAX, "subject"],
   ["body", EMAIL_BODY_MAX, "body"],
 ];
 
+/** "{a}, {b} or {c}" */
+const placeholderList = (names) => {
+  const tokens = names.map((name) => `{${name}}`);
+  return `${tokens.slice(0, -1).join(", ")} or ${tokens.at(-1)}`;
+};
+
+/** The message for a placeholder this email type may not use. */
+function placeholderProblem(name, key, allowed) {
+  if (name === "client_name") return "Emails never name the client company ({client_name}).";
+  if (key && Object.hasOwn(EMAIL_DETAIL_PLACEHOLDERS, name)) return `{${name}} is not available in this email.`;
+  return `Unknown placeholder {${name}}. Use ${placeholderList(allowed)}.`;
+}
+
 /**
  * The problems of a template draft, as [{ path, message }] (empty = it can be saved). Used by the API (authoritative)
- * and by the editor (inline): length, {client_name} (never the company), unknown placeholders (each named once), and a
- * body that does not contain {message} (the notice would be dropped).
+ * and by the editor (inline): length, {client_name} (never the company), and placeholders this type may not use (each
+ * named once). Decision 73: `key` is the email type (its detail placeholders are allowed; without a key only the four
+ * of every type are); {message} is optional (emailLeavesOutNotice gives the warning).
  */
-export function emailTemplateErrors({ subject, body }) {
+export function emailTemplateErrors({ subject, body }, key = null) {
   const errors = [];
+  const allowed = emailPlaceholdersFor(key);
   const values = { subject: (subject ?? "").trim(), body: (body ?? "").trim() };
   for (const [path, max, word] of FIELDS) {
     const text = values[path];
     if (text.length === 0) errors.push({ path, message: `Enter the ${word}.` });
     else if (text.length > max) errors.push({ path, message: `Use at most ${max} characters in the ${word}.` });
-    const unknown = new Set();
+    const refused = new Set();
     for (const [, name] of text.matchAll(TOKEN)) {
-      if (name === "client_name") unknown.add("client_name");
-      else if (!EMAIL_PLACEHOLDERS.includes(name)) unknown.add(name);
+      if (!allowed.includes(name)) refused.add(name);
     }
-    for (const name of unknown) {
-      errors.push({
-        path,
-        message:
-          name === "client_name"
-            ? "Emails never name the client company ({client_name})."
-            : `Unknown placeholder {${name}}. Use {title}, {message}, {first_name} or {link}.`,
-      });
-    }
-  }
-  if (values.body.length > 0 && !values.body.includes("{message}")) {
-    errors.push({ path: "body", message: "The body must contain {message}, the notice itself." });
+    for (const name of refused) errors.push({ path, message: placeholderProblem(name, key, allowed) });
   }
   return errors;
 }

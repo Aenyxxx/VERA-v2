@@ -2,7 +2,7 @@
 // Plain text only. The footer is always added by this code: the saved one (item 65, system_setting email_footer) or
 // the default from @vera/shared. Applicants never see the client company (CLAUDE.md rule 4, answer A2): a template or
 // footer with {client_name} is refused. Never log addresses or text.
-import { EMAIL_FOOTER, emailFooterText } from "@vera/shared";
+import { EMAIL_DETAIL_PLACEHOLDERS, EMAIL_FOOTER, EMAIL_PLACEHOLDERS, emailFooterText } from "@vera/shared";
 import { createTransport } from "nodemailer";
 
 // The default footer lives in @vera/shared (decision 55 remainder: the template editor shows it); same text as before.
@@ -22,26 +22,30 @@ export function smtpConfigured(env) {
   return missingSmtpKeys(env).length === 0;
 }
 
+// Every placeholder renderEmail fills: the four of every type, then decision 73's detail placeholders.
+const MERGE_FIELD = new RegExp(`\\{(${[...EMAIL_PLACEHOLDERS, ...Object.keys(EMAIL_DETAIL_PLACEHOLDERS)].join("|")})\\}`, "g");
+
 /**
- * Fills a template's merge fields and adds the footer. The worker and the editor's preview both call this, so the
- * preview is the email as sent.
- * Fields: {title} {message} {first_name} {link}. "Hello {first_name}," becomes "Hello," when the name is unknown.
- * The footer is added as it is (never filled); a missing or blank one is the default EMAIL_FOOTER.
+ * Fills a template's merge fields and adds the footer. The worker and both previews (the template editor, the
+ * interview scheduling dialog) call this, so a preview is the email as sent.
+ * Fields: {title} {message} {first_name} {link}, and decision 73's detail placeholders from `details` (notify.js
+ * emailDetails). A missing value is left empty (never "undefined"). "Hello {first_name}," becomes "Hello," when the
+ * name is unknown. The footer is added as it is (never filled); a missing or blank one is the default EMAIL_FOOTER.
  * @param {{ subject: string, body: string }} template
- * @param {{ title: string, message: string, firstName?: string|null, link: string }} fields
+ * @param {{ title: string, message: string, firstName?: string|null, link: string, details?: Record<string, string|null> }} fields
  * @param {string|null} [footer] the saved footer (system_setting email_footer), or null
  */
-export function renderEmail(template, { title, message, firstName, link }, footer = null) {
+export function renderEmail(template, { title, message, firstName, link, details = {} }, footer = null) {
   const footerText = emailFooterText(footer);
   if (`${template.subject}${template.body}${footerText}`.includes("{client_name}")) {
     throw new Error("Emails must never name the client company ({client_name}).");
   }
-  const values = { first_name: firstName ?? "", title, message, link };
+  const values = { ...details, first_name: firstName, title, message, link };
   // One pass, so text inside a value (e.g. a message that contains "{link}") is never replaced again.
   const fill = (text) =>
     text
       .replaceAll(" {first_name},", firstName ? " {first_name}," : ",")
-      .replace(/\{(first_name|title|message|link)\}/g, (_, key) => values[key]);
+      .replace(MERGE_FIELD, (_, key) => String(values[key] ?? ""));
   return { subject: fill(template.subject), text: `${fill(template.body).trimEnd()}\n\n--\n${footerText}\n` };
 }
 
