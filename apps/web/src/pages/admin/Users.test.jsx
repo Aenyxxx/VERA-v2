@@ -1,6 +1,7 @@
 // User Management (decision 19, Phase 4; TC-08/09, TC-110): staff table, Add HR account (validation, body, API error),
 // Deactivate / Activate with a confirm, no action on your own row. Decision 59 (TC-195 onward): HR and admin; the admin
 // has Staff accounts | Client accounts tabs under one heading, HR only the client accounts (never GET /admin/users).
+// Item 80: both roles also get an Applicant accounts tab (its own tests: features/users/ApplicantAccountsTab.test.jsx).
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -76,13 +77,17 @@ describe("who sees what (decision 59)", () => {
   });
 
   for (const path of ["/admin/users", "/admin/users?tab=staff"]) {
-    it(`HR at ${path}: one heading, only the client accounts (no tabs), GET /admin/users never called`, async () => {
+    it(`HR at ${path}: one heading, tabs Client accounts (selected) and Applicant accounts (item 80), no Staff accounts, GET /admin/users never called`, async () => {
       useMe.mockReturnValue({ data: { ...ME, userId: "u-hr", role: "hr" } });
       api.get.mockImplementation(async (p) => (p === "/admin/client-accounts" ? CLIENT_ROWS : ROWS));
       renderAt(path);
       expect(await screen.findByText("Ana Santos")).toBeInTheDocument();
       expect(screen.getAllByRole("heading", { name: "User Management" })).toHaveLength(1);
-      expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+      // item 80: HR now has tabs (was: no tablist); Staff accounts is still never offered to HR
+      const tablist = screen.getByRole("tablist", { name: "Account type" });
+      expect(within(tablist).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Client accounts", "Applicant accounts"]);
+      expect(screen.getByRole("tab", { name: "Client accounts" })).toHaveAttribute("aria-selected", "true");
+      expect(api.list).not.toHaveBeenCalled(); // the Applicant accounts tab is not mounted until chosen
       expect(screen.queryByRole("tab", { name: "Staff accounts" })).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Add HR account" })).not.toBeInTheDocument();
       expect(screen.queryByText("Rosa Dela Cruz")).not.toBeInTheDocument();
@@ -102,7 +107,7 @@ describe("who sees what (decision 59)", () => {
     const tablist = screen.getByRole("tablist", { name: "Account type" });
     // the tab list follows the heading in document order
     expect(headings[0].compareDocumentPosition(tablist) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(tablist).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Staff accounts", "Client accounts"]);
+    expect(within(tablist).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Staff accounts", "Client accounts", "Applicant accounts"]); // item 80
     expect(screen.getByRole("tab", { name: "Staff accounts" })).toHaveAttribute("aria-selected", "true");
     expect(api.get).not.toHaveBeenCalledWith("/admin/client-accounts");
 

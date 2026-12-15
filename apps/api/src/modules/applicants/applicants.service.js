@@ -4,6 +4,8 @@
 // Applicant Pool, decision 37D); deactivating closes an ongoing application neutrally.
 // Decision 74 (Dec 12, 2026): the Applicant Management page is gone; the board (Endorsement Management) uses the list
 // ("Not applied to a job", "Other jobs") and the account route from its cards. Both routes are unchanged otherwise.
+// Item 80 (Dec 16, 2026): User Management's "Applicant accounts" tab uses the same list and account route, with two new
+// filters (account, hasApplication).
 import {
   ACCOUNT_STATUS,
   APPLICATION_STATUS as A,
@@ -40,18 +42,23 @@ const CLOSED_REASON = "Account deactivated";
 const SHORTLIST_STAGES = [A.WAITING_POOL, A.SHORTLISTED, A.INTERVIEW_SCHEDULED, A.INTERVIEW_CONFIRMED];
 
 /**
- * GET /api/admin/applicants?search=&status=&skillId=&notApplied=&page=&pageSize= → { data, meta: { page, pageSize, total } }.
+ * GET /api/admin/applicants?search=&status=&skillId=&notApplied=&account=&hasApplication=&page=&pageSize=
+ *   → { data, meta: { page, pageSize, total } }.
  * Decision 50 Part B: skillId = applicants with that bank skill (applicant_skill); meta.skillName names the filter.
  * Decision 74: notApplied=true = no application on a vacancy the board lists (the board's "Not applied to a job");
  * each row also carries its current application's vacancyId and vacancyStatus (the board's "Other jobs" links).
+ * Item 80: account = active | inactive (user_account.account_status); hasApplication=true = the applicant has any
+ * application (the row's current application is filled), false = never applied. Absent = no filter.
  */
-export async function searchApplicants({ search, status, skillId, notApplied, page, pageSize }) {
+export async function searchApplicants({ search, status, skillId, notApplied, account, hasApplication, page, pageSize }) {
   const { rows, total } = await listApplicants({
     search,
     statuses: status && status !== "applicantPool" ? DASHBOARD_TILES[status].statuses : null,
     poolOnly: status === "applicantPool",
     skillId: skillId ?? null,
     notApplied: notApplied === "true",
+    accountStatus: account ?? null,
+    hasApplication: hasApplication === undefined ? null : hasApplication === "true",
     page,
     pageSize,
   });

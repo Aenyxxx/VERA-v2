@@ -1,6 +1,6 @@
 import { BOARD_COLUMN as C, boardColumnOf } from "@vera/shared";
 import { useDraggable } from "@dnd-kit/core";
-import { GripVertical, History, MoreHorizontal, MoveRight, UserCheck, UserX } from "lucide-react";
+import { GripVertical, MoveRight } from "lucide-react";
 
 import { PhotoDisc } from "@/components/shared/PhotoDisc";
 import { ScoreChip } from "@/components/shared/ScoreChip";
@@ -8,15 +8,7 @@ import { StatusBadge } from "@/components/shared/StatusBadge";
 import { TONE_CLASSES } from "@/components/shared/tones";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { AccountActionsMenu } from "@/features/applicants/AccountActionsMenu";
 import { formatDate, formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -82,44 +74,8 @@ function CardBody({ card, jobTitle }) {
 
 const cardClass = "flex gap-2 rounded-lg bg-card p-3 shadow-card ring-1 ring-border/80";
 
-/**
- * Decision 74 (moved from Applicant Management): the applicant's account actions, on EVERY card (locked ones too):
- * HR's reason while inactive, Deactivate / Activate account (decision 39-4's dialog) and Early reapply (decision 52).
- * `className` sizes the trigger (44 px on phones).
- */
-export function CardMenu({ card, onAccount, onEarly, className }) {
-  const inactive = card.accountStatus === "inactive";
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={<Button type="button" size="icon-sm" variant="ghost" className={className} />}
-        aria-label={`Account actions for ${card.applicantName}`}
-      >
-        <MoreHorizontal aria-hidden="true" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-64">
-        {inactive && (
-          <>
-            <DropdownMenuGroup>
-              <DropdownMenuLabel className="text-body-sm break-words whitespace-normal">
-                Inactive{card.deactivationReason ? `: ${card.deactivationReason}` : ""}
-              </DropdownMenuLabel>
-            </DropdownMenuGroup>
-            <DropdownMenuSeparator />
-          </>
-        )}
-        <DropdownMenuItem onClick={() => onAccount(card)}>
-          {inactive ? <UserCheck aria-hidden="true" /> : <UserX aria-hidden="true" />}
-          {inactive ? "Activate account" : "Deactivate account"}
-        </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => onEarly(card)}>
-          <History aria-hidden="true" />
-          Early reapply
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
+// Decision 74: every card has the applicant's account menu. Item 80: it lives in features/applicants/AccountActionsMenu
+// (was CardMenu here), shared with User Management → Applicant accounts.
 
 /**
  * A board card on desktop (decision 58, p13). A movable card has a drag handle (dnd-kit: pointer and keyboard) and a
@@ -143,7 +99,7 @@ export function DraggableCard({ card, jobTitle, pending, onMoveTo, onAccount, on
     >
       <CardBody card={card} jobTitle={jobTitle} />
       <div className="flex shrink-0 flex-col items-center gap-1">
-        <CardMenu card={card} onAccount={onAccount} onEarly={onEarly} />
+        <AccountActionsMenu card={card} onAccount={onAccount} onEarly={onEarly} />
         {movable && (
           <>
             <button
@@ -173,7 +129,7 @@ export function DraggableCard({ card, jobTitle, pending, onMoveTo, onAccount, on
  */
 export function PhoneCard({ card, jobTitle, pending, onMoveTo, onAccount, onEarly }) {
   const movable = !lockedReason(card);
-  const menu = <CardMenu card={card} onAccount={onAccount} onEarly={onEarly} className="size-11 shrink-0" />;
+  const menu = <AccountActionsMenu card={card} onAccount={onAccount} onEarly={onEarly} className="size-11 shrink-0" />;
   if (!movable) {
     return (
       <li className={cardClass}>

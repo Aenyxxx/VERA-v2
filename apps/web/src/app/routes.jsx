@@ -102,9 +102,10 @@ export const routes = [
               { path: "/admin/vacancies/new", element: <VacancyEdit /> },
               { path: "/admin/vacancies/:id", element: <VacancyDetail /> },
               { path: "/admin/vacancies/:id/edit", element: <VacancyEdit /> },
-              // decision 74: Applicant Management is removed (its features are on the board); old links open the board
-              { path: "/admin/applicants", element: <Navigate to="/admin/endorsements?view=board" replace /> },
-              { path: "/admin/applicants/:id", element: <Navigate to="/admin/endorsements?view=board" replace /> },
+              // decision 74: Applicant Management is removed; item 80: old links open User Management → Applicant accounts
+              // (decision 74 sent them to the board)
+              { path: "/admin/applicants", element: <Navigate to="/admin/users?tab=applicants" replace /> },
+              { path: "/admin/applicants/:id", element: <Navigate to="/admin/users?tab=applicants" replace /> },
               { path: "/admin/screening", element: <Screening /> },
               { path: "/admin/screening/:vacancyId", element: <ScreeningVacancy /> },
               { path: "/admin/screening/:vacancyId/:applicationId", element: <ScreeningVacancy /> },
@@ -132,7 +133,7 @@ export const routes = [
               { path: "/admin/settings", element: <Settings /> }, // decision 51 (p8): System Settings, HR and admin
               { path: "/admin/notifications", element: <Notifications /> },
               // Phase 4 (decision 19); decision 59: HR and admin. The page shows HR only the Client accounts tab (the Staff
-              // accounts tab and its API stay admin only).
+              // accounts tab and its API stay admin only). Item 80: both roles also get the Applicant accounts tab.
               { path: "/admin/users", element: <Users /> },
             ],
           },

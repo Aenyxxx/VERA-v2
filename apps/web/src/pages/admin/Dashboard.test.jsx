@@ -83,7 +83,7 @@ describe("HR Dashboard", () => {
     const { from, to } = presetRange("all");
     expect(from).toBe(ALL_TIME_FROM);
     expect(tiles.map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
-      ["Total applicants12", "/admin/endorsements?view=board"], // decision 74: the board (Applicant Management removed)
+      ["Total applicants12", "/admin/users?tab=applicants"], // item 80: User Management → Applicant accounts (74: the board)
       ["For screening4", "/admin/screening"],
       ["For interview2", "/admin/interviews"],
       ["For endorsement5", "/admin/endorsements?view=outcomes"], // decision 71: the Outcomes list

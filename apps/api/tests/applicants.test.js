@@ -1,7 +1,8 @@
 // Applicant Management list (S18; PRD FR-ADM-02): search with LIKE escaping, the status filter from the dashboard
 // tiles, paging with the server cap (50), the current-application selection (ongoing or hired first, then the latest),
 // the total from its own count query, and roles. Decision 74: the page is gone; the list feeds the board's "Not
-// applied to a job" list (notApplied) and "Other jobs" search (vacancyId, vacancyStatus).
+// applied to a job" list (notApplied) and "Other jobs" search (vacancyId, vacancyStatus). Item 80: User Management's
+// "Applicant accounts" tab adds the account and hasApplication filters ($8, $9; limit / offset move to $10, $11).
 import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -31,7 +32,7 @@ const ROW = {
 let role;
 let total;
 
-const pageCall = () => pool.query.mock.calls.find(([sql]) => sql.includes("limit $8 offset $9"));
+const pageCall = () => pool.query.mock.calls.find(([sql]) => sql.includes("limit $10 offset $11"));
 const countCall = () => pool.query.mock.calls.find(([sql]) => sql.includes("count(*)::int as total"));
 const list = (query = {}) => request(app).get("/api/admin/applicants").query(query).set("Authorization", "Bearer t");
 
@@ -42,7 +43,7 @@ beforeEach(() => {
   supabaseAdmin.auth.getUser.mockResolvedValue({ data: { user: { id: USER_ID } }, error: null });
   pool.query.mockImplementation(async (sql) => {
     if (sql.includes("from public.user_account\n") && sql.includes("where user_account_id = $1")) return { rows: [account({ role })] };
-    if (sql.includes("limit $8 offset $9")) return { rows: [ROW] };
+    if (sql.includes("limit $10 offset $11")) return { rows: [ROW] };
     if (sql.includes("count(*)::int as total")) return { rows: [{ total }] };
     throw new Error(`unexpected query: ${sql}`);
   });
@@ -52,7 +53,7 @@ describe("GET /api/admin/applicants (FR-ADM-02)", () => {
   it("decision 48: selects p.photo_path and returns it only as a signed photoUrl (one storage call)", async () => {
     const base = pool.query.getMockImplementation();
     pool.query.mockImplementation(async (sql, params) =>
-      sql.includes("limit $8 offset $9") ? { rows: [{ ...ROW, photoPath: "p1/x.jpg" }, { ...ROW, applicantId: "p2", photoPath: null }] } : base(sql, params),
+      sql.includes("limit $10 offset $11") ? { rows: [{ ...ROW, photoPath: "p1/x.jpg" }, { ...ROW, applicantId: "p2", photoPath: null }] } : base(sql, params),
     );
     signedUrls.mockResolvedValue(new Map([["p1/x.jpg", "https://storage.test/photos/p1/x.jpg"]]));
     const res = await list();
@@ -69,9 +70,10 @@ describe("GET /api/admin/applicants (FR-ADM-02)", () => {
     const res = await list();
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ data: [{ ...ROW, photoUrl: null }], meta: { page: 1, pageSize: 20, total: 37 } }); // decision 48: no photo → null
-    // decision 50 Part B: $5 skill (none); decision 74: $6 the listed vacancy statuses, $7 Not applied (off)
-    expect(pageCall()[1]).toEqual(["%%", ONGOING_AND_HIRED, null, false, null, LISTED_VACANCIES, false, 20, 0]);
-    expect(countCall()[1]).toEqual(["%%", ONGOING_AND_HIRED, null, false, null, LISTED_VACANCIES, false]);
+    // decision 50 Part B: $5 skill (none); decision 74: $6 the listed vacancy statuses, $7 Not applied (off);
+    // item 80: $8 account and $9 has an application (both off = null)
+    expect(pageCall()[1]).toEqual(["%%", ONGOING_AND_HIRED, null, false, null, LISTED_VACANCIES, false, null, null, 20, 0]);
+    expect(countCall()[1]).toEqual(["%%", ONGOING_AND_HIRED, null, false, null, LISTED_VACANCIES, false, null, null]);
   });
 
   it("search escapes %, _ and \\ and matches name or email with ILIKE", async () => {
@@ -86,7 +88,7 @@ describe("GET /api/admin/applicants (FR-ADM-02)", () => {
     const res = await list({ page: 3, pageSize: 500 });
     expect(res.status).toBe(200);
     expect(res.body.meta).toEqual({ page: 3, pageSize: 50, total: 1 });
-    expect(pageCall()[1].slice(7)).toEqual([50, 100]);
+    expect(pageCall()[1].slice(9)).toEqual([50, 100]);
   });
 
   it("the status filter uses the dashboard tile's statuses; applicantPool uses the pool-view condition", async () => {
@@ -194,6 +196,93 @@ describe("decision 74: the board's Not applied to a job list and Other jobs sear
       expect(res.body.error.code).toBe("VALIDATION_ERROR");
     }
     expect(pageCall()).toBeUndefined();
+  });
+});
+
+describe("item 80: User Management → Applicant accounts (account and hasApplication filters)", () => {
+  const ACCOUNT_CLAUSE = "and ($8::public.account_status is null or u.account_status = $8::public.account_status)";
+  const APPLICATION_CLAUSE = "and ($9::boolean is null or (cur.application_id is not null) = $9::boolean)";
+  const flat = (sql) => sql.replace(/\s+/g, " ");
+
+  it("both clauses are in the page and the count query; limit / offset are $10 / $11", async () => {
+    await list();
+    for (const [sql] of [pageCall(), countCall()]) {
+      expect(flat(sql)).toContain(ACCOUNT_CLAUSE);
+      expect(flat(sql)).toContain(APPLICATION_CLAUSE);
+    }
+    expect(flat(pageCall()[0])).toContain('order by "lastUpdate" desc, p.applicant_id limit $10 offset $11');
+    expect(countCall()[0]).not.toContain("limit");
+  });
+
+  it.each([
+    ["active", "active"],
+    ["inactive", "inactive"],
+  ])("account=%s → $8 = %s in both queries; the other filters stay off", async (value, expected) => {
+    const res = await list({ account: value });
+    expect(res.status).toBe(200);
+    expect(pageCall()[1]).toEqual(["%%", ONGOING_AND_HIRED, null, false, null, LISTED_VACANCIES, false, expected, null, 20, 0]);
+    expect(countCall()[1]).toEqual(["%%", ONGOING_AND_HIRED, null, false, null, LISTED_VACANCIES, false, expected, null]);
+  });
+
+  it.each([
+    ["true", true],
+    ["false", false],
+  ])("hasApplication=%s → $9 = %s in both queries; the other filters stay off", async (value, expected) => {
+    const res = await list({ hasApplication: value });
+    expect(res.status).toBe(200);
+    expect(pageCall()[1]).toEqual(["%%", ONGOING_AND_HIRED, null, false, null, LISTED_VACANCIES, false, null, expected, 20, 0]);
+    expect(countCall()[1]).toEqual(["%%", ONGOING_AND_HIRED, null, false, null, LISTED_VACANCIES, false, null, expected]);
+  });
+
+  it("combined with the search, notApplied and a page: every value in its place; meta from the count", async () => {
+    total = 45;
+    const res = await list({ search: "ana", account: "inactive", hasApplication: "false", notApplied: "true", page: 3 });
+    expect(res.status).toBe(200);
+    expect(res.body.meta).toEqual({ page: 3, pageSize: 20, total: 45 });
+    expect(pageCall()[1]).toEqual(["%ana%", ONGOING_AND_HIRED, null, false, null, LISTED_VACANCIES, true, "inactive", false, 20, 40]);
+    expect(countCall()[1]).toEqual(["%ana%", ONGOING_AND_HIRED, null, false, null, LISTED_VACANCIES, true, "inactive", false]);
+  });
+
+  it("the row keys are unchanged (no new key)", async () => {
+    const res = await list({ account: "active", hasApplication: "true" });
+    expect(res.body).toEqual({ data: [{ ...ROW, photoUrl: null }], meta: { page: 1, pageSize: 20, total: 1 } });
+  });
+
+  it("an unknown account or hasApplication value → 400 VALIDATION_ERROR, nothing read", async () => {
+    for (const query of [
+      { account: "x" },
+      { account: "ACTIVE" },
+      { account: "" },
+      { hasApplication: "yes" },
+      { hasApplication: "1" },
+      { hasApplication: "" },
+    ]) {
+      const res = await list(query);
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe("VALIDATION_ERROR");
+    }
+    expect(pageCall()).toBeUndefined();
+    expect(countCall()).toBeUndefined();
+  });
+
+  it("roles: a client account gets 403 (with the filters too); nothing is read", async () => {
+    role = "client";
+    for (const query of [{}, { account: "inactive", hasApplication: "false" }]) {
+      const res = await list(query);
+      expect(res.status).toBe(403);
+      expect(res.body.error.code).toBe("FORBIDDEN");
+    }
+    expect(pageCall()).toBeUndefined();
+    expect(countCall()).toBeUndefined();
+  });
+
+  it("roles: an applicant gets 403 with the filters; the admin gets 200", async () => {
+    role = "applicant";
+    expect((await list({ account: "active" })).status).toBe(403);
+    expect(pageCall()).toBeUndefined();
+    role = "admin";
+    expect((await list({ account: "active" })).status).toBe(200);
+    expect(pageCall()[1][7]).toBe("active");
   });
 });
 

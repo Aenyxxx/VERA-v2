@@ -33,11 +33,12 @@ const SHOWN_TILES = DASHBOARD_TILE_ORDER.filter((key) => key !== "waitingPool");
 /**
  * Where each tile leads (owner, Oct 24): the page that works on those applicants. Decision 74 (Applicant Management
  * removed): Total applicants → the board; Deployed → the Deployed report over All time (decision 64's list of names).
+ * Item 80: Total applicants → User Management → Applicant accounts.
  */
 function tileLinks() {
   const { from, to } = presetRange("all");
   return {
-    applicants: "/admin/endorsements?view=board",
+    applicants: "/admin/users?tab=applicants",
     forScreening: "/admin/screening",
     forInterview: "/admin/interviews",
     forEndorsement: "/admin/endorsements?view=outcomes", // decision 71: the Outcomes list (the page opens on the Board)

@@ -22,6 +22,10 @@ export const listApplicantsQuery = z.object({
   status: z.enum(APPLICANT_FILTERS, "Unknown status filter").optional(),
   skillId: z.uuid("Unknown skill").optional(), // decision 50 Part B (the filter stays for the API; no page uses it since 74)
   notApplied: z.enum(["true"], "Unknown filter").optional(), // decision 74: the board's "Not applied to a job"
+  // Item 80: User Management → Applicant accounts. account = the account status; hasApplication = any application at all
+  // (true) or never applied (false). Both off when absent.
+  account: z.enum(Object.values(ACCOUNT_STATUS), "Unknown account filter").optional(),
+  hasApplication: z.enum(["true", "false"], "Unknown filter").optional(),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce
     .number()
