@@ -6,6 +6,8 @@ import { api } from "@/lib/apiClient";
  * GET /api/applicant/vacancies → open vacancies, agency-branded (no company fields), with meta.facets (decision 47:
  * province / city / job role / employment type counts). Filters: { search, provinceCode, cityCodes, jobRoleId,
  * employmentType, sort }. `enabled` waits for the applicant's profile (the default province).
+ * Item 79: recommended jobs come first (rows carry matchedSkillCount / requiredSkillCount); meta.recommended = how many,
+ * meta.hasSkills = the applicant has any skill.
  */
 export function useJobs({ search = "", provinceCode = "", cityCodes = [], jobRoleId = "", employmentType = "", sort = "newest" }, enabled = true) {
   const query = new URLSearchParams({ search });

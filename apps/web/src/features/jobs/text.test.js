@@ -2,7 +2,7 @@
 // three or more → the first two and "and N more".
 import { describe, expect, it } from "vitest";
 
-import { vacancyCountLine } from "./text";
+import { hasSkillLine, skillMatchLine, vacancyCountLine } from "./text";
 
 const PLACES = ["Baliuag", "Marilao", "Malolos", "Pulilan"];
 
@@ -31,5 +31,30 @@ describe("vacancyCountLine", () => {
   it("no places argument = the plain count; the first two keep the chosen order", () => {
     expect(vacancyCountLine(3)).toBe("3 vacancies");
     expect(vacancyCountLine(2, ["Pulilan", "Baliuag", "Marilao"])).toBe("2 vacancies in Pulilan, Baliuag and 1 more");
+  });
+});
+
+// Item 79: the recommended card's line (a count only) and the job page's "you have this skill" check.
+describe("skillMatchLine", () => {
+  it.each([
+    [1, 1, "Matches 1 of 1 required skill"],
+    [1, 3, "Matches 1 of 3 required skills"],
+    [2, 3, "Matches 2 of 3 required skills"],
+    [5, 5, "Matches 5 of 5 required skills"],
+  ])("%i of %i → %s", (matched, required, line) => {
+    const text = skillMatchLine(matched, required);
+    expect(text).toBe(line);
+    expect(text).not.toMatch(/%|score/i);
+  });
+});
+
+describe("hasSkillLine", () => {
+  it("matches a line to a skill name ignoring case and outer spaces; anything else is not a match", () => {
+    expect(hasSkillLine("Cash handling", ["Cash handling"])).toBe(true);
+    expect(hasSkillLine("  cash HANDLING ", ["Cash handling "])).toBe(true);
+    expect(hasSkillLine("Cash handling and counting", ["Cash handling"])).toBe(false);
+    expect(hasSkillLine("POS system operation", ["Cash handling"])).toBe(false);
+    expect(hasSkillLine("Cash handling", [])).toBe(false);
+    expect(hasSkillLine("Cash handling")).toBe(false);
   });
 });

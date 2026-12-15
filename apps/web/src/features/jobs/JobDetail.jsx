@@ -2,6 +2,7 @@ import { EDUCATION_LEVEL_LABELS } from "@vera/shared";
 import {
   ArrowLeft,
   BriefcaseBusiness,
+  Check,
   CheckCircle2,
   ClipboardList,
   Clock,
@@ -23,7 +24,7 @@ import { OngoingApplicationNotice } from "@/features/applications/OngoingApplica
 import { formatDateTime } from "@/lib/format";
 
 import { BulletList, JobSection } from "./JobSection";
-import { linesOf } from "./text";
+import { hasSkillLine, linesOf } from "./text";
 
 /**
  * What an applicant may read about a job's requirements.
@@ -174,12 +175,24 @@ export function JobDetail({ job }) {
         <div className="flex min-w-0 flex-col gap-4 sm:gap-6">
           <JobSection icon={GraduationCap} title="Qualifications">
             {/* item 77: the skills as bullets in tidy columns, then the other qualifications (same text, same order) */}
+            {/* item 79: a skill the applicant has gets a check (+ "(you have this skill)" for screen readers) */}
             <div className="flex flex-col gap-1.5">
               {skills.length > 0 && (
                 <SkillGrid
                   label="Required skills"
                   columns="narrow"
                   items={skills}
+                  renderItem={(skill) =>
+                    hasSkillLine(skill, job.skillsYouHave) ? (
+                      <span className="inline-flex items-start gap-1.5">
+                        {skill}
+                        <Check className="mt-0.5 size-4 shrink-0 text-success" aria-hidden="true" />
+                        <span className="sr-only"> (you have this skill)</span>
+                      </span>
+                    ) : (
+                      skill
+                    )
+                  }
                   className="list-disc gap-x-8 gap-y-1.5 pl-5 text-body text-text marker:text-primary"
                 />
               )}

@@ -1,5 +1,5 @@
 import { EMPLOYMENT_TYPES } from "@vera/shared";
-import { AlertCircle, BriefcaseBusiness, MapPin, Search, SearchX } from "lucide-react";
+import { AlertCircle, BriefcaseBusiness, Info, MapPin, Search, SearchX } from "lucide-react";
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
@@ -25,6 +25,23 @@ import { BELOW_MD_QUERY, useMediaQuery } from "@/lib/useMediaQuery";
 const ANY = "any";
 const SORTS = { newest: "Newest first", title: "Job title (A–Z)" };
 const vacancies = (n) => `${n} ${n === 1 ? "vacancy" : "vacancies"}`;
+const GRID = "grid grid-cols-1 gap-4 sm:gap-6 xl:grid-cols-2";
+
+/** Item 79: one group of the list under its own heading (the cards' titles become h3). */
+function JobGroup({ id, title, jobs }) {
+  return (
+    <section aria-labelledby={id} className="flex flex-col gap-3">
+      <h2 id={id} className="font-heading text-section-title font-bold text-heading">
+        {title}
+      </h2>
+      <div className={GRID}>
+        {jobs.map((job) => (
+          <JobCard key={job.vacancyId} job={job} headingLevel={3} />
+        ))}
+      </div>
+    </section>
+  );
+}
 
 /**
  * Applicant Job Vacancies (FR-VAC-04): open jobs only, agency-branded, never the company (A2, rule 4). Vacancies of
@@ -37,6 +54,10 @@ const vacancies = (n) => `${n} ${n === 1 ? "vacancy" : "vacancies"}`;
  * of the chips row; its main button ("Show N vacancies") closes it. The filters apply at once, as on desktop.
  * The count line names the chosen cities only ("5 vacancies in Baliuag, Marilao"), never the default province.
  * Decision 63: an employment type outside the fixed list (an old link) is ignored: not sent, no chip.
+ * Item 79: the API lists the recommended jobs first (a bank skill the applicant has; matchedSkillCount > 0). With
+ * meta.recommended > 0 the list shows "Recommended for you", then "Other jobs"; otherwise one plain list as before. No
+ * job is hidden; the count line, filters and counts are unchanged. Without any skill (meta.hasSkills false) one line
+ * above the list asks for a resume with skills.
  */
 export default function Jobs() {
   const [params, setParams] = useSearchParams();
@@ -60,6 +81,9 @@ export default function Jobs() {
   const rows = jobs.data?.data ?? [];
   const facets = jobs.data?.meta?.facets;
   const total = jobs.data ? (jobs.data.meta?.total ?? rows.length) : null;
+  const grouped = (jobs.data?.meta?.recommended ?? 0) > 0; // item 79
+  const recommendedRows = rows.filter((job) => job.matchedSkillCount > 0);
+  const otherRows = rows.filter((job) => !(job.matchedSkillCount > 0));
   const { blocking } = useBlockingApplication();
 
   function update(changes) {
@@ -198,8 +222,15 @@ export default function Jobs() {
             </div>
           )}
 
+          {jobs.data?.meta?.hasSkills === false && (
+            <p className="flex items-start gap-2 text-body text-muted-foreground">
+              <Info className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden="true" />
+              Upload a resume with your skills to see jobs recommended for you.
+            </p>
+          )}
+
           {profile.isPending || jobs.isPending ? (
-            <div className="grid grid-cols-1 gap-4 sm:gap-6 xl:grid-cols-2" aria-busy="true">
+            <div className={GRID} aria-busy="true">
               {Array.from({ length: 4 }, (_, i) => (
                 <Skeleton key={i} className="h-48 w-full rounded-xl" />
               ))}
@@ -213,8 +244,13 @@ export default function Jobs() {
             />
           ) : rows.length === 0 ? (
             emptyState()
+          ) : grouped ? (
+            <div className="flex flex-col gap-6 sm:gap-8">
+              {recommendedRows.length > 0 && <JobGroup id="jobs-recommended" title="Recommended for you" jobs={recommendedRows} />}
+              {otherRows.length > 0 && <JobGroup id="jobs-other" title="Other jobs" jobs={otherRows} />}
+            </div>
           ) : (
-            <div className="grid grid-cols-1 gap-4 sm:gap-6 xl:grid-cols-2">
+            <div className={GRID}>
               {rows.map((job) => (
                 <JobCard key={job.vacancyId} job={job} />
               ))}

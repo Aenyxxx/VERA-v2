@@ -156,6 +156,7 @@ erDiagram
 - **Contents:** the bank skills (MAT-06 name or alias hits) of the applicant's latest version that **built the skill list** (confirm, resume replace; Review extracted details until decision 66 removed it, Dec 12, 2026).
 - **Rebuilt** on each such version. Profile and employment saves leave it as it is. **Never retroactive** (no backfill; HR's bank edits do not touch it).
 - **Read by:** the Skills Bank counts and "Applicants with this skill", and Applicant Management `?skillId=`. It is never matching input.
+- *(v2, item 79, Dec 16, 2026; no schema change)* **Also read by** the applicant job list and job detail (`public-vacancies.repository.js`, joined to `job_vacancy_skill` by the signed-in user's `user_account_id`): **Recommended for you** first, "Matches N of M required skills", the job page's checks. Display and order only, never matching input. Because it is MAT-06 of the applicant's current version, the recommendation is **not retroactive**, like MAT-06: an alias added after an applicant's upload counts from their next upload. An applicant whose only version is the pre-bank backfilled v1 has no rows: no Recommended group, and no "Upload a resume…" line either (that version has skills).
 
 **`unmapped_skill_term`** *(v2, decision 50 Part B)* — resume skill terms no bank name or alias matched.
 - **Columns:**

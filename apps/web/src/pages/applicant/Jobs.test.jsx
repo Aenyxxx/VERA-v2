@@ -538,3 +538,115 @@ describe("decision 47: job filters (p5)", () => {
     });
   });
 });
+
+// Item 79: "Recommended for you" first (the API's order and meta.recommended), a count line on a recommended card, the
+// no-skills line, and on the job page a check on each skill the applicant has (same text, same order).
+describe("item 79: recommended for you", () => {
+  const REC = { ...CARD, vacancyId: "r1", jobTitle: "Cashier", matchedSkillCount: 2, requiredSkillCount: 3, companyName: "Kabayan Mart" };
+  const REC_ONE = { ...CARD, vacancyId: "r2", jobTitle: "Bagger", matchedSkillCount: 1, requiredSkillCount: 1 };
+  const OTHER = { ...CARD, vacancyId: "o1", jobTitle: "Store Crew", matchedSkillCount: 0, requiredSkillCount: 4 };
+  const PRE_BANK = { ...CARD, vacancyId: "o2", jobTitle: "Utility", matchedSkillCount: 0, requiredSkillCount: 0 };
+  const serveList = (data, meta) => api.list.mockResolvedValue({ data, meta: { total: data.length, ...meta } });
+  const titles = (region) => within(region).getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
+  const NO_SKILLS = "Upload a resume with your skills to see jobs recommended for you.";
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    api.get.mockResolvedValue([]); // the profile and the applicant's applications
+  });
+
+  it("two groups in the API's order, Recommended for you then Other jobs; every job listed; the count line unchanged", async () => {
+    serveList([REC, REC_ONE, OTHER, PRE_BANK], { recommended: 2, hasSkills: true });
+    renderAt("/applicant/jobs");
+    const recommended = await screen.findByRole("region", { name: "Recommended for you" });
+    const other = screen.getByRole("region", { name: "Other jobs" });
+    expect(within(recommended).getByRole("heading", { level: 2, name: "Recommended for you" })).toBeInTheDocument();
+    expect(within(other).getByRole("heading", { level: 2, name: "Other jobs" })).toBeInTheDocument();
+    expect(recommended.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(titles(recommended)).toEqual(["Cashier", "Bagger"]);
+    expect(titles(other)).toEqual(["Store Crew", "Utility"]); // a pre-bank job (0 of 0) is an other job
+    expect(screen.getByRole("status")).toHaveTextContent(/^4 vacancies$/);
+    expect(screen.queryByText(NO_SKILLS)).not.toBeInTheDocument();
+  });
+
+  it("a recommended card says 'Matches N of M required skills' (1 → 'skill'); other cards say nothing; no percentage, score or company", async () => {
+    serveList([REC, REC_ONE, OTHER, PRE_BANK], { recommended: 2, hasSkills: true });
+    renderAt("/applicant/jobs");
+    const card = (title) => screen.getByRole("heading", { name: title }).closest("article");
+    await screen.findByRole("heading", { name: "Cashier" });
+    expect(card("Cashier")).toHaveTextContent("Matches 2 of 3 required skills");
+    expect(card("Bagger")).toHaveTextContent("Matches 1 of 1 required skill");
+    expect(card("Bagger")).not.toHaveTextContent("required skills");
+    expect(card("Store Crew")).not.toHaveTextContent(/Matches/);
+    expect(card("Utility")).not.toHaveTextContent(/Matches/);
+    for (const name of ["Recommended for you", "Other jobs"]) {
+      expect(screen.getByRole("region", { name }).textContent).not.toMatch(/%|score|percent/i);
+    }
+    expect(document.body.textContent).not.toMatch(/Kabayan Mart/);
+  });
+
+  it("only the API decides the groups: a page that starts mid-list (only other jobs) shows Other jobs alone", async () => {
+    serveList([OTHER, PRE_BANK], { recommended: 3, hasSkills: true }); // the 3 recommended are on earlier pages
+    renderAt("/applicant/jobs");
+    expect(await screen.findByRole("region", { name: "Other jobs" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Recommended for you" })).not.toBeInTheDocument();
+  });
+
+  it("no recommended job (meta.recommended 0): one plain list as before, no group headings, the titles stay h2; no line", async () => {
+    serveList([OTHER, PRE_BANK], { recommended: 0, hasSkills: true }); // skills, none matching
+    renderAt("/applicant/jobs");
+    expect(await screen.findByRole("heading", { name: "Store Crew", level: 2 })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Utility", level: 2 })).toBeInTheDocument();
+    expect(screen.queryByText("Recommended for you")).not.toBeInTheDocument();
+    expect(screen.queryByText("Other jobs")).not.toBeInTheDocument();
+    expect(screen.queryByText(NO_SKILLS)).not.toBeInTheDocument();
+  });
+
+  it("decision E: without any skill, one line above the list; the jobs are all still listed", async () => {
+    serveList([OTHER, PRE_BANK], { recommended: 0, hasSkills: false });
+    renderAt("/applicant/jobs");
+    const line = await screen.findByText(NO_SKILLS);
+    const firstCard = screen.getByRole("heading", { name: "Store Crew" });
+    expect(line.compareDocumentPosition(firstCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Utility" })).toBeInTheDocument();
+  });
+
+  it("an older answer without hasSkills shows no line", async () => {
+    serveList([CARD], {});
+    renderAt("/applicant/jobs");
+    await screen.findByRole("heading", { name: "Cashier", level: 2 });
+    expect(screen.queryByText(NO_SKILLS)).not.toBeInTheDocument();
+  });
+
+  describe("job page", () => {
+    const serveJob = (job) => api.get.mockImplementation(async (path) => (path === "/applicant/applications" ? [] : job));
+    const skillItems = () => within(screen.getByRole("list", { name: "Required skills" })).getAllByRole("listitem");
+
+    it("a check (+ '(you have this skill)' for screen readers) on each skill the applicant has; same text, same order", async () => {
+      serveJob({ ...JOB, requiredSkills: "Cash handling\nPOS system operation\nCustomer service", skillsYouHave: ["Cash handling", "customer service"] });
+      renderAt("/applicant/jobs/v1");
+      await screen.findByRole("heading", { name: "Cashier", level: 1 });
+      const items = skillItems();
+      expect(items.map((li) => li.textContent)).toEqual([
+        "Cash handling (you have this skill)",
+        "POS system operation",
+        "Customer service (you have this skill)",
+      ]);
+      expect(items.map((li) => li.textContent.replace(" (you have this skill)", ""))).toEqual(["Cash handling", "POS system operation", "Customer service"]);
+      for (const index of [0, 2]) {
+        expect(items[index].querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+        expect(within(items[index]).getByText("(you have this skill)")).toHaveClass("sr-only");
+      }
+      expect(items[1].querySelector("svg")).toBeNull();
+    });
+
+    it("no skill of the applicant (or an older answer without skillsYouHave): no checks", async () => {
+      serveJob({ ...JOB, skillsYouHave: [] });
+      renderAt("/applicant/jobs/v1");
+      await screen.findByRole("heading", { name: "Cashier", level: 1 });
+      expect(skillItems().map((li) => li.textContent)).toEqual(["Cash handling", "POS system operation"]);
+      expect(screen.queryByText("(you have this skill)")).not.toBeInTheDocument();
+      expect(document.body.textContent).not.toMatch(/%|score/i);
+    });
+  });
+});

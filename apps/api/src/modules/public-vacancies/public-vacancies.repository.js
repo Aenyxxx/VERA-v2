@@ -13,6 +13,9 @@
 // Decision 63: the list, its total and every filter count use the ONE filter below (FILTER). Each count applies every
 // other active filter and leaves its own out (standard faceted counts), so a count always equals the list total after
 // that choice. Place counts include the vacancies open to any location.
+// Item 79: "Recommended for you" first = the vacancies whose bank skills (job_vacancy_skill) include at least one of the
+// applicant's own bank skills (applicant_skill = MAT-06 of their current version, never retroactive). Display and order
+// only: no score, no threshold, nothing from matching or WSM. The total and every count keep the one filter unchanged.
 import { EMPLOYMENT_TYPES } from "@vera/shared";
 
 import { pool } from "../../db/pool.js";
@@ -26,6 +29,20 @@ const SORTS = {
   newest: "v.posted_at desc nulls last, lower(v.job_title)",
   title: "lower(v.job_title), v.posted_at desc nulls last",
 };
+
+// Item 79: the applicant's own bank skills = applicant_skill (MAT-06 of their current version), by user ($3 in FILTER
+// and in the detail). Only this applicant's rows: $3 is always the signed-in user.
+const MY_SKILLS = `select s.skill_id from public.applicant_skill s
+                     join public.applicant ap on ap.applicant_id = s.applicant_id
+                    where ap.user_account_id = $3`;
+// Item 79: per vacancy, its bank skills (required) and how many of them the applicant has (matched). A vacancy not
+// linked to the bank (pre-bank typed skills) has no rows: 0 / 0, so it is never recommended.
+const SKILL_MATCH = `cross join lateral (
+    select count(*)::int as required, (count(*) filter (where j.skill_id in (${MY_SKILLS})))::int as matched
+      from public.job_vacancy_skill j where j.job_vacancy_id = v.job_vacancy_id) m`;
+// Item 79: recommended (matched > 0) first, by matched skills desc, then matched / required desc. Every other job has
+// matched 0 and share 0, so they tie here and keep the chosen sort (SORTS) as before.
+const RECOMMENDED_FIRST = "m.matched desc, coalesce(m.matched::numeric / nullif(m.required, 0), 0) desc";
 
 /**
  * Decision 63: the one filter of the applicant job list (open, not blocked by the reapply rule, then the applicant's
@@ -62,7 +79,11 @@ function filterParams(q, leaveOut = null) {
   ];
 }
 
-/** Open vacancies matching the filters (FILTER), one page, and their total. `openStatus` comes from @vera/shared. */
+/**
+ * Open vacancies matching the filters (FILTER), one page, and their total. `openStatus` comes from @vera/shared.
+ * Item 79: each row carries matchedSkillCount / requiredSkillCount; the recommended ones come first (RECOMMENDED_FIRST),
+ * ordered in SQL so the grouping holds across pages; the job id last keeps page boundaries stable on exact ties.
+ */
 export async function listOpenVacancies(q, db = pool) {
   const params = filterParams(q);
   const [{ rows }, { rows: totals }] = await Promise.all([
@@ -70,16 +91,46 @@ export async function listOpenVacancies(q, db = pool) {
       `select v.job_vacancy_id as "vacancyId", v.job_title as "jobTitle",
               left(v.job_description, 200) as "summary",
               v.deployment_location as "deploymentLocation", v.employment_type as "employmentType",
-              v.slots_needed as "slotsNeeded", ${ANY_LOCATION} as "anyLocation", v.posted_at as "postedAt"
+              v.slots_needed as "slotsNeeded", ${ANY_LOCATION} as "anyLocation", v.posted_at as "postedAt",
+              m.matched as "matchedSkillCount", m.required as "requiredSkillCount"
          from public.job_vacancy v
+         ${SKILL_MATCH}
         where ${FILTER}
-        order by ${SORTS[q.sort] ?? SORTS.newest}
+        order by ${RECOMMENDED_FIRST}, ${SORTS[q.sort] ?? SORTS.newest}, v.job_vacancy_id
         limit $9 offset $10`,
       [...params, q.pageSize, (q.page - 1) * q.pageSize],
     ),
     db.query(`select count(*)::int as total from public.job_vacancy v where ${FILTER}`, params),
   ]);
   return { rows, total: totals[0].total };
+}
+
+/** Item 79: how many of the listed vacancies (FILTER, all pages) are recommended; the same definition as the list. */
+export async function countRecommended(q, db = pool) {
+  const { rows } = await db.query(
+    `select count(*)::int as "recommended"
+       from public.job_vacancy v
+       ${SKILL_MATCH}
+      where ${FILTER} and m.matched > 0`,
+    filterParams(q),
+  );
+  return rows[0].recommended;
+}
+
+/**
+ * Item 79 (decision E): the skills of the applicant's current data version, as stored (snapshot skills; a backfilled
+ * v1 has null skills and its resume's skills section), or null without a version. The caller reads them with
+ * versionSkills (domain/dataVersions.js).
+ */
+export async function findMySkills(userId, db = pool) {
+  const { rows } = await db.query(
+    `select d.snapshot->'skills' as "skills", d.match_sections->'skills' as "sectionSkills"
+       from public.applicant ap
+       join public.applicant_data_version d on d.data_version_id = ap.current_data_version_id
+      where ap.user_account_id = $1`,
+    [userId],
+  );
+  return rows[0] ?? null;
 }
 
 /**
@@ -152,11 +203,17 @@ export async function listJobFacets(q, db = pool) {
  * One open vacancy for the job detail page, or null (not open / unknown / failed company for this user). Decision 47:
  * outsideYourCity = the vacancy lists cities and this applicant's city is not one of them (a warning only; the
  * prescreen decides at apply time).
+ * Item 79: skillsYouHave = the names of the vacancy's bank skills this applicant has (MY_SKILLS), in the vacancy's order;
+ * the page marks those lines of requiredSkills (its text and order stay the same).
  */
 export async function findOpenVacancy(vacancyId, openStatus, userId, db = pool) {
   const { rows } = await db.query(
     `select v.job_vacancy_id as "vacancyId", v.job_title as "jobTitle", v.job_description as "jobDescription",
             v.key_responsibilities as "keyResponsibilities", v.required_skills as "requiredSkills",
+            coalesce((select array_agg(k.name order by j.sort_order)
+                        from public.job_vacancy_skill j
+                        join public.skill k on k.skill_id = j.skill_id
+                       where j.job_vacancy_id = v.job_vacancy_id and j.skill_id in (${MY_SKILLS})), '{}') as "skillsYouHave",
             v.experience_requirement as "experienceRequirement",
             v.min_education_level as "minEducationLevel", v.min_height_cm::float as "minHeightCm",
             v.deployment_location as "deploymentLocation", v.employment_type as "employmentType",

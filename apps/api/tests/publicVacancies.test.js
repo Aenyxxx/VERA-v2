@@ -19,6 +19,7 @@ const JOB = {
   jobDescription: "Handles payments at the counter.",
   keyResponsibilities: "Process payments\nIssue receipts",
   requiredSkills: "Cash handling\nPOS system operation",
+  skillsYouHave: ["Cash handling"], // item 79
   experienceRequirement: "Cashier\nBalance the cash drawer",
   minEducationLevel: "senior_high",
   minHeightCm: null,
@@ -45,25 +46,31 @@ const FACET_ROWS = {
 let role;
 let queries;
 let detailRows;
+let listRows; // item 79
+let recommendedCount;
+let mySkillsRows;
 
 beforeEach(() => {
   vi.clearAllMocks();
   role = "applicant";
   queries = [];
   detailRows = [JOB];
+  listRows = [{
+    vacancyId: VACANCY_ID, jobTitle: "Cashier", summary: "Handles payments", deploymentLocation: "Baliuag",
+    employmentType: "Full-time", slotsNeeded: 2, anyLocation: false, postedAt: JOB.postedAt,
+    matchedSkillCount: 1, requiredSkillCount: 2,
+  }];
+  recommendedCount = 1;
+  mySkillsRows = [{ skills: ["Cash handling", "Customer service"], sectionSkills: "Cash handling\nCustomer service" }];
   supabaseAdmin.auth.getUser.mockResolvedValue({ data: { user: { id: USER_ID } }, error: null });
   pool.query.mockImplementation(async (sql, params) => {
     if (sql.includes("from public.user_account")) return { rows: [account({ role })] };
     queries.push({ sql: sql.replace(/\s+/g, " ").trim(), params });
     if (sql.includes("count(*)::int as total")) return { rows: [{ total: 1 }] };
-    if (sql.includes("left(v.job_description, 200)")) {
-      return {
-        rows: [{
-          vacancyId: VACANCY_ID, jobTitle: "Cashier", summary: "Handles payments", deploymentLocation: "Baliuag",
-          employmentType: "Full-time", slotsNeeded: 2, anyLocation: false, postedAt: JOB.postedAt,
-        }],
-      };
-    }
+    if (sql.includes("left(v.job_description, 200)")) return { rows: listRows };
+    // item 79: the recommended count and the applicant's current skills
+    if (sql.includes('count(*)::int as "recommended"')) return { rows: [{ recommended: recommendedCount }] };
+    if (sql.includes("d.snapshot->'skills'")) return { rows: mySkillsRows };
     // decision 47: the facet queries
     if (sql.includes('c.province_code as "code"')) return { rows: FACET_ROWS.provinces };
     if (sql.includes('c.city_code as "code"')) return { rows: FACET_ROWS.cities };
@@ -102,7 +109,10 @@ describe("GET /api/applicant/vacancies", () => {
     expect(list.sql).toContain("($2::text is null or v.job_title ilike $2::text)");
     expect(list.params.slice(0, 2)).toEqual(["open", "%cash%"]);
     expect(list.params.slice(4, 8)).toEqual([null, null, null, null]); // province, cities, job role, employment type
-    expect(list.sql).toContain("order by v.posted_at desc nulls last, lower(v.job_title)");
+    // item 79: recommended first, then the chosen sort (newest) as before, then the id
+    expect(list.sql).toContain(
+      "order by m.matched desc, coalesce(m.matched::numeric / nullif(m.required, 0), 0) desc, v.posted_at desc nulls last, lower(v.job_title), v.job_vacancy_id limit $9 offset $10",
+    );
     expect(res.body.data[0]).toMatchObject({ slotsNeeded: 2, anyLocation: false, postedAt: JOB.postedAt });
   });
 
@@ -122,8 +132,12 @@ describe("GET /api/applicant/vacancies", () => {
     expect(list.params.slice(2, 4)).toEqual([USER_ID, FAILED]);
     expect(count.params.slice(2, 4)).toEqual([USER_ID, FAILED]);
     // the counts too (decision 63: the same filter, the same positions): never a vacancy the applicant may not see
-    const counts = queries.filter((x) => x !== list && x !== count);
-    expect(counts).toHaveLength(4); // provinces, totals, roles, types (no province → no cities)
+    // item 79: + the recommended count (the same filter); the one other query is the applicant's own skills read
+    const skillsRead = queries.find((x) => x.sql.includes("d.snapshot->'skills'"));
+    expect(skillsRead.params).toEqual([USER_ID]);
+    expect(queries).toHaveLength(8);
+    const counts = queries.filter((x) => x !== list && x !== count && x !== skillsRead);
+    expect(counts).toHaveLength(5); // provinces, totals, roles, types (no province → no cities), recommended
     for (const q of counts) {
       expect(q.sql).toMatch(/fv\.company_id = v\.company_id/);
       expect(q.params.slice(2, 4)).toEqual([USER_ID, FAILED]);
@@ -162,7 +176,9 @@ describe("decision 47: job list filters, sort and counts (p5)", () => {
 
   it("sorts by job title when asked; an unknown sort or a bad code is refused (400)", async () => {
     await get("/api/applicant/vacancies?sort=title");
-    expect(list().sql).toContain("order by lower(v.job_title), v.posted_at desc nulls last");
+    expect(list().sql).toContain(
+      "order by m.matched desc, coalesce(m.matched::numeric / nullif(m.required, 0), 0) desc, lower(v.job_title), v.posted_at desc nulls last, v.job_vacancy_id limit $9 offset $10",
+    ); // item 79: recommended first, then the title sort as before, then the id
     expect((await get("/api/applicant/vacancies?sort=salary")).status).toBe(400);
     expect((await get("/api/applicant/vacancies?cityCodes=12,34")).status).toBe(400);
     expect((await get("/api/applicant/vacancies?provinceCode=bulacan")).status).toBe(400);
@@ -249,7 +265,7 @@ describe("decision 63: faceted counts = the list total for that selection", () =
       expect(q.sql).toContain(text);
       expect(q.params.slice(0, 4)).toEqual(["open", "%cash%", USER_ID, FAILED]);
     }
-    expect(queries).toHaveLength(7);
+    expect(queries).toHaveLength(9); // item 79: + the recommended count and the applicant's skills read
   });
 
   it("province: leaves out province and cities (choosing a province clears the cities); = the list for that province", async () => {
@@ -319,7 +335,7 @@ describe("decision 63: faceted counts = the list total for that selection", () =
   it("rule 4: with every filter on, no query reads the company and the response has no company field", async () => {
     const res = await get(url(FULL));
     expect(res.status).toBe(200);
-    expect(queries).toHaveLength(7);
+    expect(queries).toHaveLength(9); // item 79: + the recommended count and the applicant's skills read
     for (const { sql } of queries) expectNoCompanyData(sql);
     expect(JSON.stringify(res.body)).not.toMatch(COMPANY_KEY);
   });
@@ -328,6 +344,180 @@ describe("decision 63: faceted counts = the list total for that selection", () =
     const res = await get(`/api/applicant/vacancies?provinceCode=${BULACAN}`);
     expect(JSON.stringify(res.body)).not.toMatch(COMPANY_KEY);
     for (const { sql } of queries) expectNoCompanyData(sql);
+  });
+});
+
+// Item 79: "Recommended for you" first = the listed jobs whose bank skills include at least one of the applicant's own
+// bank skills (applicant_skill = MAT-06 of their current version). Display and order only. The api tests have no
+// database, so the order is shown on the SQL text: it is computed in SQL (across pages), keys in decision B's order.
+describe("item 79: recommended for you first (display and order only)", () => {
+  const MY_SKILLS =
+    "select s.skill_id from public.applicant_skill s join public.applicant ap on ap.applicant_id = s.applicant_id where ap.user_account_id = $3";
+  const SKILL_MATCH = `cross join lateral ( select count(*)::int as required, (count(*) filter (where j.skill_id in (${MY_SKILLS})))::int as matched from public.job_vacancy_skill j where j.job_vacancy_id = v.job_vacancy_id) m`;
+  const RECOMMENDED_FIRST = "m.matched desc, coalesce(m.matched::numeric / nullif(m.required, 0), 0) desc";
+  const ANY_LOCATION_SQL = "not exists (select 1 from public.job_vacancy_city c where c.job_vacancy_id = v.job_vacancy_id)";
+  const OTHER_USER = "99999999-9999-4999-8999-999999999999";
+  const FULL = `search=cash&provinceCode=${BULACAN}&cityCodes=${BALIWAG},${MALOLOS}&jobRoleId=${ROLE_ID}&employmentType=Full-time`;
+  const list = () => queries.find((q) => q.sql.includes("left(v.job_description, 200)"));
+  const total = () => queries.find((q) => q.sql.includes("count(*)::int as total"));
+  const recommended = () => queries.find((q) => q.sql.includes('count(*)::int as "recommended"'));
+  const skillsRead = () => queries.find((q) => q.sql.includes("d.snapshot->'skills'"));
+  const filterText = () => total().sql.slice(total().sql.indexOf(" where ") + " where ".length);
+  function keysOf(value, out = []) {
+    if (Array.isArray(value)) for (const item of value) keysOf(item, out);
+    else if (value && typeof value === "object") {
+      for (const [key, inner] of Object.entries(value)) {
+        out.push(key);
+        keysOf(inner, out);
+      }
+    }
+    return out;
+  }
+
+  it("the list: per job its bank skills and how many this applicant has (applicant_skill, user $3), as two counts", async () => {
+    const res = await get("/api/applicant/vacancies");
+    expect(res.status).toBe(200);
+    const sql = list().sql;
+    expect(sql).toContain(
+      `${ANY_LOCATION_SQL} as "anyLocation", v.posted_at as "postedAt", m.matched as "matchedSkillCount", m.required as "requiredSkillCount" from public.job_vacancy v ${SKILL_MATCH} where ${filterText()} order by`,
+    );
+    expect(list().params[2]).toBe(USER_ID); // $3 = the signed-in user
+    expect(res.body.data[0]).toMatchObject({ matchedSkillCount: 1, requiredSkillCount: 2 });
+  });
+
+  it("order (decision B): matched desc, then matched / required desc, then the chosen sort, then the id; in SQL, so across pages", async () => {
+    await get("/api/applicant/vacancies?page=2");
+    expect(list().sql).toContain(
+      `order by ${RECOMMENDED_FIRST}, v.posted_at desc nulls last, lower(v.job_title), v.job_vacancy_id limit $9 offset $10`,
+    );
+    expect(list().params.slice(8)).toEqual([20, 20]); // page 2 = the same order, offset 20
+    queries = [];
+    await get("/api/applicant/vacancies?sort=title&page=3&pageSize=5");
+    expect(list().sql).toContain(
+      `order by ${RECOMMENDED_FIRST}, lower(v.job_title), v.posted_at desc nulls last, v.job_vacancy_id limit $9 offset $10`,
+    );
+    expect(list().params.slice(8)).toEqual([5, 10]);
+  });
+
+  it("ties: other jobs (matched 0, also a pre-bank job with required 0) all get share 0, so they keep the chosen sort", async () => {
+    await get("/api/applicant/vacancies");
+    const sql = list().sql;
+    // a vacancy with no job_vacancy_skill rows: count(*) = 0 required, 0 matched (a lateral aggregate always returns a row)
+    expect(sql).toContain("select count(*)::int as required, (count(*) filter (where j.skill_id in (");
+    expect(sql).toContain("from public.job_vacancy_skill j where j.job_vacancy_id = v.job_vacancy_id) m");
+    expect(sql).not.toMatch(/left join lateral|nulls first/);
+    // the share: 0 / 0 → null → 0 (never ranked apart from the other jobs with share 0); no "nulls last" on it
+    expect(sql).toContain("coalesce(m.matched::numeric / nullif(m.required, 0), 0) desc, v.posted_at");
+    // recommended = matched > 0: the first key; the count uses the same condition
+    expect(sql).toContain(`order by ${RECOMMENDED_FIRST}, `);
+    expect(recommended().sql).toMatch(/and m\.matched > 0$/);
+  });
+
+  it("meta.recommended = the recommended count of the whole filtered list: the list's filter, its parameters, + matched > 0", async () => {
+    recommendedCount = 3;
+    const res = await get(`/api/applicant/vacancies?${FULL}`);
+    expect(res.body.meta.recommended).toBe(3);
+    expect(recommended().sql).toBe(
+      `select count(*)::int as "recommended" from public.job_vacancy v ${SKILL_MATCH} where ${filterText()} and m.matched > 0`,
+    );
+    expect(recommended().params).toEqual(total().params);
+    expect(recommended().params).toEqual(["open", "%cash%", USER_ID, FAILED, BULACAN, [BALIWAG, MALOLOS], ROLE_ID, "Full-time"]);
+  });
+
+  it("rows keep the database order with their counts; meta has page, pageSize, total, recommended, hasSkills, facets", async () => {
+    const row = (id, title, matched, required) => ({ ...listRows[0], vacancyId: id, jobTitle: title, matchedSkillCount: matched, requiredSkillCount: required });
+    listRows = [
+      row("66666666-6666-4666-8666-666666666601", "Cashier", 2, 3),
+      row("66666666-6666-4666-8666-666666666602", "Bagger", 1, 4),
+      row("66666666-6666-4666-8666-666666666603", "Typed skills", 0, 0), // pre-bank vacancy
+    ];
+    recommendedCount = 2;
+    const res = await get("/api/applicant/vacancies");
+    expect(res.body.data.map((r) => [r.jobTitle, r.matchedSkillCount, r.requiredSkillCount])).toEqual([
+      ["Cashier", 2, 3],
+      ["Bagger", 1, 4],
+      ["Typed skills", 0, 0],
+    ]);
+    expect(Object.keys(res.body.meta)).toEqual(["page", "pageSize", "total", "recommended", "hasSkills", "facets"]);
+    expect(res.body.meta).toMatchObject({ page: 1, pageSize: 20, total: 1, recommended: 2, hasSkills: true });
+  });
+
+  it("decision E: hasSkills from the current data version's skills (versionSkills); false with none or no version", async () => {
+    const cases = [
+      [[], false], // no data version (no Setup yet)
+      [[{ skills: [], sectionSkills: "Cash handling" }], false], // reviewed to an empty list: the version's list wins
+      [[{ skills: null, sectionSkills: "" }], false], // backfilled v1, empty skills section
+      [[{ skills: null, sectionSkills: null }], false],
+      [[{ skills: null, sectionSkills: "Cash handling\nPOS system operation" }], true], // backfilled v1 with skills text
+      [[{ skills: ["Typing"], sectionSkills: "" }], true], // a skill not in the bank still counts as a skill
+    ];
+    for (const [rows, expected] of cases) {
+      mySkillsRows = rows;
+      queries = [];
+      const res = await get("/api/applicant/vacancies");
+      expect(res.body.meta.hasSkills).toBe(expected);
+    }
+    expect(skillsRead().sql).toBe(
+      "select d.snapshot->'skills' as \"skills\", d.match_sections->'skills' as \"sectionSkills\" from public.applicant ap join public.applicant_data_version d on d.data_version_id = ap.current_data_version_id where ap.user_account_id = $1",
+    );
+    expect(skillsRead().params).toEqual([USER_ID]);
+  });
+
+  it("the total and every filter count are unchanged: today's SQL, no skill table, no match condition", async () => {
+    await get(`/api/applicant/vacancies?${FULL}`);
+    expect(total().sql).toBe(`select count(*)::int as total from public.job_vacancy v where ${filterText()}`);
+    const counts = queries.filter((q) => q !== list() && q !== recommended() && q !== skillsRead());
+    expect(counts).toHaveLength(6); // total + provinces, cities, totals, roles, types
+    for (const q of counts) {
+      expect(q.sql).not.toMatch(/applicant_skill|job_vacancy_skill|m\.matched|lateral/);
+      expect(q.params.slice(0, 4)).toEqual(["open", "%cash%", USER_ID, FAILED]);
+    }
+  });
+
+  it("aliases: one mapping only, MAT-06's stored result (applicant_skill); no query reads skill_alias or maps again", async () => {
+    await get("/api/applicant/vacancies");
+    await get(`/api/applicant/vacancies/${VACANCY_ID}`);
+    for (const q of queries) expect(q.sql).not.toMatch(/skill_alias/);
+    const { readFileSync } = await import("node:fs");
+    const source = readFileSync(new URL("../src/modules/public-vacancies/public-vacancies.repository.js", import.meta.url), "utf8");
+    expect(source).toContain("public.applicant_skill");
+    expect(source).not.toMatch(/skill_alias|mapSkills|mapChips|loadSkillIndex|buildSkillIndex|normalizeSkillTerm/);
+  });
+
+  it("only this applicant's skills: a userId or applicantId in the link is ignored; $3 / $1 are always the signed-in user", async () => {
+    const res = await get(`/api/applicant/vacancies?userId=${OTHER_USER}&applicantId=${OTHER_USER}`);
+    expect(res.status).toBe(200);
+    expect(list().params[2]).toBe(USER_ID);
+    expect(recommended().params[2]).toBe(USER_ID);
+    expect(skillsRead().params).toEqual([USER_ID]);
+    expect(JSON.stringify(queries.map((q) => q.params))).not.toContain(OTHER_USER);
+    expect(list().sql).toContain("where ap.user_account_id = $3");
+  });
+
+  it("no score, threshold, percentage or weight in the rows or meta (a count for display only)", async () => {
+    const res = await get(`/api/applicant/vacancies?${FULL}`);
+    expect(keysOf(res.body).filter((key) => /score|threshold|percent|weight|wsm|share|similarity/i.test(key))).toEqual([]);
+    expect(JSON.stringify(res.body)).not.toContain("%");
+    for (const q of [list(), recommended()]) expect(q.sql).not.toMatch(/matching_result|matching_score|evaluation|threshold/i);
+  });
+
+  it("rule 4: the new queries never read the company; the response has no company field", async () => {
+    const res = await get(`/api/applicant/vacancies?${FULL}`);
+    expect(queries).toHaveLength(9);
+    for (const { sql } of queries) expectNoCompanyData(sql);
+    expect(JSON.stringify(res.body)).not.toMatch(COMPANY_KEY);
+  });
+
+  it("job detail: skillsYouHave = the vacancy's bank skills this applicant has, in the vacancy's order; no new parameter", async () => {
+    const res = await get(`/api/applicant/vacancies/${VACANCY_ID}`);
+    expect(res.body.data.skillsYouHave).toEqual(["Cash handling"]);
+    const detail = queries.find((q) => q.sql.includes("where v.job_vacancy_id = $1"));
+    expect(detail.sql).toContain(
+      `v.required_skills as "requiredSkills", coalesce((select array_agg(k.name order by j.sort_order) from public.job_vacancy_skill j join public.skill k on k.skill_id = j.skill_id where j.job_vacancy_id = v.job_vacancy_id and j.skill_id in (${MY_SKILLS})), '{}') as "skillsYouHave",`,
+    );
+    expect(detail.params).toEqual([VACANCY_ID, "open", USER_ID, FAILED]);
+    expectNoCompanyData(detail.sql);
+    expect(detail.sql).not.toMatch(/skill_alias|matching|score/i);
   });
 });
 

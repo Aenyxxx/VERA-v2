@@ -22,8 +22,8 @@
 |---|---|---|
 | `/applicant/setup` | Upload resume → review profile → confirm | (sidebar disabled until done) |
 | `/applicant` | Dashboard (profile card, status panel, interview, notifications) | My Profile |
-| `/applicant/jobs` | Job Vacancies list | Job Vacancies |
-| `/applicant/jobs/:vacancyId` | Vacancy detail + Apply | Job Vacancies |
+| `/applicant/jobs` | Job Vacancies list *(item 79: **Recommended for you** first, then **Other jobs**; the order from the API; no job hidden, counts unchanged; "Upload a resume with your skills to see jobs recommended for you." without any skill)* | Job Vacancies |
+| `/applicant/jobs/:vacancyId` | Vacancy detail + Apply *(item 79: a check on each required skill the applicant has)* | Job Vacancies |
 | `/applicant/documents` | My Documents (Resume tab, Supporting tab, Requests) | My Documents |
 | `/applicant/review` | *(v2, decision 44)* Review extracted details (skills chips, education, contact; declaration). *Decision 66 (Dec 12, 2026): removed; the route redirects to `/applicant` (skills and jobs change only in the review right after an upload)* | (was: My Profile → Edit extracted data) |
 | `/applicant#my-applications` | *(v2, A12)* My Profile scrolled to the My applications card *(item 76, Dec 15, 2026: no menu item or tab links here any more; an old link still opens My Profile at the card)* | ~~My Applications~~ My Profile *(item 76: My Profile is highlighted with or without the hash)* |
