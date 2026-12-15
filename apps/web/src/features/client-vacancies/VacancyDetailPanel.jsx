@@ -7,6 +7,7 @@ import { Chip } from "@/components/shared/Chip";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { FieldError } from "@/components/shared/FieldError";
+import { SkillGrid } from "@/components/shared/SkillGrid";
 import { TONE_CLASSES } from "@/components/shared/tones";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -210,13 +211,8 @@ export function VacancyDetailPanel({ query, onBack, onDecided }) {
           <div className="grid grid-cols-1 gap-5 border-t border-border pt-5 md:grid-cols-2">
             <Block title="Required skills">
               {v.requiredSkills.length > 0 ? (
-                <ul aria-label="Required skills" className="flex flex-wrap gap-2">
-                  {v.requiredSkills.map((skill, i) => (
-                    <li key={i}>
-                      <Chip>{skill}</Chip>
-                    </li>
-                  ))}
-                </ul>
+                // item 77: tidy columns, 2 at most (this block is half the panel from md)
+                <SkillGrid label="Required skills" columns="narrow" items={v.requiredSkills} renderItem={(skill) => <Chip>{skill}</Chip>} />
               ) : (
                 <p className="text-body text-text">—</p>
               )}

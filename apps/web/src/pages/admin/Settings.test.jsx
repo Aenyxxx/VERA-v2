@@ -166,6 +166,12 @@ describe("System Settings (decision 51, p8)", () => {
     await user.type(within(dialog).getByLabelText("C. Job Specific Skills and Experience"), "40");
     await user.click(await within(dialog).findByRole("button", { name: "Bagging" }));
     await user.click(within(dialog).getByRole("button", { name: "Cash handling" }));
+    // item 77: the same picker in the template dialog: columns, and a chosen skill can't be picked twice
+    const chosen = within(dialog).getByRole("list", { name: "Chosen skills" });
+    expect(chosen).toHaveClass("grid", "grid-cols-1", "sm:grid-cols-2", "lg:grid-cols-3");
+    expect(within(dialog).getByRole("button", { name: "Bagging" })).toHaveAttribute("aria-disabled", "true");
+    await user.click(within(dialog).getByRole("button", { name: "Bagging" }));
+    expect(within(chosen).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Bagging", "Cash handling"]);
 
     await user.click(within(dialog).getByRole("button", { name: "Add template" }));
     expect(await within(dialog).findByText("Weights must total 100%; now 90%")).toBeInTheDocument();

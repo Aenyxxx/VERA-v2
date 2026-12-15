@@ -52,6 +52,26 @@ beforeEach(() => {
 });
 
 describe("ScoreBreakdownDialog", () => {
+  it("item 77: Matched and Missing are each their own grid (2 columns at most), in order, under their labels", () => {
+    const base = useReviewApplication(); // the beforeEach answer
+    useReviewApplication.mockReturnValue({
+      ...base,
+      data: { matching: { ...base.data.matching, matchedSkills: ["POS system operation", "Cash handling"], missingSkills: ["Inventory", "Bagging"] } },
+    });
+    render(<ScoreBreakdownDialog row={ROW} onClose={() => {}} />);
+    const dialog = screen.getByRole("dialog", { name: "Score breakdown: Ana Cruz" });
+    for (const [label, name, skills] of [
+      ["Matched skills:", "Matched skills", ["POS system operation", "Cash handling"]],
+      ["Missing skills:", "Missing skills", ["Inventory", "Bagging"]],
+    ]) {
+      const list = within(dialog).getByRole("list", { name });
+      expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(skills);
+      expect(list).toHaveClass("grid", "grid-cols-1", "sm:grid-cols-2");
+      expect(list).not.toHaveClass("lg:grid-cols-3");
+      expect(list.previousElementSibling.textContent).toBe(label);
+    }
+  });
+
   it("shows the stored scores with no rank line or rounding note under the title", () => {
     render(<ScoreBreakdownDialog row={ROW} onClose={() => {}} />);
     const dialog = screen.getByRole("dialog", { name: "Score breakdown: Ana Cruz" });

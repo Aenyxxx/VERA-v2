@@ -494,6 +494,9 @@ describe("decision 50 Part A: required skills on the Details tab", () => {
     renderAt("/admin/vacancies/v1");
     const list = await screen.findByRole("list", { name: "Required skills" });
     expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Cash handling", "Old skill (inactive)"]);
+    // item 77: tidy columns up to 3, the item spanning the panel's two columns
+    expect(list).toHaveClass("grid", "grid-cols-1", "sm:grid-cols-2", "lg:grid-cols-3");
+    expect(list.closest(".sm\\:col-span-2")).not.toBeNull();
     expect(screen.queryByText("Not linked to the bank")).not.toBeInTheDocument();
   });
 

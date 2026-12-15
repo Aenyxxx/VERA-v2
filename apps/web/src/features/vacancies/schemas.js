@@ -51,7 +51,8 @@ export const vacancyFormSchema = z
     skillIds: z
       .array(z.string())
       .min(1, "Choose at least one skill")
-      .max(MAX_VACANCY_SKILLS, `At most ${MAX_VACANCY_SKILLS} skills`),
+      .max(MAX_VACANCY_SKILLS, `At most ${MAX_VACANCY_SKILLS} skills`)
+      .refine((ids) => new Set(ids).size === ids.length, "Each skill can be chosen once"), // item 77, as the API
     experienceRequirement: optionalText(3000),
     // decision 47: deployment cities (names kept for the chips; the payload sends the codes); none = any location
     cities: z

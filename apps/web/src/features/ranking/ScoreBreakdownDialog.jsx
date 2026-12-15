@@ -3,6 +3,7 @@ import { AlertCircle, BarChart3, FileText, Users } from "lucide-react";
 
 import { ScoreBar } from "@/components/shared/ScoreBar";
 import { ScoreChip } from "@/components/shared/ScoreChip";
+import { SkillGrid } from "@/components/shared/SkillGrid";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -42,7 +43,7 @@ function Score({ kind, value }) {
   );
 }
 
-/** Skill names as pills; the list's own "none" when empty. */
+/** Skill names as pills in tidy columns (item 77; 2 at most, the dialog is narrow); the list's own "none" when empty. */
 function Skills({ label, skills, className }) {
   return (
     <div className="flex flex-col gap-1.5 text-body-sm">
@@ -50,13 +51,12 @@ function Skills({ label, skills, className }) {
       {skills.length === 0 ? (
         <span className="text-muted-foreground">none</span>
       ) : (
-        <ul className="flex flex-wrap gap-1.5">
-          {skills.map((skill, i) => (
-            <li key={`${i}-${skill}`} className={`rounded-md px-2 py-0.5 text-label-sm font-semibold ${className}`}>
-              {skill}
-            </li>
-          ))}
-        </ul>
+        <SkillGrid
+          label={label.replace(/:$/, "")}
+          columns="narrow"
+          items={skills}
+          renderItem={(skill) => <span className={`block rounded-md px-2 py-0.5 text-label-sm font-semibold ${className}`}>{skill}</span>}
+        />
       )}
     </div>
   );

@@ -624,6 +624,7 @@ describe("decision 44: the skills as chips on the review step", () => {
     await user.upload(screen.getByLabelText("Choose your resume file"), resumePdf());
     const list = await screen.findByRole("list", { name: "Skills" });
     expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Cash handling", "POS system"]);
+    expect(list).toHaveClass("grid", "grid-cols-1", "sm:grid-cols-2", "lg:grid-cols-3"); // item 77: full page, up to 3
     await user.click(screen.getByRole("button", { name: "Remove POS system" }));
     await user.type(screen.getByLabelText("Add a skill"), "Inventory{Enter}");
     expect(within(screen.getByRole("list", { name: "Skills" })).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Cash handling", "Inventory"]);

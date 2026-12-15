@@ -159,6 +159,7 @@ export function ReplaceResumeDialog({ open, onOpenChange }) {
                   onChange={setSkills}
                   lowConfidenceWords={(parsed.capture?.ocr?.lowConfidenceWords ?? []).map((w) => w.text)}
                   disabled={busy}
+                  columns="narrow"
                 />
               </section>
             )}

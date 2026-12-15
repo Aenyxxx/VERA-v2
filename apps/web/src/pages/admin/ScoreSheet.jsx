@@ -5,6 +5,7 @@ import { toast } from "sonner";
 
 import { EmptyState } from "@/components/shared/EmptyState";
 import { PhotoDisc } from "@/components/shared/PhotoDisc";
+import { SkillGrid } from "@/components/shared/SkillGrid";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useApplicantPhotoUrl } from "@/features/applicants/api";
@@ -256,9 +257,17 @@ export default function ScoreSheet() {
               </table>
             </div>
             <p className="text-body-sm">
-              <span className="font-semibold">Total experience:</span> {workExperience.total} · <span className="font-semibold">Matched skills:</span>{" "}
-              {data.matchedSkills.length ? data.matchedSkills.join(", ") : "none"}
+              <span className="font-semibold">Total experience:</span> {workExperience.total}
             </p>
+            {/* item 77: the matched skills in tidy columns (3 on paper) */}
+            <div className="flex flex-col gap-1 text-body-sm">
+              <span className="font-semibold">Matched skills:</span>
+              {data.matchedSkills.length ? (
+                <SkillGrid label="Matched skills" items={data.matchedSkills} className="gap-x-4 gap-y-0.5 print:grid-cols-3" />
+              ) : (
+                <span>none</span>
+              )}
+            </div>
             {data.reused && <p className="text-body-sm text-muted-foreground">{data.reused.note}</p>}
           </section>
 

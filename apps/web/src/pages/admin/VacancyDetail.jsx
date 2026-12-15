@@ -79,19 +79,22 @@ function Details({ v }) {
           </div>
         </Panel>
         <Panel title="Requirements (used for matching)" icon={ListChecks}>
-          <Item label="Required skills">
-            {/* decision 50 Part A: the bank skills in order, or the typed text of a vacancy made before the bank */}
-            {v.skillsLinked ? (
-              <SkillList skills={v.skills} />
-            ) : (
-              <>
-                <Badge variant="secondary" className="mb-1">
-                  Not linked to the bank
-                </Badge>
-                <span className="block">{v.requiredSkills}</span>
-              </>
-            )}
-          </Item>
+          {/* item 77: the full panel width, so the skill columns are not squeezed into half of it */}
+          <div className="sm:col-span-2">
+            <Item label="Required skills">
+              {/* decision 50 Part A: the bank skills in order, or the typed text of a vacancy made before the bank */}
+              {v.skillsLinked ? (
+                <SkillList skills={v.skills} />
+              ) : (
+                <>
+                  <Badge variant="secondary" className="mb-1">
+                    Not linked to the bank
+                  </Badge>
+                  <span className="block">{v.requiredSkills}</span>
+                </>
+              )}
+            </Item>
+          </div>
           <Item label="Experience requirement">{v.experienceRequirement}</Item>
         </Panel>
         <Panel title="Qualifications (prescreen)" icon={GraduationCap}>

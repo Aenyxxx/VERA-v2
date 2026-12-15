@@ -12,9 +12,9 @@ vi.mock("@/lib/apiClient", async (importOriginal) => ({ ...(await importOriginal
 const { api } = await import("@/lib/apiClient");
 const { SkillChips } = await import("./SkillChips");
 
-function Harness({ initial, readOnly = false, lowConfidenceWords = [] }) {
+function Harness({ initial, readOnly = false, lowConfidenceWords = [], columns }) {
   const [skills, setSkills] = useState(initial);
-  return <SkillChips skills={skills} onChange={setSkills} lowConfidenceWords={lowConfidenceWords} readOnly={readOnly} />;
+  return <SkillChips skills={skills} onChange={setSkills} lowConfidenceWords={lowConfidenceWords} readOnly={readOnly} columns={columns} />;
 }
 
 function renderChips(props) {
@@ -34,6 +34,22 @@ beforeEach(() => {
 });
 
 describe("SkillChips", () => {
+  it("item 77: the chips are in tidy columns (wide by default, narrow on request), order kept, the × still in each chip", async () => {
+    renderChips({ initial: ["POS system", "Cash handling", "Kabayam inventory"] });
+    const list = screen.getByRole("list", { name: "Skills" });
+    expect(list).toHaveClass("grid", "grid-cols-1", "sm:grid-cols-2", "lg:grid-cols-3");
+    expect(chips()).toEqual(["POS system", "Cash handling", "Kabayam inventory"]);
+    for (const li of within(list).getAllByRole("listitem")) expect(li).toHaveClass("min-w-0", "wrap-anywhere");
+    expect(within(within(list).getAllByRole("listitem")[1]).getByRole("button", { name: "Remove Cash handling" })).toBeInTheDocument();
+  });
+
+  it("item 77: columns=narrow stops at 2 columns", async () => {
+    renderChips({ initial: ["Cash handling"], columns: "narrow" });
+    const list = screen.getByRole("list", { name: "Skills" });
+    expect(list).toHaveClass("grid", "grid-cols-1", "sm:grid-cols-2");
+    expect(list).not.toHaveClass("lg:grid-cols-3");
+  });
+
   it("marks a chip with a word OCR was unsure of; the count line", async () => {
     renderChips({ initial: ["Cash handling", "POS system", "Kabayam inventory"], lowConfidenceWords: ["Kabayam"] });
     expect(chips()).toEqual(["Cash handling", "POS system", "Kabayam inventory · Check this"]);

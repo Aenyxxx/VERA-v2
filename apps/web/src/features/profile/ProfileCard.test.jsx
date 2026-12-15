@@ -307,6 +307,9 @@ describe("decision 66: the skills are read-only on My Profile", () => {
         "Cashiering → Cash handling",
       ]),
     );
+    // item 77: tidy columns, 2 at most (the card is the wider of two columns)
+    expect(within(skills).getByRole("list", { name: "Skills" })).toHaveClass("grid", "grid-cols-1", "sm:grid-cols-2");
+    expect(within(skills).getByRole("list", { name: "Skills" })).not.toHaveClass("lg:grid-cols-3");
     expect(within(skills).queryByRole("button", { name: /^Remove / })).not.toBeInTheDocument();
     expect(within(skills).queryByLabelText("Add a skill")).not.toBeInTheDocument();
     expect(within(skills).getByRole("link", { name: "Upload a new resume to change your skills or jobs" })).toHaveAttribute("href", "/applicant/documents");

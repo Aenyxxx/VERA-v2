@@ -506,6 +506,9 @@ describe("decision 66: Replace resume reviews the new file's skills and jobs", (
       "Cash handling · Not in the bank",
       "POS system · Not in the bank",
     ]);
+    // item 77: tidy columns, 2 at most in the dialog
+    expect(within(dialog).getByRole("list", { name: "Skills" })).toHaveClass("grid", "grid-cols-1", "sm:grid-cols-2");
+    expect(within(dialog).getByRole("list", { name: "Skills" })).not.toHaveClass("lg:grid-cols-3");
     const jobs = within(dialog).getByRole("list", { name: "Jobs" });
     expect(within(jobs).getAllByRole("listitem").map((li) => li.getAttribute("aria-label"))).toEqual([
       "Current job: Barista · Kape Co.",

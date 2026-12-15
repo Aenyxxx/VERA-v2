@@ -133,7 +133,12 @@ describe("Competency score sheet page", () => {
       ["ClayGo Retail", "Cashier", "Jan 2023 to Present", "Still employed here"],
       ["Lola Ising Bakery", "Sales Clerk", "Jun 2021 to Dec 2022", "End of contractSeasonal"],
     ]);
-    expect(within(sheetEl).getByText(/5 yrs 7 mos/).textContent).toBe("Total experience: 5 yrs 7 mos · Matched skills: Cash handling, POS system operation");
+    // item 77: Total experience on its own line; the matched skills in tidy columns (3 on paper), in order
+    expect(within(sheetEl).getByText(/5 yrs 7 mos/).textContent).toBe("Total experience: 5 yrs 7 mos");
+    const matched = within(sheetEl).getByRole("list", { name: "Matched skills" });
+    expect(within(matched).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Cash handling", "POS system operation"]);
+    expect(matched).toHaveClass("grid", "grid-cols-1", "sm:grid-cols-2", "lg:grid-cols-3", "print:grid-cols-3");
+    expect(matched.previousElementSibling.textContent).toBe("Matched skills:");
 
     expect(within(sheetEl).getByText("71.13")).toBeInTheDocument();
     expect(within(sheetEl).getByText("77.50")).toBeInTheDocument();

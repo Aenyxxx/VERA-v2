@@ -138,6 +138,9 @@ describe("Approve job vacancies", () => {
     expect(within(within(article).getByRole("list", { name: "Required skills" })).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
       "Cashiering", "POS operation", "Cash handling",
     ]);
+    // item 77: tidy columns, 2 at most (the block is half the panel from md)
+    expect(within(article).getByRole("list", { name: "Required skills" })).toHaveClass("grid", "grid-cols-1", "sm:grid-cols-2");
+    expect(within(article).getByRole("list", { name: "Required skills" })).not.toHaveClass("lg:grid-cols-3");
     const qualifications = (label) => within(article).getByText(label).nextElementSibling.textContent;
     expect(qualifications("Age")).toBe("18 to 35");
     expect(qualifications("Gender")).toBe("Any");

@@ -4,6 +4,7 @@ import { useController } from "react-hook-form";
 
 import { Chip } from "@/components/shared/Chip";
 import { FieldError } from "@/components/shared/FieldError";
+import { SkillGrid } from "@/components/shared/SkillGrid";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -25,10 +26,13 @@ function groupByCategory(options) {
 
 /**
  * Decision 50 Part A (p14; owner: skills are clickable): a vacancy's required skills, picked from the skills bank.
- * - With an empty search box every active skill shows, grouped by category, as clickable chips: click adds it,
- *   click again (shown selected) removes it. Typing asks the API for the skills whose name or "Other names on resumes"
- *   contains the text, shown the same way.
+ * - With an empty search box every active skill shows, grouped by category, as clickable chips: click adds it.
+ *   Typing asks the API for the skills whose name or "Other names on resumes" contains the text, shown the same way.
+ *   Enter in the search box does nothing (item 77: it no longer submits the form).
+ * - Item 77: a chosen skill is shown selected and can't be picked again (aria-disabled, still focusable so a keyboard
+ *   user keeps their place; click, Enter and Space do nothing). Only its × in the chosen list removes it.
  * - The chosen skills, in order, sit above as removable chips; the order is the order matching reads.
+ * - Item 77: the chosen skills and each category's options are in tidy columns (SkillGrid).
  * - "+ Add a skill to the bank" opens the skill panel; the new skill is added to the vacancy.
  * The form field is `skillIds` (API errors land on it); the API writes required_skills from the names.
  * `initialSkills` = the vacancy's stored skills (names for the chosen chips). Item 72: `onChosenSkills(skills)` gets the
@@ -47,13 +51,10 @@ export function SkillPicker({ control, initialSkills = [], onChosenSkills }) {
   function remember(skill) {
     setKnown((current) => new Map(current).set(skill.skillId, skill));
   }
-  function toggle(skill) {
-    if (chosen.includes(skill.skillId)) {
-      field.onChange(chosen.filter((id) => id !== skill.skillId));
-    } else {
-      remember(skill);
-      field.onChange([...chosen, skill.skillId]);
-    }
+  function add(skill) {
+    if (chosen.includes(skill.skillId)) return; // item 77: picked once; only its × removes it
+    remember(skill);
+    field.onChange([...chosen, skill.skillId]);
   }
   const nameOf = (id) => known.get(id)?.name ?? list.find((s) => s.skillId === id)?.name ?? "Skill";
 
@@ -70,20 +71,22 @@ export function SkillPicker({ control, initialSkills = [], onChosenSkills }) {
       <Label htmlFor="skill-search">Required skills</Label>
 
       {chosen.length > 0 ? (
-        <ol aria-label="Chosen skills" className="flex flex-wrap gap-2">
-          {chosen.map((id) => (
-            <li key={id}>
-              <Chip
-                muted={known.get(id)?.isActive === false}
-                label={nameOf(id)}
-                onRemove={() => field.onChange(chosen.filter((x) => x !== id))}
-              >
-                {nameOf(id)}
-                {known.get(id)?.isActive === false && <span className="sr-only"> (inactive)</span>}
-              </Chip>
-            </li>
-          ))}
-        </ol>
+        <SkillGrid
+          label="Chosen skills"
+          ordered
+          items={chosen}
+          getKey={(id) => id}
+          renderItem={(id) => (
+            <Chip
+              muted={known.get(id)?.isActive === false}
+              label={nameOf(id)}
+              onRemove={() => field.onChange(chosen.filter((x) => x !== id))}
+            >
+              {nameOf(id)}
+              {known.get(id)?.isActive === false && <span className="sr-only"> (inactive)</span>}
+            </Chip>
+          )}
+        />
       ) : (
         <p className="text-body-sm text-muted-foreground">No skills chosen yet. Click a skill below to add it.</p>
       )}
@@ -99,6 +102,9 @@ export function SkillPicker({ control, initialSkills = [], onChosenSkills }) {
           aria-invalid={Boolean(fieldState.error)}
           aria-describedby={fieldState.error ? "skillIds-error" : "skill-search-hint"}
           onChange={(event) => setSearch(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") event.preventDefault(); // item 77: no add, no form submit
+          }}
         />
       </div>
       <FieldError id="skillIds-error" message={fieldState.error?.message} />
@@ -118,26 +124,31 @@ export function SkillPicker({ control, initialSkills = [], onChosenSkills }) {
           groupByCategory(list).map(([category, skills]) => (
             <div key={category} role="group" aria-label={category} className="flex flex-col gap-1.5">
               <h4 className="text-label-sm font-semibold text-muted-foreground uppercase">{category}</h4>
-              <div className="flex flex-wrap gap-2">
-                {skills.map((skill) => {
+              <SkillGrid
+                items={skills}
+                getKey={(skill) => skill.skillId}
+                renderItem={(skill) => {
                   const selected = chosen.includes(skill.skillId);
                   return (
+                    // item 77: a chosen skill stays focusable (no native disabled), so focus never jumps to <body>
                     <button
-                      key={skill.skillId}
                       type="button"
                       aria-pressed={selected}
-                      onClick={() => toggle(skill)}
+                      aria-disabled={selected || undefined}
+                      onClick={() => add(skill)}
                       className={cn(
-                        "inline-flex min-h-8 items-center gap-1 rounded-full px-3 py-1 text-body-sm font-medium ring-1 outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/40",
-                        selected ? "bg-primary text-primary-foreground ring-primary" : "bg-card text-heading ring-border hover:ring-primary",
+                        "inline-flex min-h-8 items-center gap-1 rounded-full px-3 py-1 text-left text-body-sm font-medium ring-1 outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/40",
+                        selected
+                          ? "bg-primary/80 text-primary-foreground ring-primary/80 aria-disabled:cursor-default"
+                          : "bg-card text-heading ring-border hover:ring-primary",
                       )}
                     >
-                      {selected ? <Check className="size-3.5" aria-hidden="true" /> : <Plus className="size-3.5" aria-hidden="true" />}
+                      {selected ? <Check className="size-3.5 shrink-0" aria-hidden="true" /> : <Plus className="size-3.5 shrink-0" aria-hidden="true" />}
                       {skill.name}
                     </button>
                   );
-                })}
-              </div>
+                }}
+              />
             </div>
           ))
         )}
@@ -148,7 +159,8 @@ export function SkillPicker({ control, initialSkills = [], onChosenSkills }) {
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p id="skill-search-hint" className="text-body-sm text-muted-foreground">
-          Click a skill to add it; click it again to remove it. Matching reads the skills in this order.
+          Click a skill to add it. A chosen skill can&apos;t be picked again; remove it with its ×. Matching reads the skills in
+          this order.
         </p>
         <Button type="button" variant="ghost" size="sm" onClick={() => setAdding(true)}>
           <Plus aria-hidden="true" />
@@ -169,19 +181,24 @@ export function SkillPicker({ control, initialSkills = [], onChosenSkills }) {
   );
 }
 
-/** A published (locked) vacancy: the stored skills as plain chips, or the typed text of a vacancy made before the bank. */
+/**
+ * A published (locked) vacancy: the stored skills as plain chips in columns (item 77), or the typed text of a vacancy
+ * made before the bank.
+ */
 export function SkillList({ skills, text }) {
   if (skills.length === 0) return <p className="text-body whitespace-pre-line text-heading">{text || "—"}</p>;
   return (
-    <ol aria-label="Required skills" className="flex flex-wrap gap-2">
-      {skills.map((s) => (
-        <li key={s.skillId}>
-          <Chip muted={!s.isActive}>
-            {s.name}
-            {!s.isActive && <span className="sr-only"> (inactive)</span>}
-          </Chip>
-        </li>
-      ))}
-    </ol>
+    <SkillGrid
+      label="Required skills"
+      ordered
+      items={skills}
+      getKey={(s) => s.skillId}
+      renderItem={(s) => (
+        <Chip muted={!s.isActive}>
+          {s.name}
+          {!s.isActive && <span className="sr-only"> (inactive)</span>}
+        </Chip>
+      )}
+    />
   );
 }

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 
 import { PageHeader } from "@/components/shared/PageHeader";
+import { SkillGrid } from "@/components/shared/SkillGrid";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -100,8 +101,15 @@ function Choice({ selected, onSelect, title, lines }) {
   );
 }
 
+/** A preview value counts as filled when it has text, or (item 77: the skill names) at least one item. */
+function hasValue(value) {
+  return Array.isArray(value) ? value.length > 0 : value !== null && value !== undefined && value !== "";
+}
+
 function PreviewRow({ label, value, note }) {
-  const filled = !note && value !== null && value !== undefined && value !== "";
+  const filled = !note && hasValue(value);
+  // item 77: a list (the required skills) in tidy columns
+  const shown = Array.isArray(value) ? <SkillGrid label={label} columns="narrow" items={value} /> : value;
   return (
     <div className="flex flex-col gap-1 border-b py-3 last:border-b-0">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -109,7 +117,7 @@ function PreviewRow({ label, value, note }) {
         {filled && <Badge className="bg-success-soft text-success">Autofilled · editable</Badge>}
       </div>
       <dd className={cn("text-body whitespace-pre-line wrap-anywhere", filled ? "text-heading" : "text-muted-foreground")}>
-        {note ?? (filled ? value : "Not set. Fill it in on the form.")}
+        {note ?? (filled ? shown : "Not set. Fill it in on the form.")}
       </dd>
     </div>
   );
@@ -124,7 +132,7 @@ function previewFields(start, jobRoles) {
     ["Job title", start.jobTitle],
     ["Description", start.jobDescription],
     ["Key responsibilities", start.keyResponsibilities],
-    ["Required skills", (start.skills ?? []).map((s) => s.name).join(", ")],
+    ["Required skills", (start.skills ?? []).map((s) => s.name)], // item 77: names, shown in columns
     ["Experience requirement", start.experienceRequirement],
     ["Minimum education", start.minEducationLevel ? EDUCATION_LEVEL_LABELS[start.minEducationLevel] : ""],
     ["Competency weights", weights.length > 0 ? weights.map((w) => `${w.sectionCode} ${w.weight}%`).join(" · ") : ""],
@@ -156,7 +164,7 @@ export function NewVacancyStart({ jobRoles, onStart }) {
   const templateRows = (templates.data ?? []).filter((t) => activeRoles.has(t.jobRoleId)); // a role deactivated later hides it
   const start = chosen && detail.data ? startFrom(chosen.kind, detail.data) : null;
   const fields = start ? previewFields(start, jobRoles) : [];
-  const filledCount = fields.filter(([, value]) => value).length;
+  const filledCount = fields.filter(([, value]) => hasValue(value)).length;
   const go = () =>
     onStart({ start, createdFromTemplateId: chosen?.kind === "template" ? chosen.id : null });
 

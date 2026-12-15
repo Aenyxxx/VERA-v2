@@ -69,8 +69,14 @@ describe("Printable endorsement", () => {
     expect(within(ana).getByText("ana@example.com")).toBeInTheDocument();
     expect(within(ana).getByText("Senior high school")).toBeInTheDocument();
     expect(within(ana).getByText("1 Rizal St, Baliuag, Bulacan")).toBeInTheDocument();
-    expect(within(ana).getByText(/Handling cash, Customer service/)).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Profile of Ben Reyes" })).toBeInTheDocument();
+    // item 77: the matched skills in tidy columns (3 on paper), in order; none = "none", no list
+    const matched = within(ana).getByRole("list", { name: "Matched skills" });
+    expect(within(matched).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Handling cash", "Customer service"]);
+    expect(matched).toHaveClass("grid", "grid-cols-1", "sm:grid-cols-2", "lg:grid-cols-3", "print:grid-cols-3");
+    expect(matched.previousElementSibling.textContent).toBe("Matched skills:");
+    const ben = screen.getByRole("region", { name: "Profile of Ben Reyes" });
+    expect(within(ben).getByText("Matched skills:").nextElementSibling.textContent).toBe("none");
+    expect(within(ben).queryByRole("list", { name: "Matched skills" })).not.toBeInTheDocument();
   });
 
   it("decision 48 (A16): a candidate's profile shows the photo when there is one, and nothing otherwise", async () => {

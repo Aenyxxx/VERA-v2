@@ -8,6 +8,7 @@ import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { DetailDialog } from "@/components/shared/DetailDialog";
 import { SELECT_CLASS } from "@/components/shared/fieldClasses";
 import { FieldError } from "@/components/shared/FieldError";
+import { SkillGrid } from "@/components/shared/SkillGrid";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -161,13 +162,13 @@ function SkillForm({ skill, categories, onSaved, onClose }) {
       <div className="flex flex-col gap-2">
         <Label htmlFor="skill-alias">Other names on resumes</Label>
         {aliases.length > 0 && (
-          <ul aria-label="Other names on resumes" className="flex flex-wrap gap-2">
-            {aliases.map((alias) => (
-              <li key={alias.toLowerCase()}>
-                <Chip onRemove={() => setAliases(aliases.filter((a) => a !== alias))}>{alias}</Chip>
-              </li>
-            ))}
-          </ul>
+          // item 77: tidy columns, as every skill list
+          <SkillGrid
+            label="Other names on resumes"
+            items={aliases}
+            getKey={(alias) => alias.toLowerCase()}
+            renderItem={(alias) => <Chip onRemove={() => setAliases(aliases.filter((a) => a !== alias))}>{alias}</Chip>}
+          />
         )}
         <div className="flex gap-2">
           <Input

@@ -12,7 +12,8 @@ vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 const { api } = await import("@/lib/apiClient");
 const { VacancyForm } = await import("./VacancyForm");
-const { startValues } = await import("./schemas");
+const { startValues, vacancyFormSchema } = await import("./schemas");
+const { templateFormSchema } = await import("@/features/templates/schemas");
 
 // Decision 50 Part A: the skills bank the picker shows (active skills, ordered by category then name).
 const BANK = [
@@ -136,7 +137,10 @@ describe("VacancyForm", () => {
     expect(screen.getByText("Set how much each section counts. Weights must total 100%.")).toBeInTheDocument();
     // decision 50 Part A: the "One skill per line." hint is gone with the textarea; the picker explains the clicks
     expect(screen.queryByText("One skill per line.")).not.toBeInTheDocument();
-    expect(screen.getByText("Click a skill to add it; click it again to remove it. Matching reads the skills in this order.")).toBeInTheDocument();
+    // item 77: a chosen skill can't be picked again; only its × removes it
+    expect(
+      screen.getByText("Click a skill to add it. A chosen skill can't be picked again; remove it with its ×. Matching reads the skills in this order."),
+    ).toBeInTheDocument();
     expect(screen.getByLabelText("Matching threshold (%)")).toBeInTheDocument();
     for (const removed of [
       /Pipeline settings/,
@@ -332,7 +336,7 @@ describe("VacancyForm", () => {
   });
 
   describe("decision 50 Part A: required skills from the skills bank", () => {
-    it("an empty search shows every active skill grouped by category as clickable chips; click adds, click again removes", async () => {
+    it("an empty search shows every active skill grouped by category as clickable chips; click adds; item 77: click again adds nothing, only × removes", async () => {
       const { user } = renderForm();
       const browse = await screen.findByRole("region", { name: "Skills in the bank" });
       const customer = await within(browse).findByRole("group", { name: "Customer-facing" });
@@ -340,14 +344,99 @@ describe("VacancyForm", () => {
       expect(within(within(browse).getByRole("group", { name: "Technical" })).getByRole("button", { name: "POS system operation" })).toBeInTheDocument();
       expect(api.list).toHaveBeenCalledWith("/admin/skills/options"); // no search = browse all
 
-      await user.click(within(customer).getByRole("button", { name: "Customer service" }));
-      expect(within(customer).getByRole("button", { name: "Customer service" })).toHaveAttribute("aria-pressed", "true");
-      const chosen = screen.getByRole("list", { name: "Chosen skills" });
-      expect(within(chosen).getByText("Customer service")).toBeInTheDocument();
+      const option = () => within(customer).getByRole("button", { name: "Customer service" });
+      expect(option()).toHaveAttribute("aria-pressed", "false");
+      expect(option()).not.toHaveAttribute("aria-disabled");
+      await user.click(option());
+      expect(option()).toHaveAttribute("aria-pressed", "true");
+      expect(option()).toHaveAttribute("aria-disabled", "true");
+      expect(option()).not.toBeDisabled(); // no native disabled: it stays focusable
+      const chosenItems = () => within(screen.getByRole("list", { name: "Chosen skills" })).getAllByRole("listitem").map((li) => li.textContent);
+      expect(chosenItems()).toEqual(["Customer service"]);
 
-      await user.click(within(customer).getByRole("button", { name: "Customer service" })); // again → removed
+      await user.click(option()); // again → nothing (was: removed)
+      expect(chosenItems()).toEqual(["Customer service"]);
+      expect(option()).toHaveAttribute("aria-pressed", "true");
+      expect(option()).toHaveAttribute("aria-disabled", "true");
+
+      // only the × in the chosen list removes it; then it can be clicked again
+      await user.click(screen.getByRole("button", { name: "Remove Customer service" }));
       expect(screen.queryByRole("list", { name: "Chosen skills" })).not.toBeInTheDocument();
-      expect(within(customer).getByRole("button", { name: "Customer service" })).toHaveAttribute("aria-pressed", "false");
+      expect(option()).toHaveAttribute("aria-pressed", "false");
+      expect(option()).not.toHaveAttribute("aria-disabled");
+      await user.click(option());
+      expect(chosenItems()).toEqual(["Customer service"]);
+    });
+
+    it("item 77: keyboard: Enter adds an option once, focus stays on it, and Enter or Space again adds nothing", async () => {
+      const { user } = renderForm();
+      const customer = await within(await screen.findByRole("region", { name: "Skills in the bank" })).findByRole("group", { name: "Customer-facing" });
+      const option = within(customer).getByRole("button", { name: "Cash handling" });
+      option.focus();
+      await user.keyboard("{Enter}");
+      const chosenItems = () => within(screen.getByRole("list", { name: "Chosen skills" })).getAllByRole("listitem").map((li) => li.textContent);
+      expect(chosenItems()).toEqual(["Cash handling"]);
+      expect(document.activeElement).toBe(within(customer).getByRole("button", { name: "Cash handling" }));
+      expect(document.activeElement).toHaveAttribute("aria-disabled", "true");
+
+      await user.keyboard("{Enter}");
+      await user.keyboard(" ");
+      expect(chosenItems()).toEqual(["Cash handling"]);
+      expect(document.activeElement).toBe(within(customer).getByRole("button", { name: "Cash handling" }));
+
+      // Tab moves on to the next option as usual, which still adds
+      await user.tab();
+      expect(document.activeElement).toBe(within(customer).getByRole("button", { name: "Customer service" }));
+      await user.keyboard(" ");
+      expect(chosenItems()).toEqual(["Cash handling", "Customer service"]);
+    });
+
+    it("item 77: Enter in the search box adds nothing and does not submit the form", async () => {
+      const { user, onSubmit } = renderForm();
+      await fillCashier(user); // a valid form: Enter would have saved it
+      const search = screen.getByPlaceholderText("Search the skills bank (skill or other wording)");
+      await user.type(search, "Cash handling{Enter}");
+      const matches = await screen.findByRole("region", { name: "Matching skills" });
+      await waitFor(() => expect(within(matches).getAllByRole("button").map((b) => b.textContent)).toEqual(["Cash handling"]));
+      await user.type(search, "{Enter}");
+      expect(within(screen.getByRole("list", { name: "Chosen skills" })).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+        "Cash handling",
+        "POS system operation",
+      ]);
+      expect(onSubmit).not.toHaveBeenCalled();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Save draft" })); // the form itself was valid
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+      expect(onSubmit.mock.calls[0][0].skillIds).toEqual(["s1", "s2"]);
+    });
+
+    it("item 77: the chosen skills and each category's options are in tidy columns (1 / sm:2 / lg:3), order kept", async () => {
+      const { user } = renderForm();
+      const browse = await screen.findByRole("region", { name: "Skills in the bank" });
+      const customer = await within(browse).findByRole("group", { name: "Customer-facing" });
+      const technical = within(browse).getByRole("group", { name: "Technical" });
+      for (const group of [customer, technical]) {
+        expect(within(group).getByRole("heading")).toBeInTheDocument(); // each group keeps its heading
+        expect(within(group).getByRole("list")).toHaveClass("grid", "grid-cols-1", "sm:grid-cols-2", "lg:grid-cols-3");
+      }
+      expect(within(within(customer).getByRole("list")).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Cash handling", "Customer service"]);
+      await user.click(within(technical).getByRole("button", { name: "POS system operation" }));
+      await user.click(within(customer).getByRole("button", { name: "Cash handling" }));
+      const chosen = screen.getByRole("list", { name: "Chosen skills" });
+      expect(chosen.tagName).toBe("OL");
+      expect(chosen).toHaveClass("grid", "grid-cols-1", "sm:grid-cols-2", "lg:grid-cols-3");
+      expect(within(chosen).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["POS system operation", "Cash handling"]);
+    });
+
+    it.each([
+      ["vacancy", vacancyFormSchema],
+      ["template", templateFormSchema],
+    ])("item 77: the %s form schema refuses the same skill twice (as the API)", (_, schema) => {
+      const result = schema.safeParse({ skillIds: ["s1", "s1"] });
+      expect(result.success).toBe(false);
+      expect(result.error.issues).toContainEqual(expect.objectContaining({ path: ["skillIds"], message: "Each skill can be chosen once" }));
+      const once = schema.safeParse({ skillIds: ["s1", "s2"] });
+      expect(once.error.issues.some((i) => i.path[0] === "skillIds")).toBe(false);
     });
 
     it("typing searches the bank by name or other wording (server), shown the same way; a chosen chip can be removed", async () => {

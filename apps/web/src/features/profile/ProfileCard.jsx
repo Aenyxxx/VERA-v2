@@ -143,7 +143,7 @@ function ProfileSkills() {
       ) : extracted.isError ? (
         <p className="text-body-sm text-error">Your skills could not be loaded.</p>
       ) : (
-        <SkillChips skills={extracted.data?.skills ?? []} lowConfidenceWords={extracted.data?.lowConfidenceWords ?? []} readOnly />
+        <SkillChips skills={extracted.data?.skills ?? []} lowConfidenceWords={extracted.data?.lowConfidenceWords ?? []} readOnly columns="narrow" />
       )}
       <Link to="/applicant/documents" className="self-start text-body-sm font-semibold text-primary underline-offset-4 hover:underline">
         Upload a new resume to change your skills or jobs

@@ -129,6 +129,18 @@ describe("Job detail (applicant)", () => {
 
     expect(await screen.findByRole("heading", { name: "Cashier", level: 1 })).toBeInTheDocument();
     expect(screen.getByText("Cash handling")).toBeInTheDocument();
+    // item 77: the skills first, as bullets in tidy columns (2 at most), then the other qualifications as bullets
+    const qualifications = screen.getByRole("region", { name: "Qualifications" });
+    const skills = within(qualifications).getByRole("list", { name: "Required skills" });
+    expect(within(skills).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Cash handling", "POS system operation"]);
+    expect(skills).toHaveClass("grid", "grid-cols-1", "sm:grid-cols-2", "list-disc");
+    expect(skills).not.toHaveClass("lg:grid-cols-3");
+    expect(within(qualifications).getAllByRole("list")).toHaveLength(2);
+    expect(within(qualifications).getAllByRole("list")[0]).toBe(skills);
+    expect(within(within(qualifications).getAllByRole("list")[1]).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "Education: Senior high school or higher",
+      "Height: at least 150 cm",
+    ]);
     expect(screen.getByText("Education: Senior high school or higher")).toBeInTheDocument();
     expect(screen.getByText("Height: at least 150 cm")).toBeInTheDocument();
     expect(screen.getByText("Issue receipts")).toBeInTheDocument();

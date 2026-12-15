@@ -21,6 +21,7 @@ import { FieldError } from "@/components/shared/FieldError";
 import { PhotoDisc } from "@/components/shared/PhotoDisc";
 import { ScoreBar } from "@/components/shared/ScoreBar";
 import { ScoreChip } from "@/components/shared/ScoreChip";
+import { SkillGrid } from "@/components/shared/SkillGrid";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { TONE_CLASSES } from "@/components/shared/tones";
 import { Badge } from "@/components/ui/badge";
@@ -75,7 +76,10 @@ function SectionScore({ label, value }) {
   );
 }
 
-/** Matched or missing skill names as pills (wrapping, so long names never widen the sheet); "none" when empty. */
+/**
+ * Matched or missing skill names as pills in tidy columns (item 77; long names wrap inside their cell, so they never
+ * widen the sheet); "none" when empty.
+ */
 function SkillPills({ label, skills, tone }) {
   return (
     <div className="flex flex-col gap-1.5 text-body-sm">
@@ -83,13 +87,11 @@ function SkillPills({ label, skills, tone }) {
       {skills.length === 0 ? (
         <span className="text-muted-foreground">none</span>
       ) : (
-        <ul className="flex flex-wrap gap-1.5">
-          {skills.map((skill, i) => (
-            <li key={`${skill}-${i}`} className={cn("rounded-md px-2 py-0.5 font-medium break-words", TONE_CLASSES[tone])}>
-              {skill}
-            </li>
-          ))}
-        </ul>
+        <SkillGrid
+          label={label.replace(/:$/, "")}
+          items={skills}
+          renderItem={(skill) => <span className={cn("block rounded-md px-2 py-0.5 font-medium", TONE_CLASSES[tone])}>{skill}</span>}
+        />
       )}
     </div>
   );

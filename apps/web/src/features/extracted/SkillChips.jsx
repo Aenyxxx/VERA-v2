@@ -3,6 +3,7 @@ import { useId, useState } from "react";
 
 import { Chip } from "@/components/shared/Chip";
 import { FieldError } from "@/components/shared/FieldError";
+import { SkillGrid } from "@/components/shared/SkillGrid";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -17,8 +18,9 @@ import { needsCheck, skillProblem, SKILLS_MAX } from "./skills";
  * The labels come from the lookup; the save maps again. `onChange(skills)` gets the new list.
  * Decision 66: `readOnly` (My Profile) shows the chips with their labels only: no ×, no Add (skills change only at the
  * review right after an upload).
+ * Item 77: the chips sit in tidy columns (SkillGrid); `columns="narrow"` (at most 2) for a dialog or a card.
  */
-export function SkillChips({ skills, onChange, lowConfidenceWords = [], disabled = false, readOnly = false }) {
+export function SkillChips({ skills, onChange, lowConfidenceWords = [], disabled = false, readOnly = false, columns = "wide" }) {
   const inputId = useId();
   const lookup = useSkillLookup(skills);
   const bankOf = (skill) => lookup.data?.find((entry) => entry.text === skill);
@@ -40,30 +42,32 @@ export function SkillChips({ skills, onChange, lowConfidenceWords = [], disabled
           {readOnly ? "No skills were read from your resume." : "No skills yet. Add the skills you have, one at a time."}
         </p>
       ) : (
-        <ul aria-label="Skills" className="flex flex-wrap gap-2">
-          {skills.map((skill) => {
+        <SkillGrid
+          label="Skills"
+          columns={columns}
+          items={skills}
+          getKey={(skill) => skill}
+          renderItem={(skill) => {
             const check = needsCheck(skill, lowConfidenceWords);
             const bank = bankOf(skill);
             const unmapped = bank && !bank.skillName;
             return (
-              <li key={skill}>
-                <Chip
-                  label={skill}
-                  onRemove={disabled || readOnly ? undefined : () => onChange(skills.filter((s) => s !== skill))}
-                  className={check ? "bg-warning-soft text-warning" : unmapped ? "bg-surface-subtle text-heading" : undefined}
-                >
-                  {check && <TriangleAlert className="size-3.5" aria-hidden="true" />}
-                  {!check && bank?.skillName && <BookCheck className="size-3.5" aria-hidden="true" />}
-                  {skill}
-                  {check && <span className="text-label-sm font-semibold"> · Check this</span>}
-                  {bank?.via === "alias" && <span className="text-label-sm font-semibold"> → {bank.skillName}</span>}
-                  {bank?.via === "name" && <span className="text-label-sm"> · Skills bank</span>}
-                  {unmapped && <span className="text-label-sm text-muted-foreground"> · Not in the bank</span>}
-                </Chip>
-              </li>
+              <Chip
+                label={skill}
+                onRemove={disabled || readOnly ? undefined : () => onChange(skills.filter((s) => s !== skill))}
+                className={check ? "bg-warning-soft text-warning" : unmapped ? "bg-surface-subtle text-heading" : undefined}
+              >
+                {check && <TriangleAlert className="size-3.5 shrink-0" aria-hidden="true" />}
+                {!check && bank?.skillName && <BookCheck className="size-3.5 shrink-0" aria-hidden="true" />}
+                {skill}
+                {check && <span className="text-label-sm font-semibold"> · Check this</span>}
+                {bank?.via === "alias" && <span className="text-label-sm font-semibold"> → {bank.skillName}</span>}
+                {bank?.via === "name" && <span className="text-label-sm"> · Skills bank</span>}
+                {unmapped && <span className="text-label-sm text-muted-foreground"> · Not in the bank</span>}
+              </Chip>
             );
-          })}
-        </ul>
+          }}
+        />
       )}
       {!readOnly && (
         <div className="flex flex-col gap-1.5">

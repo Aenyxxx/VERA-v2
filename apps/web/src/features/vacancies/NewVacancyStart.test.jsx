@@ -149,9 +149,27 @@ describe("decision 51: New vacancy (p14)", () => {
     expect(screen.getAllByText("Autofilled · editable")).toHaveLength(8);
     expect(screen.getByText("Not in the template. Choose a company.")).toBeInTheDocument();
     expect(screen.getByText("Enter for this vacancy.")).toBeInTheDocument();
-    expect(screen.getByText("Cash handling")).toBeInTheDocument();
+    // item 77: the skills in tidy columns (2 at most: the preview is half the page)
+    const skills = screen.getByRole("list", { name: "Required skills" });
+    expect(within(skills).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Cash handling"]);
+    expect(skills).toHaveClass("grid", "grid-cols-1", "sm:grid-cols-2");
+    expect(skills).not.toHaveClass("lg:grid-cols-3");
     expect(screen.queryByText(/Old skill/)).not.toBeInTheDocument(); // an inactive skill is not filled
     expect(screen.getByText("A 30% · B 30% · C 40%")).toBeInTheDocument();
+  });
+
+  it("item 77: a template with no active skill: Required skills is 'Not set', not counted, and no empty list", async () => {
+    const getDefault = api.get.getMockImplementation();
+    api.get.mockImplementation(async (path) =>
+      path === "/admin/vacancy-templates/t1" ? { ...TEMPLATE_DETAIL, skills: [{ skillId: "s9", name: "Old skill", isActive: false }] } : getDefault(path),
+    );
+    const { user } = renderNew();
+    await user.click(await screen.findByRole("button", { name: /Cashier · standard/ }));
+    expect(await screen.findByText("From template: Cashier · standard")).toBeInTheDocument();
+    expect(screen.getByText("7 fields filled")).toBeInTheDocument(); // the 8 above minus skills
+    expect(screen.getAllByText("Autofilled · editable")).toHaveLength(7);
+    expect(screen.getByText("Required skills").parentElement.nextElementSibling).toHaveTextContent("Not set. Fill it in on the form.");
+    expect(screen.queryByRole("list", { name: "Required skills" })).not.toBeInTheDocument();
   });
 
   it("Use this template fills the form (company empty, slots at the default); the saved vacancy carries createdFromTemplateId", async () => {

@@ -14,6 +14,7 @@ import {
 import { useState } from "react";
 import { Link } from "react-router-dom";
 
+import { SkillGrid } from "@/components/shared/SkillGrid";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { useBlockingApplication, useMyApplications } from "@/features/applications/api";
@@ -29,9 +30,10 @@ import { linesOf } from "./text";
  * Age range and gender requirement are deliberately NOT shown: RA 10911 (Anti-Age Discrimination in Employment
  * Act) prohibits job notices that state age preferences, and gender preferences raise similar concerns. They are
  * still enforced at apply time (prescreen, S11), and the prescreen_failed notification names the unmet condition.
+ * Item 77: the required skills come first, in their own bullet columns (Qualifications below); these are the rest.
  */
 function qualificationsOf(job) {
-  const items = linesOf(job.requiredSkills);
+  const items = [];
   // No minimum years (decision 11): a job without experience text has no experience criterion.
   if (linesOf(job.experienceRequirement).length === 0) items.push("No work experience required");
   if (job.minEducationLevel) items.push(`Education: ${EDUCATION_LEVEL_LABELS[job.minEducationLevel]} or higher`);
@@ -86,6 +88,8 @@ function ApplyAction({ job, blocking }) {
 /** Job detail for applicants (from the legacy JobDetailsHeader + JobDetailsModal; agency-branded, no company). */
 export function JobDetail({ job }) {
   const [experienceTitle, ...duties] = linesOf(job.experienceRequirement);
+  const skills = linesOf(job.requiredSkills);
+  const others = qualificationsOf(job);
   const { blocking } = useBlockingApplication();
   const blockedElsewhere = blocking && blocking.vacancyId !== job.vacancyId ? blocking : null;
 
@@ -169,7 +173,18 @@ export function JobDetail({ job }) {
 
         <div className="flex min-w-0 flex-col gap-4 sm:gap-6">
           <JobSection icon={GraduationCap} title="Qualifications">
-            <BulletList items={qualificationsOf(job)} />
+            {/* item 77: the skills as bullets in tidy columns, then the other qualifications (same text, same order) */}
+            <div className="flex flex-col gap-1.5">
+              {skills.length > 0 && (
+                <SkillGrid
+                  label="Required skills"
+                  columns="narrow"
+                  items={skills}
+                  className="list-disc gap-x-8 gap-y-1.5 pl-5 text-body text-text marker:text-primary"
+                />
+              )}
+              {others.length > 0 && <BulletList items={others} />}
+            </div>
           </JobSection>
           <JobSection icon={ClipboardList} title="Key responsibilities">
             <BulletList items={linesOf(job.keyResponsibilities)} />

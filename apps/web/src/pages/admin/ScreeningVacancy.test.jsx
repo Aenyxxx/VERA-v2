@@ -168,6 +168,13 @@ describe("Review sheet (FR-SCR-02..06)", () => {
     const dialog = await openSheet();
     expect(within(dialog).getByText("Cashier · Kabayan Mart")).toBeInTheDocument();
     expect(within(dialog).getByText(/Matched:/)).toBeInTheDocument();
+    // item 77: Matched in its own grid (up to 3 columns) under its label; Missing is empty here → "none", no list
+    const matched = within(dialog).getByRole("list", { name: "Matched" });
+    expect(within(matched).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Handling cash"]);
+    expect(matched).toHaveClass("grid", "grid-cols-1", "sm:grid-cols-2", "lg:grid-cols-3");
+    expect(matched.previousElementSibling.textContent).toBe("Matched:");
+    expect(within(dialog).getByText("Missing:").nextElementSibling.textContent).toBe("none");
+    expect(within(dialog).queryByRole("list", { name: "Missing" })).not.toBeInTheDocument();
     // only the stored values: matching score and the two section scores
     expect(within(dialog).getByText("79.31%")).toBeInTheDocument();
     expect(within(dialog).getByText("87.5%")).toBeInTheDocument();

@@ -3,6 +3,7 @@ import { AlertCircle, ArrowLeft, Printer } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 
 import { EmptyState } from "@/components/shared/EmptyState";
+import { SkillGrid } from "@/components/shared/SkillGrid";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useEndorsementPrint } from "@/features/endorsements/api";
@@ -162,9 +163,11 @@ export default function EndorsementPrint() {
               <Fact label="Address">{c.address}</Fact>
             </div>
           </dl>
-          <p className="text-body-sm">
-            <span className="font-semibold">Matched skills:</span> {c.matchedSkills.join(", ") || "none"}
-          </p>
+          {/* item 77: the matched skills in tidy columns (3 on paper) */}
+          <div className="flex flex-col gap-1 text-body-sm">
+            <span className="font-semibold">Matched skills:</span>
+            {c.matchedSkills.length ? <SkillGrid label="Matched skills" items={c.matchedSkills} className="gap-x-4 gap-y-0.5 print:grid-cols-3" /> : <span>none</span>}
+          </div>
           <p className="text-body-sm tabular">
             Matching {pct(c.matchingScore)} · Interview {pct(c.interviewScore)} · Final {pct(c.finalScore)}
           </p>

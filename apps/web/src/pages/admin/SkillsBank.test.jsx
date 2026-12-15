@@ -163,6 +163,8 @@ describe("skill panel", () => {
       "cashier work",
       "till operation",
     ]);
+    // item 77: tidy columns up to 3
+    expect(within(panel).getByRole("list", { name: "Other names on resumes" })).toHaveClass("grid", "grid-cols-1", "sm:grid-cols-2", "lg:grid-cols-3");
     expect(within(panel).getByRole("region", { name: "Used by vacancies" })).toHaveTextContent("Cashier · Kabayan Mart · Active"); // VACANCY_STATUS_LABELS: open = "Active"
     // used by vacancies → no Delete, only Deactivate
     expect(within(panel).queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
