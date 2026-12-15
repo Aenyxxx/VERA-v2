@@ -13,20 +13,22 @@ import { Sidebar } from "./Sidebar";
  * main content with 24px padding at full width beside the sidebar on the workspace background (no 1440px cap since
  * decision 60, UI_REDESIGN §6), and a static footer of the same width. Decision 61: below md a bottom tab bar
  * (`bottomItems`) is fixed to the screen, and the content column gets the bar's height as bottom padding.
+ * Item 75: `settingsItem` (staff only) is the gear beside Log out in the sidebar and the phone drawer; the header still
+ * names its page.
  */
-export function AppShell({ items, bottomItems = [], navDisabled = false }) {
+export function AppShell({ items, bottomItems = [], navDisabled = false, settingsItem = null }) {
   const [navOpen, setNavOpen] = useState(false);
 
   return (
     <div className="min-h-screen bg-background">
       <aside className="fixed inset-y-0 left-0 z-40 hidden desktop:block">
-        <Sidebar items={items} disabled={navDisabled} />
+        <Sidebar items={items} settingsItem={settingsItem} disabled={navDisabled} />
       </aside>
 
       <Sheet open={navOpen} onOpenChange={setNavOpen}>
         <SheetContent side="left" showCloseButton={false} className="w-sidebar border-0 p-0 sm:max-w-none">
           <SheetTitle className="sr-only">Navigation</SheetTitle>
-          <Sidebar items={items} disabled={navDisabled} onNavigate={() => setNavOpen(false)} />
+          <Sidebar items={items} settingsItem={settingsItem} disabled={navDisabled} onNavigate={() => setNavOpen(false)} />
         </SheetContent>
       </Sheet>
 
@@ -36,7 +38,7 @@ export function AppShell({ items, bottomItems = [], navDisabled = false }) {
           bottomItems.length > 0 && "pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0",
         )}
       >
-        <Header items={items} onMenuClick={() => setNavOpen(true)} />
+        <Header items={settingsItem ? [...items, settingsItem] : items} onMenuClick={() => setNavOpen(true)} />
         <main className="w-full flex-1 p-4 md:p-6">
           <Outlet />
         </main>

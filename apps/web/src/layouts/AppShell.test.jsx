@@ -1,7 +1,7 @@
 // Decision 60: the shell has no 1440px content cap; main and the footer use the full width beside the sidebar
 // (UI_REDESIGN §6). Page padding stays 16px / 24px.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -15,6 +15,9 @@ vi.mock("@/hooks/useAuth", () => ({ useAuth: () => auth }));
 
 const { api } = await import("@/lib/apiClient");
 const { AppShell } = await import("./AppShell");
+const { AdminLayout } = await import("./AdminLayout");
+const { ApplicantLayout } = await import("./ApplicantLayout");
+const { ClientLayout } = await import("./ClientLayout");
 const { ADMIN_NAV, APPLICANT_BOTTOM_NAV, APPLICANT_NAV, STAFF_BOTTOM_NAV } = await import("./navigation");
 
 function renderShell(props = { items: [] }, path = "/") {
@@ -134,5 +137,106 @@ describe("decision 62: the sidebar nav list scrolls without a native scrollbar",
   it("only the nav list uses the scrollbar-none utility (the page and main keep their scrollbars)", () => {
     renderShell({ items: APPLICANT_NAV }, "/applicant");
     expect([...document.querySelectorAll(".scrollbar-none")].map((el) => el.dataset.slot)).toEqual(["sidebar-nav-list"]);
+  });
+});
+
+describe("item 75: System settings is a gear beside Log out (HR and admin)", () => {
+  const ROLE_LAYOUTS = { hr: AdminLayout, admin: AdminLayout, applicant: ApplicantLayout, client: ClientLayout };
+
+  // The real role layout (as routes.jsx mounts it) around a page, with /me answering for `role`.
+  function renderLayout(role, path) {
+    api.get.mockResolvedValue({ userId: "u1", email: "someone@vera.test", role, fullName: "Some One", company: null });
+    const Layout = ROLE_LAYOUTS[role];
+    const page = <p>Page content</p>;
+    const router = createMemoryRouter(
+      [
+        {
+          element: <Layout />,
+          children: ["/admin", "/admin/settings", "/admin/reports", "/applicant", "/client"].map((p) => ({ path: p, element: page })),
+        },
+      ],
+      { initialEntries: [path] },
+    );
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+    return router;
+  }
+
+  const desktopNav = () => screen.getAllByRole("navigation", { name: "Main" })[0];
+  const listOf = (nav) => nav.querySelector('[data-slot="sidebar-nav-list"]');
+  const footerOf = (nav) => nav.querySelector('[data-slot="sidebar-footer"]');
+
+  it.each([
+    ["hr", "HR"],
+    ["admin", "Admin"],
+  ])("%s: the gear (label and tooltip 'System settings', /admin/settings) sits beside Log out; the list has 10 items and no Settings", async (role, roleLabel) => {
+    renderLayout(role, "/admin");
+    expect(await screen.findByText(roleLabel)).toBeInTheDocument(); // /me answered for this role
+    const nav = desktopNav();
+    const gear = within(nav).getByRole("link", { name: "System settings" });
+    expect(gear).toHaveAttribute("href", "/admin/settings");
+    expect(gear).toHaveAttribute("title", "System settings");
+    expect(gear).not.toHaveAttribute("aria-current");
+    expect(gear).not.toHaveClass("bg-primary");
+    expect(footerOf(nav)).toContainElement(gear);
+    expect(footerOf(nav)).toContainElement(within(nav).getByRole("button", { name: "Log out" }));
+    expect(listOf(nav)).not.toContainElement(gear);
+    const listLinks = within(listOf(nav)).getAllByRole("link");
+    expect(listLinks).toHaveLength(10);
+    expect(listLinks.some((a) => a.getAttribute("href").startsWith("/admin/settings") || a.textContent === "System Settings")).toBe(false);
+    expect(within(nav).getAllByRole("link", { name: /settings/i })).toEqual([gear]); // one Settings entry in the sidebar
+  });
+
+  it.each([
+    ["applicant", "/applicant", "Applicant"],
+    ["client", "/client", "Client"],
+  ])("%s: no gear and no link to System Settings anywhere", async (role, path, roleLabel) => {
+    renderLayout(role, path);
+    expect(await screen.findByText(roleLabel)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "System settings" })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("link").some((a) => a.getAttribute("href")?.startsWith("/admin/settings"))).toBe(false);
+    expect(footerOf(desktopNav())).toContainElement(within(desktopNav()).getByRole("button", { name: "Log out" }));
+  });
+
+  it.each(["/admin/settings", "/admin/settings?tab=reapply", "/admin/settings?tab=email-log&applicationId=a1"])(
+    "on %s the gear is the current place (active pill), no list item is, and the header says System Settings",
+    async (path) => {
+      renderLayout("hr", path);
+      await screen.findByText("HR");
+      const nav = desktopNav();
+      const gear = within(nav).getByRole("link", { name: "System settings" });
+      expect(gear).toHaveAttribute("aria-current", "page");
+      expect(gear).toHaveClass("bg-primary", "text-white", "shadow-glow");
+      expect(within(listOf(nav)).getAllByRole("link").filter((a) => a.getAttribute("aria-current") === "page")).toEqual([]);
+      expect(within(screen.getByRole("banner")).getByText("System Settings")).toBeInTheDocument();
+    },
+  );
+
+  it("another page (Recruitment Reports) is current: the gear is not", async () => {
+    renderLayout("admin", "/admin/reports");
+    await screen.findByText("Admin");
+    const nav = desktopNav();
+    expect(within(nav).getByRole("link", { name: "System settings" })).not.toHaveAttribute("aria-current");
+    expect(within(listOf(nav)).getByRole("link", { name: "Recruitment Reports" })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("phone menu drawer: the same gear beside Log out; pressing it opens System Settings and closes the drawer", async () => {
+    const user = userEvent.setup();
+    const router = renderLayout("hr", "/admin");
+    await screen.findByText("HR");
+    await user.click(screen.getByRole("button", { name: "Open navigation" }));
+    const drawer = await screen.findByRole("dialog", { name: "Navigation" });
+    const drawerNav = within(drawer).getByRole("navigation", { name: "Main" });
+    const gear = within(drawerNav).getByRole("link", { name: "System settings" });
+    expect(gear).toHaveAttribute("title", "System settings");
+    expect(footerOf(drawerNav)).toContainElement(gear);
+    expect(within(listOf(drawerNav)).getAllByRole("link")).toHaveLength(10);
+    await user.click(gear);
+    expect(router.state.location.pathname).toBe("/admin/settings");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Navigation" })).not.toBeInTheDocument());
+    expect(within(desktopNav()).getByRole("link", { name: "System settings" })).toHaveAttribute("aria-current", "page");
   });
 });

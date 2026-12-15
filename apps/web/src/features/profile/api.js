@@ -47,9 +47,22 @@ export function useUpdateProfile() {
   });
 }
 
-/** GET /api/applicant/profile/photo/url → { url } (decision 48: a 10-minute signed link, or null without a photo). */
-export function useProfilePhoto() {
-  return useQuery({ queryKey: profilePhotoKey, queryFn: () => api.get("/applicant/profile/photo/url"), staleTime: 5 * 60_000 });
+/**
+ * GET /api/applicant/profile/photo/url → { url } (decision 48: a 10-minute signed link, or null without a photo).
+ * Item 75: the header reads it too (`enabled` only for an applicant with a confirmed profile).
+ */
+export function useProfilePhoto({ enabled = true } = {}) {
+  return useQuery({ queryKey: profilePhotoKey, queryFn: () => api.get("/applicant/profile/photo/url"), staleTime: 5 * 60_000, enabled });
+}
+
+/**
+ * Item 75: the saved answer is written into the shared photo cache, so the header and My Profile change at once. A
+ * lookup still on its way (e.g. the header's, started when Setup's Confirm set hasProfile) is cancelled first, so it
+ * cannot overwrite the new photo with the old answer.
+ */
+async function setOwnPhoto(queryClient, url) {
+  await queryClient.cancelQueries({ queryKey: profilePhotoKey });
+  queryClient.setQueryData(profilePhotoKey, { url });
 }
 
 /** PUT /api/applicant/profile/photo (multipart `photo`, the prepared JPG) → { url, updatedAt }. */
@@ -61,7 +74,7 @@ export function useUploadProfilePhoto() {
       form.append("photo", blob, "photo.jpg");
       return api.put("/applicant/profile/photo", form);
     },
-    onSuccess: (photo) => queryClient.setQueryData(profilePhotoKey, { url: photo.url }),
+    onSuccess: (photo) => setOwnPhoto(queryClient, photo.url),
   });
 }
 
@@ -70,6 +83,6 @@ export function useRemoveProfilePhoto() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () => api.delete("/applicant/profile/photo"),
-    onSuccess: () => queryClient.setQueryData(profilePhotoKey, { url: null }),
+    onSuccess: () => setOwnPhoto(queryClient, null),
   });
 }

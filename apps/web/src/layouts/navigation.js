@@ -4,6 +4,7 @@
 // Applicant Management has no item since decision 74: its features moved onto that board (11 items).
 // Skills Bank (v2 decision 50, A13), then Recruitment Reports (decision 34; real data
 // since decision 57), then System Settings (v2 decision 51, p8; HR and admin, A14), always the last item.
+// Item 75 (adviser revision): System Settings left the list (10 items); it is the gear beside Log out (STAFF_SETTINGS).
 import {
   BarChart3,
   BriefcaseBusiness,
@@ -33,8 +34,11 @@ export const ADMIN_NAV = [
   { label: "User Management", to: "/admin/users", icon: UserCog }, // decision 59: HR and admin (tabs inside)
   { label: "Skills Bank", to: "/admin/skills", icon: Library }, // decision 50 Part A (A13; HR and admin, A14)
   { label: "Recruitment Reports", to: "/admin/reports", icon: BarChart3 },
-  { label: "System Settings", to: "/admin/settings", icon: Settings }, // decision 51 (p8), last
 ];
+
+// Item 75: System Settings (decision 51, p8; HR and admin, A14) as the sidebar's gear button beside Log out, not a list
+// item. The label is the header's page context on /admin/settings; the button itself says "System settings".
+export const STAFF_SETTINGS = { label: "System Settings", to: "/admin/settings", icon: Settings };
 
 /** The items this role may see: an item with `roles` is shown only to those roles. */
 export function navFor(items, role) {

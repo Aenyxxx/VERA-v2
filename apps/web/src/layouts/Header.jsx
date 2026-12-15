@@ -3,7 +3,8 @@ import { Bell, ChevronDown, LogOut, Menu } from "lucide-react";
 import { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { PhotoDisc } from "@/components/shared/PhotoDisc";
+import { Avatar } from "@/components/ui/avatar";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -12,8 +13,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useNotifications } from "@/features/notifications/api";
+import { useProfilePhoto } from "@/features/profile/api";
 import { useMe } from "@/hooks/useMe";
-import { initialsOf } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 
 import { LogoutDialog } from "./LogoutDialog";
@@ -25,6 +26,9 @@ import { pageContextFor } from "./navigation";
  * The bell shows the real unread count only when it is above 0 (S11); a fake count is never shown.
  * Decision 39-5: the account menu's Log out opens a confirmation first.
  * Decision 59 (mockup): a client account shows its company name and "Client"; its bell opens /client/notifications.
+ * Item 75: an applicant with a confirmed profile sees their own photo in the avatar (decision 48; only applicants have a
+ * photo). It reads the same cache as My Profile, which upload and remove write, so it changes at once without a
+ * reload; a link that fails to load shows the initials. Staff, clients and an applicant in Setup keep the initials.
  */
 export function Header({ items, onMenuClick }) {
   const { pathname } = useLocation();
@@ -37,6 +41,7 @@ export function Header({ items, onMenuClick }) {
   const name = (isClient && me?.company?.companyName) || me?.fullName || me?.email || "";
   const notificationsPath = isStaff ? "/admin/notifications" : isClient ? "/client/notifications" : "/applicant/notifications";
   const unread = useNotifications(5).data?.meta.unreadCount ?? 0; // same query as the dashboard card
+  const ownPhoto = useProfilePhoto({ enabled: me?.role === ROLES.APPLICANT && Boolean(me?.hasProfile) });
 
   return (
     <header className="sticky top-0 z-30 flex h-header items-center gap-2 border-b border-border/70 bg-card/85 px-4 backdrop-blur-md md:px-6">
@@ -67,9 +72,12 @@ export function Header({ items, onMenuClick }) {
         <DropdownMenu>
           <DropdownMenuTrigger className="flex h-11 items-center gap-2 rounded-lg px-2 outline-none transition-colors duration-150 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">
             <Avatar>
-              <AvatarFallback className="bg-nav text-label-sm font-semibold text-white">
-                {initialsOf(name)}
-              </AvatarFallback>
+              <PhotoDisc
+                as="span"
+                name={name}
+                photoUrl={ownPhoto.data?.url}
+                className="flex size-full items-center justify-center rounded-full bg-nav text-label-sm font-semibold text-white"
+              />
             </Avatar>
             <span className="hidden max-w-48 text-left sm:block">
               <span className="block truncate text-body font-semibold text-heading">{name}</span>

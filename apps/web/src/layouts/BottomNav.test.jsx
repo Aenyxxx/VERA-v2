@@ -5,7 +5,17 @@ import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 
 import { BottomNav } from "./BottomNav";
-import { ADMIN_NAV, APPLICANT_BOTTOM_NAV, APPLICANT_NAV, CLIENT_NAV, isNavItemActive, navFor, pageContextFor, STAFF_BOTTOM_NAV } from "./navigation";
+import {
+  ADMIN_NAV,
+  APPLICANT_BOTTOM_NAV,
+  APPLICANT_NAV,
+  CLIENT_NAV,
+  isNavItemActive,
+  navFor,
+  pageContextFor,
+  STAFF_BOTTOM_NAV,
+  STAFF_SETTINGS,
+} from "./navigation";
 
 function renderAt(path, items, props = {}) {
   render(
@@ -56,7 +66,7 @@ describe("BottomNav (decision 61)", () => {
     expect(pageContextFor("/admin/endorsements/v1", ADMIN_NAV)).toBe("Endorsement Management");
   });
 
-  it("decision 74: no Applicant Management item; the staff sidebar has 11 items in order", () => {
+  it("decision 74: no Applicant Management item; the staff sidebar has 10 items in order (item 75: System Settings is the gear)", () => {
     for (const role of ["hr", "admin"]) {
       const nav = navFor(ADMIN_NAV, role);
       expect(nav.some((i) => i.label === "Applicant Management" || i.to.startsWith("/admin/applicants"))).toBe(false);
@@ -71,10 +81,22 @@ describe("BottomNav (decision 61)", () => {
         "User Management",
         "Skills Bank",
         "Recruitment Reports",
-        "System Settings",
       ]);
     }
     expect(STAFF_BOTTOM_NAV.some((i) => i.to.startsWith("/admin/applicants"))).toBe(false);
+  });
+
+  it("item 75: System Settings is in no list (sidebar or bottom bar); it is the separate gear item, still /admin/settings", () => {
+    for (const role of ["hr", "admin"]) {
+      const nav = navFor(ADMIN_NAV, role);
+      expect(nav).toHaveLength(10);
+      expect(nav.some((i) => i.to.startsWith("/admin/settings") || i.label === "System Settings")).toBe(false);
+    }
+    expect(STAFF_BOTTOM_NAV.some((i) => i.to.startsWith("/admin/settings"))).toBe(false);
+    expect(STAFF_SETTINGS).toMatchObject({ label: "System Settings", to: "/admin/settings" });
+    expect(STAFF_SETTINGS.end).toBeUndefined(); // active on every tab and sub-path
+    expect(pageContextFor("/admin/settings", ADMIN_NAV)).toBe("");
+    expect(pageContextFor("/admin/settings", [...ADMIN_NAV, STAFF_SETTINGS])).toBe("System Settings");
   });
 
   it("Home is exact: /admin/reports marks only Reports", () => {

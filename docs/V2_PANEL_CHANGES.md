@@ -25,7 +25,7 @@
 | A10 | Q6 PSGC / ZIP data | As proposed: PSA PSGC + a PHLPost ZIP list as committed JSON, for the **whole Philippines**; NCR = one province-level choice **"Metro Manila"**. |
 | A11 | Q7 Reasons for leaving | As proposed: Still employed here · End of contract · Better opportunity · Resigned (personal reasons) · Relocation · Health reasons · Company closed / laid off · Other. |
 | A12 | Q8 My Applications | A nav item **"My Applications"** opens the existing My applications card on My Profile; **no new page**. |
-| A13 | Q9 Navigation | **Yes**: "Company Management" → **"Company List"**; new items **Application Board**, **Skills Bank**, **System Settings**; Competency profile reached from Interview Assessment. *(Application Board: no nav item since decision 71 (Dec 12, 2026); it is the Board view of Endorsement Management.)* |
+| A13 | Q9 Navigation | **Yes**: "Company Management" → **"Company List"**; new items **Application Board**, **Skills Bank**, **System Settings**; Competency profile reached from Interview Assessment. *(Application Board: no nav item since decision 71 (Dec 12, 2026); it is the Board view of Endorsement Management.)* *(System Settings: no nav item since item 75 (Dec 15, 2026); it is the gear beside Log out.)* |
 | A14 | Q10 Who edits | **HR and admin** edit the skills bank, job roles and templates, reapply rules, competency profile, email templates and calendar settings; **only the admin connects / disconnects Google Calendar**. |
 | A15 | Q11 Report definitions | As proposed: Prospect pool = active, available pool entries (account active, opted in, A8) grouped by the job role of their last application's vacancy; date fields as defined in 57. |
 | A16 | Q12 Photo and score sheet | As proposed: the packet (client) shows the photo; the score sheet (matching / final scores, client name) stays internal to HR. |
@@ -390,7 +390,7 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
   - My Profile **Profile photo** card (p3 text, drop zone "JPG or PNG · up to 2 MB · at least 400 × 400 px", **Upload photo** and **Remove**, each with a confirm).
   - The browser prepares the photo before upload (owner): drawn upright, EXIF/GPS removed, short side ≤ 1024 px, always saved as JPG.
   - Setup's photo is previewed locally and uploaded right after **Confirm profile**. If that upload fails, the profile stays saved and a warning says to add the photo on My Profile.
-  - The My Profile header avatar shows the photo.
+  - The My Profile header avatar shows the photo. *(Item 75, Dec 15, 2026, adviser revision: built only on the My Profile card until then; the top-bar avatar now shows it too and changes at once on upload, change or remove, with no reload. Web only.)*
 - **API:**
   - `PUT` / `DELETE /api/applicant/profile/photo` and `GET /api/applicant/profile/photo/url` (own photo only).
   - `GET /api/admin/applicants/:applicantId/photo/url` (HR and admin).
@@ -517,7 +517,7 @@ Legend — **Size**: S ≈ ½ day, M ≈ 1 day, L ≈ 2 days (one developer with
   - `vacancy_template_skill` (ordered, named FK `vacancy_template_skill_skill_fk` restrict);
   - `job_vacancy.job_role_id` (FK restrict, indexed; null for older rows) and `job_vacancy.created_from_template_id` (FK set null);
   - RLS on, no policies. **No reapply columns** (52 adds them), no seed rows.
-- **System Settings** `/admin/settings` (p8 layout; HR and admin, A14). Nav: **last item, after Recruitment Reports** (owner; decision 34's "Reports is last" is now second-to-last).
+- **System Settings** `/admin/settings` (p8 layout; HR and admin, A14). Nav: **last item, after Recruitment Reports** (owner; decision 34's "Reports is last" is now second-to-last). *(Item 75, Dec 15, 2026, adviser revision. Status: built; web only, no migration, VERA-ALGO block, status-machine or lock change. System Settings is no longer a nav item (HR / admin sidebar: 10 items, Recruitment Reports last again); it is the gear button "System settings" beside **Log out** in the sidebar and the phone drawer, for HR and admin, highlighted on every tab. The route and the page are unchanged.)*
   - The tab bar has only **"Job roles and skills"**. 52 / 53 / 55 add their tabs; no placeholder tabs.
   - **Job roles card:** table Job role · Templates · Vacancies · Status; Add job role; Rename; Deactivate / Activate. Each change asks first. No delete.
   - **Vacancy templates card** (owner: templates are managed here; p14 "Manage templates" links to it): table Template · Job role · Skills · Used · Status; search; Add / Edit in a dialog; Deactivate / Activate.

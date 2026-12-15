@@ -16,11 +16,15 @@ const itemClass =
  * The active item is an electric-blue pill; the wave at the bottom is CSS only (no image, no content).
  * Decision 39-5: Log out opens a confirmation first (also in the phone drawer). Decision 61: the active item comes from
  * `isNavItemActive`, so a hash item (My Applications, A12) and its page (My Profile) are never active together.
- * @param {{ items: object[], disabled?: boolean, onNavigate?: () => void }} props
+ * Item 75: with `settingsItem` (HR and admin) a gear button "System settings" sits beside Log out, outside the list;
+ * it gets the active pill on every Settings tab.
+ * @param {{ items: object[], settingsItem?: object|null, disabled?: boolean, onNavigate?: () => void }} props
  */
-export function Sidebar({ items, disabled = false, onNavigate }) {
+export function Sidebar({ items, settingsItem = null, disabled = false, onNavigate }) {
   const [confirmingLogout, setConfirmingLogout] = useState(false);
   const location = useLocation();
+  const settingsActive = Boolean(settingsItem) && isNavItemActive(settingsItem, location);
+  const SettingsIcon = settingsItem?.icon;
 
   return (
     <nav
@@ -74,11 +78,27 @@ export function Sidebar({ items, disabled = false, onNavigate }) {
         })}
       </ul>
 
-      <div className="relative border-t border-sidebar-border p-3">
-        <button type="button" onClick={() => setConfirmingLogout(true)} className={cn(itemClass, "w-full font-semibold text-white")}>
+      <div data-slot="sidebar-footer" className="relative flex items-center gap-2 border-t border-sidebar-border p-3">
+        <button type="button" onClick={() => setConfirmingLogout(true)} className={cn(itemClass, "min-w-0 flex-1 font-semibold text-white")}>
           <LogOut className="size-5 text-red-400" aria-hidden="true" />
           Log out
         </button>
+        {settingsItem && (
+          <Link
+            to={settingsItem.to}
+            onClick={onNavigate}
+            aria-label="System settings"
+            title="System settings"
+            aria-current={settingsActive ? "page" : undefined}
+            className={cn(
+              itemClass,
+              "size-11 shrink-0 justify-center px-0",
+              settingsActive && "bg-primary text-white shadow-glow hover:bg-primary",
+            )}
+          >
+            <SettingsIcon className="size-5" aria-hidden="true" />
+          </Link>
+        )}
       </div>
       <LogoutDialog open={confirmingLogout} onOpenChange={setConfirmingLogout} />
     </nav>
