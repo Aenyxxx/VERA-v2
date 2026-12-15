@@ -33,6 +33,17 @@ const { RESUME_NOT_FOUND, SETUP_DRAFT_TEXT } = await import("./Setup");
 const PREPARED = { blob: new Blob(["jpg"], { type: "image/jpeg" }), previewUrl: "blob:photo-preview" };
 const photoFile = (bytes = 200, type = "image/png") => new File([new Uint8Array(bytes)], "me.png", { type });
 
+const requirementsCard = () => screen.findByRole("dialog", { name: "Photo requirements" });
+const cardClosed = () => waitFor(() => expect(screen.queryByRole("dialog", { name: "Photo requirements" })).not.toBeInTheDocument());
+
+// Item 78: Upload photo → the Photo requirements card → Choose photo (opens the hidden input) → the file is picked.
+async function choosePhoto(user, file) {
+  await user.click(await screen.findByRole("button", { name: "Upload photo" }));
+  await user.click(within(await requirementsCard()).getByRole("button", { name: "Choose photo" }));
+  await cardClosed();
+  await user.upload(screen.getByLabelText("Choose a profile photo"), file);
+}
+
 const PARSED = {
   profile: {
     firstName: "JUAN",
@@ -184,7 +195,7 @@ describe("Setup page", () => {
       expect(screen.getByRole("button", { name: "Upload photo" })).toBeEnabled();
 
       const file = photoFile();
-      await user.upload(picker, file);
+      await choosePhoto(user, file);
       expect(await screen.findByRole("img", { name: "Profile photo preview" })).toHaveAttribute("src", "blob:photo-preview");
       expect(preparePhoto).toHaveBeenCalledWith(file);
       expect(screen.queryByText("JD")).not.toBeInTheDocument();
@@ -209,25 +220,141 @@ describe("Setup page", () => {
     await user.upload(screen.getByLabelText("Choose your resume file"), resumePdf());
     const picker = await screen.findByLabelText("Choose a profile photo");
 
-    await user.upload(picker, resumePdf());
+    await choosePhoto(user, resumePdf());
     expect(screen.getByText(PHOTO_ERRORS.TYPE)).toBeInTheDocument();
     expect(picker).toHaveAttribute("aria-invalid", "true");
 
-    await user.upload(picker, photoFile(2 * 1024 * 1024 + 1));
+    await choosePhoto(user, photoFile(2 * 1024 * 1024 + 1));
     expect(screen.getByText(PHOTO_ERRORS.SIZE)).toBeInTheDocument();
     expect(preparePhoto).not.toHaveBeenCalled(); // type and size are checked on the chosen file first
 
     preparePhoto.mockRejectedValueOnce(new Error(PHOTO_ERRORS.SMALL));
-    await user.upload(picker, photoFile());
+    await choosePhoto(user, photoFile());
     expect(await screen.findByText(PHOTO_ERRORS.SMALL)).toBeInTheDocument();
     expect(screen.queryByRole("img", { name: "Profile photo preview" })).not.toBeInTheDocument();
     expect(api.post).toHaveBeenCalledTimes(1);
     expect(api.put).not.toHaveBeenCalled();
   });
 
+  // Item 78: the Photo requirements card comes before every photo on Setup.
+  it.each([
+    ["a click", (user, button) => user.click(button)],
+    ["Enter", (user, button) => (button.focus(), user.keyboard("{Enter}"))],
+    ["Space", (user, button) => (button.focus(), user.keyboard(" "))],
+  ])("item 78: Upload photo (%s) opens the requirements card first; nothing is read; the focus moves into it", async (_label, act) => {
+    api.post.mockResolvedValueOnce(PARSED);
+    const user = userEvent.setup();
+    renderSetup();
+    await user.upload(screen.getByLabelText("Choose your resume file"), resumePdf());
+    await act(user, await screen.findByRole("button", { name: "Upload photo" }));
+
+    const card = await requirementsCard();
+    expect(card).toHaveTextContent("Your photo goes on your endorsement to employers. Use a formal, ID-style photo.");
+    expect(within(card).getAllByRole("listitem")).toHaveLength(9);
+    expect(within(card).getAllByRole("listitem").at(-1)).toHaveTextContent("JPG or PNG · up to 2 MB · at least 400 × 400 px");
+    expect(within(card).getByRole("button", { name: "Choose photo" })).toBeInTheDocument();
+    await waitFor(() => expect(card).toContainElement(document.activeElement));
+    expect(preparePhoto).not.toHaveBeenCalled();
+    expect(screen.getByText("JD")).toBeInTheDocument();
+  });
+
+  it("item 78: Choose photo opens the file input during its own click, before the card closes", async () => {
+    api.post.mockResolvedValueOnce(PARSED);
+    const user = userEvent.setup();
+    renderSetup();
+    await user.upload(screen.getByLabelText("Choose your resume file"), resumePdf());
+    await user.click(await screen.findByRole("button", { name: "Upload photo" }));
+    const card = await requirementsCard();
+    const input = screen.getByLabelText("Choose a profile photo");
+    let cardStillOpen = null;
+    const inputClicked = vi.fn(() => {
+      cardStillOpen = card.isConnected;
+    });
+    input.addEventListener("click", inputClicked);
+
+    fireEvent.click(within(card).getByRole("button", { name: "Choose photo" }));
+    expect(inputClicked).toHaveBeenCalledTimes(1); // synchronously: no await, effect or animation first
+    expect(cardStillOpen).toBe(true);
+    await cardClosed();
+    expect(preparePhoto).not.toHaveBeenCalled();
+    expect(api.put).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["Cancel", (user, card) => user.click(within(card).getByRole("button", { name: "Cancel" }))],
+    ["Escape", (user) => user.keyboard("{Escape}")],
+  ])("item 78: Upload photo → %s: no file picker, the initials stay, the focus is back on Upload photo", async (_label, act) => {
+    api.post.mockResolvedValueOnce(PARSED);
+    const user = userEvent.setup();
+    renderSetup();
+    await user.upload(screen.getByLabelText("Choose your resume file"), resumePdf());
+    const button = await screen.findByRole("button", { name: "Upload photo" });
+    const inputClicked = vi.fn();
+    screen.getByLabelText("Choose a profile photo").addEventListener("click", inputClicked);
+    await user.click(button);
+    await act(user, await requirementsCard());
+
+    await cardClosed();
+    await waitFor(() => expect(button).toHaveFocus());
+    expect(inputClicked).not.toHaveBeenCalled();
+    expect(preparePhoto).not.toHaveBeenCalled();
+    expect(screen.getByText("JD")).toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: "Profile photo preview" })).not.toBeInTheDocument();
+    expect(api.put).not.toHaveBeenCalled();
+  });
+
+  it("item 78: the hidden photo input is out of the Tab order; a file reaching it without the card opens the card holding it", async () => {
+    await withObjectUrls(async () => {
+      preparePhoto.mockResolvedValue(PREPARED);
+      api.post.mockResolvedValueOnce(PARSED);
+      const user = userEvent.setup();
+      renderSetup();
+      await user.upload(screen.getByLabelText("Choose your resume file"), resumePdf());
+      const input = await screen.findByLabelText("Choose a profile photo");
+      expect(input).toHaveAttribute("tabindex", "-1");
+
+      // Cancel: the held file is dropped
+      await user.upload(input, photoFile());
+      await user.click(within(await requirementsCard()).getByRole("button", { name: "Cancel" }));
+      await cardClosed();
+      expect(input).toHaveValue("");
+      expect(preparePhoto).not.toHaveBeenCalled();
+      expect(screen.getByText("JD")).toBeInTheDocument();
+
+      // Use this photo: the normal checks and the preview
+      const file = photoFile();
+      await user.upload(input, file);
+      const card = await requirementsCard();
+      expect(within(card).queryByRole("button", { name: "Choose photo" })).not.toBeInTheDocument();
+      expect(preparePhoto).not.toHaveBeenCalled();
+      await user.click(within(card).getByRole("button", { name: "Use this photo" }));
+      expect(await screen.findByRole("img", { name: "Profile photo preview" })).toHaveAttribute("src", "blob:photo-preview");
+      expect(preparePhoto).toHaveBeenCalledWith(file);
+      expect(api.put).not.toHaveBeenCalled();
+    });
+  });
+
+  it("item 78: the photo input is cleared after every change, so the same photo can be chosen again", async () => {
+    await withObjectUrls(async () => {
+      preparePhoto.mockResolvedValue(PREPARED);
+      api.post.mockResolvedValueOnce(PARSED);
+      const user = userEvent.setup();
+      renderSetup();
+      await user.upload(screen.getByLabelText("Choose your resume file"), resumePdf());
+      const file = photoFile();
+      await choosePhoto(user, file);
+      await screen.findByRole("img", { name: "Profile photo preview" });
+      expect(screen.getByLabelText("Choose a profile photo")).toHaveValue("");
+
+      await choosePhoto(user, file);
+      await waitFor(() => expect(preparePhoto).toHaveBeenCalledTimes(2));
+      expect(preparePhoto).toHaveBeenLastCalledWith(file);
+    });
+  });
+
   async function confirmWithPhoto(user) {
     await user.upload(screen.getByLabelText("Choose your resume file"), resumePdf());
-    await user.upload(await screen.findByLabelText("Choose a profile photo"), photoFile());
+    await choosePhoto(user, photoFile());
     await screen.findByRole("img", { name: "Profile photo preview" });
     await completeAddress(user);
     await user.click(screen.getByRole("button", { name: "Confirm profile" }));

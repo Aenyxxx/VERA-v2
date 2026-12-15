@@ -6,12 +6,15 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 
 import { PHOTO_ACCEPT, PHOTO_RULES, photoProblem, preparePhoto } from "./photo";
+import { PhotoRequirementsDialog } from "./PhotoRequirementsDialog";
+import { usePhotoRequirements } from "./usePhotoRequirements";
 
 /**
  * Setup's profile photo (decision 35, made real by decision 48): the initials avatar and an "Upload photo" button.
  * The chosen photo is checked (JPG or PNG, ≤ 2 MB, ≥ 400 × 400 px), prepared by the browser, previewed in the avatar,
  * and handed to Setup through onChange(blob | null). Nothing is sent here: Setup uploads it after Confirm profile
- * (the profile must exist first).
+ * (the profile must exist first). Item 78: Upload photo first shows the Photo requirements card; its Choose photo
+ * opens the file picker. The hidden input is out of the Tab order; a file reaching it another way opens the card.
  */
 export function ProfilePhotoPicker({ initials, onChange, disabled = false }) {
   const inputRef = useRef(null);
@@ -45,6 +48,8 @@ export function ProfilePhotoPicker({ initials, onChange, disabled = false }) {
     }
   }
 
+  const requirements = usePhotoRequirements(inputRef, choose);
+
   return (
     <div className="flex flex-wrap items-center gap-4">
       <Avatar className="size-20">
@@ -56,7 +61,7 @@ export function ProfilePhotoPicker({ initials, onChange, disabled = false }) {
       </Avatar>
       <div className="flex flex-col items-start gap-1">
         <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="secondary" disabled={disabled || preparing} onClick={() => inputRef.current?.click()}>
+          <Button type="button" variant="secondary" disabled={disabled || preparing} onClick={() => requirements.open()}>
             <Camera aria-hidden="true" />
             Upload photo
           </Button>
@@ -76,16 +81,15 @@ export function ProfilePhotoPicker({ initials, onChange, disabled = false }) {
           type="file"
           accept={PHOTO_ACCEPT}
           className="sr-only"
+          tabIndex={-1}
           disabled={disabled || preparing}
           aria-invalid={Boolean(error)}
           aria-describedby={error ? "profile-photo-error" : undefined}
-          onChange={(event) => {
-            choose(event.target.files[0]);
-            event.target.value = ""; // allow choosing the same file again
-          }}
+          onChange={requirements.onInputChange}
         />
         <FieldError id="profile-photo-error" message={error} />
       </div>
+      <PhotoRequirementsDialog {...requirements.dialogProps} />
     </div>
   );
 }

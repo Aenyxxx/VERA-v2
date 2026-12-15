@@ -11,12 +11,17 @@ import { cn } from "@/lib/utils";
 import { useProfile, useProfilePhoto, useRemoveProfilePhoto, useUploadProfilePhoto } from "./api";
 import { initials as initialsOf } from "./initials";
 import { PHOTO_ACCEPT, PHOTO_RULES, photoProblem, preparePhoto } from "./photo";
+import { PhotoRequirementsDialog } from "./PhotoRequirementsDialog";
+import { usePhotoRequirements } from "./usePhotoRequirements";
 
 /**
  * Decision 48 (p3): the applicant's profile photo on My Profile. Choose or drop a JPG or PNG (≤ 2 MB, ≥ 400 × 400 px);
  * the browser prepares it (upright, EXIF removed, JPG) and shows it in the avatar; Upload photo saves it after a
  * confirm (decision 49). Remove (confirm) brings the initials back. The photo appears on the endorsement packet and
  * the printable endorsement the client receives, and in HR's lists.
+ * Item 78: browse and a drop first show the Photo requirements card (browse → Choose photo opens the file picker; a
+ * dropped photo waits for Use this photo). The hidden input is out of the Tab order; a file reaching it another way
+ * opens the card holding it.
  */
 export function ProfilePhotoCard() {
   const inputId = useId();
@@ -53,6 +58,8 @@ export function ProfilePhotoCard() {
       setPreparing(false);
     }
   }
+
+  const requirements = usePhotoRequirements(inputRef, choose);
 
   function closeConfirm() {
     upload.reset();
@@ -109,7 +116,8 @@ export function ProfilePhotoCard() {
             onDrop={(event) => {
               event.preventDefault();
               setDragging(false);
-              choose(event.dataTransfer.files[0]);
+              const file = event.dataTransfer.files[0];
+              if (file && !preparing) requirements.open(file); // item 78: held until "Use this photo"
             }}
             className={cn(
               "flex flex-col items-center gap-1 rounded-xl border-2 border-dashed border-primary/40 bg-surface-blue px-4 py-5 text-center transition-colors duration-150 hover:border-primary",
@@ -128,7 +136,7 @@ export function ProfilePhotoCard() {
                 type="button"
                 className="font-semibold text-primary underline-offset-2 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/40"
                 disabled={busy}
-                onClick={() => inputRef.current?.click()}
+                onClick={() => requirements.open()}
               >
                 browse
               </button>
@@ -143,13 +151,11 @@ export function ProfilePhotoCard() {
               type="file"
               accept={PHOTO_ACCEPT}
               className="sr-only"
+              tabIndex={-1}
               disabled={busy}
               aria-invalid={Boolean(problem)}
               aria-describedby={problem ? `${inputId}-error` : undefined}
-              onChange={(event) => {
-                choose(event.target.files[0]);
-                event.target.value = ""; // allow choosing the same file again
-              }}
+              onChange={requirements.onInputChange}
             />
           </div>
           {problem && (
@@ -179,6 +185,7 @@ export function ProfilePhotoCard() {
         </div>
       </div>
 
+      <PhotoRequirementsDialog {...requirements.dialogProps} />
       <ConfirmDialog
         open={confirming === "upload"}
         onOpenChange={(open) => !open && closeConfirm()}

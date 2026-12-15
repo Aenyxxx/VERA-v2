@@ -1,7 +1,10 @@
 import { PHOTO_ERRORS, PROFILE_PHOTO } from "@vera/shared";
 
 export const PHOTO_ACCEPT = Object.keys(PROFILE_PHOTO.TYPES).join(","); // image/jpeg,image/png
-export const PHOTO_RULES = "JPG or PNG · up to 2 MB · at least 400 × 400 px";
+// Item 78: built from the limits, so the text follows them: "JPG or PNG · up to 2 MB · at least 400 × 400 px"
+const PHOTO_TYPE_NAMES = Object.values(PROFILE_PHOTO.TYPES).map((extension) => extension.toUpperCase()).join(" or ");
+const PHOTO_MAX_MB = PROFILE_PHOTO.MAX_BYTES / (1024 * 1024);
+export const PHOTO_RULES = `${PHOTO_TYPE_NAMES} · up to ${PHOTO_MAX_MB} MB · at least ${PROFILE_PHOTO.MIN_PIXELS} × ${PROFILE_PHOTO.MIN_PIXELS} px`;
 
 /** Decision 48: the checks on the CHOSEN file (the API checks the uploaded one again). "" when it is fine. */
 export function photoProblem(file) {
