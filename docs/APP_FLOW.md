@@ -26,7 +26,7 @@
 | `/applicant/jobs/:vacancyId` | Vacancy detail + Apply | Job Vacancies |
 | `/applicant/documents` | My Documents (Resume tab, Supporting tab, Requests) | My Documents |
 | `/applicant/review` | *(v2, decision 44)* Review extracted details (skills chips, education, contact; declaration). *Decision 66 (Dec 12, 2026): removed; the route redirects to `/applicant` (skills and jobs change only in the review right after an upload)* | (was: My Profile → Edit extracted data) |
-| `/applicant#my-applications` | *(v2, A12)* My Profile scrolled to the My applications card | My Applications |
+| `/applicant#my-applications` | *(v2, A12)* My Profile scrolled to the My applications card *(item 76, Dec 15, 2026: no menu item or tab links here any more; an old link still opens My Profile at the card)* | ~~My Applications~~ My Profile *(item 76: My Profile is highlighted with or without the hash)* |
 | `/applicant/notifications` | All notifications | (bell in header) |
 
 ### 1.3 Admin / HR (`role = admin | hr`)

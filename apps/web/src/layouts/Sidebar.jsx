@@ -15,7 +15,7 @@ const itemClass =
  * Midnight-navy navigation rail: emblem + VERA, destinations, Log out pinned to the bottom (docs/UI_REDESIGN.md §3).
  * The active item is an electric-blue pill; the wave at the bottom is CSS only (no image, no content).
  * Decision 39-5: Log out opens a confirmation first (also in the phone drawer). Decision 61: the active item comes from
- * `isNavItemActive`, so a hash item (My Applications, A12) and its page (My Profile) are never active together.
+ * `isNavItemActive` (item 76: by path only; the hash item My Applications, A12, is gone).
  * Item 75: with `settingsItem` (HR and admin) a gear button "System settings" sits beside Log out, outside the list;
  * it gets the active pill on every Settings tab.
  * @param {{ items: object[], settingsItem?: object|null, disabled?: boolean, onNavigate?: () => void }} props
@@ -50,7 +50,7 @@ export function Sidebar({ items, settingsItem = null, disabled = false, onNaviga
       <ul data-slot="sidebar-nav-list" className="relative flex-1 space-y-1 overflow-y-auto scrollbar-none px-3 py-2">
         {items.map((item) => {
           const { label, to, icon: Icon } = item;
-          const active = isNavItemActive(item, location, items);
+          const active = isNavItemActive(item, location);
           return (
             <li key={to}>
               {disabled ? (

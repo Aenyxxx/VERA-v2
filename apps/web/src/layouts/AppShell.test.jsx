@@ -70,7 +70,7 @@ describe("decision 61: phone bottom bar in the shell", () => {
   it("renders the role's bottom bar and pads the content column so nothing hides behind it (below md only)", () => {
     renderShell({ items: APPLICANT_NAV, bottomItems: APPLICANT_BOTTOM_NAV }, "/applicant");
     const bar = screen.getByRole("navigation", { name: "Quick navigation" });
-    expect(within(bar).getAllByRole("link").map((a) => a.textContent)).toEqual(["Profile", "Jobs", "Applications", "Documents"]);
+    expect(within(bar).getAllByRole("link").map((a) => a.textContent)).toEqual(["Profile", "Jobs", "Documents"]); // item 76
     const column = screen.getByRole("main").parentElement;
     expect(column).toHaveClass("pb-[calc(4rem+env(safe-area-inset-bottom))]", "md:pb-0");
     expect(within(column).getByRole("contentinfo")).toBeInTheDocument(); // the footer sits inside the padded column
@@ -93,18 +93,26 @@ describe("decision 61: phone bottom bar in the shell", () => {
     expect(screen.getByRole("main").parentElement.className).not.toMatch(/pb-\[calc/);
   });
 
-  it("A12: the applicant sidebar lists My Applications; only one item is current", () => {
-    renderShell({ items: APPLICANT_NAV, bottomItems: APPLICANT_BOTTOM_NAV }, "/applicant");
+  it.each(["/applicant", "/applicant#my-applications"])(
+    "item 76: on %s the applicant sidebar has no My Applications; only My Profile (and the Profile tab) is current",
+    (path) => {
+      renderShell({ items: APPLICANT_NAV, bottomItems: APPLICANT_BOTTOM_NAV }, path);
+      const currentIn = (nav) =>
+        within(nav).getAllByRole("link").filter((a) => a.getAttribute("aria-current") === "page").map((a) => a.textContent);
+      const main = screen.getAllByRole("navigation", { name: "Main" })[0];
+      expect(within(main).getAllByRole("link").map((a) => a.textContent)).toEqual(["My Profile", "Job Vacancies", "My Documents"]);
+      expect(currentIn(main)).toEqual(["My Profile"]);
+      expect(currentIn(screen.getByRole("navigation", { name: "Quick navigation" }))).toEqual(["Profile"]);
+      expect(screen.queryByRole("link", { name: /Applications/ })).not.toBeInTheDocument();
+      for (const link of screen.getAllByRole("link")) expect(link.getAttribute("href")).not.toContain("#");
+    },
+  );
+
+  it("item 76: on /admin/endorsements?view=outcomes the sidebar's Endorsement Management is current", () => {
+    renderShell({ items: ADMIN_NAV, bottomItems: STAFF_BOTTOM_NAV }, "/admin/endorsements?view=outcomes");
     const main = screen.getAllByRole("navigation", { name: "Main" })[0];
-    expect(within(main).getAllByRole("link").map((a) => a.textContent)).toEqual([
-      "My Profile",
-      "Job Vacancies",
-      "My Applications",
-      "My Documents",
-    ]);
-    expect(within(main).getByRole("link", { name: "My Applications" })).toHaveAttribute("href", "/applicant#my-applications");
     expect(within(main).getAllByRole("link").filter((a) => a.getAttribute("aria-current") === "page").map((a) => a.textContent)).toEqual([
-      "My Profile",
+      "Endorsement Management",
     ]);
   });
 });

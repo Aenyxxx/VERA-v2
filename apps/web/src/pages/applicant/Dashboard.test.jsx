@@ -1,5 +1,6 @@
-// v2 answer A12 / decision 61: "My Applications" (sidebar and phone bottom bar) is /applicant#my-applications, which
-// scrolls My Profile to the existing My applications card; there is no separate page.
+// v2 answer A12 / decision 61: /applicant#my-applications scrolls My Profile to the existing My applications card;
+// there is no separate page. Item 76 removed the "My Applications" item and tab; the card stays, and an old link with
+// the hash still scrolls to it.
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -31,7 +32,7 @@ function renderAt(path) {
   );
 }
 
-describe("My Profile: My Applications anchor (A12)", () => {
+describe("My Profile: the My applications card and old #my-applications links (A12, item 76)", () => {
   it("wraps the My applications card in the #my-applications target", () => {
     renderAt("/applicant");
     const card = screen.getByRole("region", { name: "My applications" });
@@ -49,6 +50,12 @@ describe("My Profile: My Applications anchor (A12)", () => {
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
     expect(scrollIntoView.mock.contexts[0]).toHaveAttribute("id", "my-applications");
     expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "smooth", block: "start" });
+  });
+
+  it("another hash does not scroll", () => {
+    renderAt("/applicant#other");
+    expect(screen.getByRole("region", { name: "My applications" })).toBeInTheDocument();
+    expect(scrollIntoView).not.toHaveBeenCalled();
   });
 });
 

@@ -26,7 +26,7 @@ export function BottomNav({ items, disabled = false }) {
       <ul className="grid auto-cols-fr grid-flow-col">
         {items.map((item) => {
           const { label, to, icon: Icon } = item;
-          const active = !disabled && isNavItemActive(item, location, items);
+          const active = !disabled && isNavItemActive(item, location);
           return (
             <li key={to}>
               {disabled ? (

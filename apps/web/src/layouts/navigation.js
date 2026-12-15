@@ -16,7 +16,6 @@ import {
   House,
   LayoutDashboard,
   Library,
-  ListChecks,
   Settings,
   UserCog,
   UserRound,
@@ -45,13 +44,11 @@ export function navFor(items, role) {
   return items.filter((item) => !item.roles || item.roles.includes(role));
 }
 
-// v2 answer A12: "My Applications" opens the existing My applications card on My Profile (no new page).
-const MY_APPLICATIONS = "/applicant#my-applications";
-
+// Item 76 (adviser revision): no "My Applications" item (A12) or "Applications" tab any more. The My applications card
+// stays on My Profile, and an old /applicant#my-applications link still scrolls to it (pages/applicant/Dashboard.jsx).
 export const APPLICANT_NAV = [
   { label: "My Profile", to: "/applicant", icon: UserRound, end: true },
   { label: "Job Vacancies", to: "/applicant/jobs", icon: BriefcaseBusiness },
-  { label: "My Applications", to: MY_APPLICATIONS, icon: ListChecks },
   { label: "My Documents", to: "/applicant/documents", icon: FileText },
 ];
 
@@ -60,7 +57,6 @@ export const APPLICANT_NAV = [
 export const APPLICANT_BOTTOM_NAV = [
   { label: "Profile", to: "/applicant", icon: UserRound, end: true },
   { label: "Jobs", to: "/applicant/jobs", icon: BriefcaseBusiness },
-  { label: "Applications", to: MY_APPLICATIONS, icon: ListChecks },
   { label: "Documents", to: "/applicant/documents", icon: FileText },
 ];
 
@@ -76,16 +72,12 @@ export const STAFF_BOTTOM_NAV = [
 ];
 
 /**
- * Whether a nav item is the current place. An item with a hash ("/applicant#my-applications") is active only on that
- * path and hash; a plain item is active on its path (`end` = exact, otherwise also its sub-pages), unless a hash
- * sibling in `items` owns the current hash (so My Profile and My Applications are never active together).
+ * Whether a nav item is the current place: on its path (`end` = exact, otherwise also its sub-pages). The query and
+ * the hash do not count. Item 76: with My Applications gone no item has a hash, so the hash rule (A12) was removed;
+ * My Profile is current on /applicant with or without #my-applications.
  */
-export function isNavItemActive(item, { pathname, hash }, items = []) {
-  const [path, itemHash] = item.to.split("#");
-  if (itemHash !== undefined) return pathname === path && hash === `#${itemHash}`;
-  const onPath = item.end ? pathname === path : pathname === path || pathname.startsWith(`${path}/`);
-  if (!onPath) return false;
-  return !items.some((other) => other !== item && other.to === `${pathname}${hash}`);
+export function isNavItemActive(item, { pathname }) {
+  return item.end ? pathname === item.to : pathname === item.to || pathname.startsWith(`${item.to}/`);
 }
 
 /** Label for the header's page context: the nav item that owns the current path (detail pages keep the parent). */

@@ -289,7 +289,7 @@ Built Dec 2, 2026 (V2_PANEL_CHANGES decision 60). Replaces the 1440px content ru
    - cell truncation (`max-w-56`) and tooltips.
 9. **Setup** (`pages/applicant/Setup.jsx`) keeps its `max-w-4xl` for now. Decisions 42, 43 (capture check), 46 and 48 rebuild Setup and the profile form, and they apply rules 1–7 there. *(Done Dec 5, 2026, audit L1, `1d61cd8`: Setup has no width cap any more, like My Profile.)*
 10. **Phones (decision 61, shell part):**
-    - Below `md` a bottom tab bar (`layouts/BottomNav.jsx`) is fixed to the screen: applicant Profile · Jobs · Applications · Documents; staff Home · Screening · Board · Reports (Board added by decision 58). *(Decision 71: staff **Home · Screening · Endorsements · Reports**; Endorsements, Handshake icon, takes Board's slot.)*
+    - Below `md` a bottom tab bar (`layouts/BottomNav.jsx`) is fixed to the screen: applicant Profile · Jobs · Applications · Documents; staff Home · Screening · Board · Reports (Board added by decision 58). *(Decision 71: staff **Home · Screening · Endorsements · Reports**; Endorsements, Handshake icon, takes Board's slot.)* *(Item 76, Dec 15, 2026: applicant **Profile · Jobs · Documents**; the Applications tab and the My Applications sidebar item are removed.)*
     - The bar has 56px tabs, a blue active tab with a top indicator and `aria-current`, and the safe-area inset. The content column gets `pb-[calc(4rem+env(safe-area-inset-bottom))]` (none from `md`). The drawer still lists everything.
     - Below `sm`, confirmations (ConfirmDialog, DeclarationDialog) open as bottom sheets.
     - Every dialog and sheet uses `max-h-[calc(100dvh-2rem)]` with inner scrolling, never `vh`.
