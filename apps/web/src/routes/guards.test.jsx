@@ -123,40 +123,51 @@ describe("route guards", () => {
     }
   }
 
-  describe("decision 71: /admin/board redirects to the Board view of Endorsement Management", () => {
-    const EMPTY_BOARD = { vacancy: null, vacancies: [], clients: [], cities: [], applicantCount: 0, columns: [] };
+  describe("decision 71 / item 81: /admin/board redirects to the vacancy's endorsement page (Board view) or the list", () => {
+    const VACANCY = { vacancyId: "v1", jobTitle: "Cashier", companyId: "c1", companyName: "Kabayan Mart", status: "endorsing", slotsNeeded: 2, hiredCount: 0 };
+    const BOARD = { vacancy: VACANCY, vacancies: [], clients: [], cities: [], applicantCount: 0, columns: [] };
+    const ENDORSEMENT_VIEW = { vacancy: { ...VACANCY, endorsementCount: 4, passedCount: 0 }, endorsements: [] };
     const staff = (role) => {
       signedInAs({ role, hasProfile: false });
       const account = { userId: "u1", email: "user@vera.test", fullName: null, accountStatus: "active", role, hasProfile: false };
-      api.get.mockImplementation(async (path) => (path === "/me" ? account : path.startsWith("/admin/board") ? EMPTY_BOARD : []));
+      api.get.mockImplementation(async (path) => {
+        if (path === "/me") return account;
+        if (path.startsWith("/admin/board")) return BOARD;
+        if (path === "/admin/endorsements/v1") return ENDORSEMENT_VIEW;
+        return [];
+      });
     };
     const boardGets = () => api.get.mock.calls.map(([p]) => p).filter((p) => p.startsWith("/admin/board"));
 
-    it("HR: keeps every query param, with view=board first; the board asks the API for the same filters", async () => {
+    it("HR: ?vacancyId=v1 → /admin/endorsements/v1?view=board (the other params dropped); the board asks for that vacancy only", async () => {
       staff("hr");
       const router = renderAt("/admin/board?vacancyId=v1&companyId=c1&cityCode=0301402000");
-      await waitFor(() => expect(router.state.location.pathname).toBe("/admin/endorsements"));
-      expect(router.state.location.search).toBe("?view=board&vacancyId=v1&companyId=c1&cityCode=0301402000");
+      await waitFor(() => expect(router.state.location.pathname).toBe("/admin/endorsements/v1"));
+      expect(router.state.location.search).toBe("?view=board");
       expect(router.state.historyAction).toBe("REPLACE");
-      expect(await screen.findByRole("heading", { name: "Endorsement Management", level: 1 })).toBeInTheDocument();
-      expect(await screen.findByText("No published vacancy yet")).toBeInTheDocument();
-      expect(boardGets()).toEqual(["/admin/board?vacancyId=v1&companyId=c1&cityCode=0301402000"]);
+      expect(await screen.findByRole("heading", { name: "Cashier", level: 1 })).toBeInTheDocument();
+      expect(await screen.findByRole("region", { name: "Endorsed / Final interview, 0" })).toBeInTheDocument();
+      expect(boardGets()).toEqual(["/admin/board?vacancyId=v1"]);
     });
 
-    it("admin: the bare address → ?view=board; an old view param is replaced by board", async () => {
+    it("admin: the bare address → the Endorsement Management list (no board request); an old view param is dropped", async () => {
       staff("admin");
       const router = renderAt("/admin/board");
       await waitFor(() => expect(router.state.location.pathname).toBe("/admin/endorsements"));
-      expect(router.state.location.search).toBe("?view=board");
+      expect(router.state.location.search).toBe("");
+      expect(router.state.historyAction).toBe("REPLACE");
+      expect(await screen.findByRole("heading", { name: "Endorsement Management", level: 1 })).toBeInTheDocument();
+      expect(boardGets()).toEqual([]);
       staff("admin");
       const again = renderAt("/admin/board?view=outcomes&vacancyId=v1");
-      await waitFor(() => expect(again.state.location.search).toBe("?view=board&vacancyId=v1"));
+      await waitFor(() => expect(again.state.location.pathname).toBe("/admin/endorsements/v1"));
+      expect(again.state.location.search).toBe("?view=board");
     });
 
     it("Back after the redirect goes to the page before the old address (replace)", async () => {
       staff("hr");
       const router = renderAt("/admin/board?vacancyId=v1", ["/admin"]);
-      await waitFor(() => expect(router.state.location.pathname).toBe("/admin/endorsements"));
+      await waitFor(() => expect(router.state.location.pathname).toBe("/admin/endorsements/v1")); // item 81: the vacancy's page
       await router.navigate(-1);
       await waitFor(() => expect(router.state.location.pathname).toBe("/admin"));
       expect(router.state.location.search).toBe("");

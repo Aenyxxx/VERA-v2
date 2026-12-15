@@ -86,7 +86,7 @@ describe("HR Dashboard", () => {
       ["Total applicants12", "/admin/users?tab=applicants"], // item 80: User Management → Applicant accounts (74: the board)
       ["For screening4", "/admin/screening"],
       ["For interview2", "/admin/interviews"],
-      ["For endorsement5", "/admin/endorsements?view=outcomes"], // decision 71: the Outcomes list
+      ["For endorsement5", "/admin/endorsements"], // item 81: the vacancy list (decision 71: ?view=outcomes)
       // decision 74: the Deployed report (decision 64's names) over All time, Philippine time
       ["Deployed1", `/admin/reports?type=hires&from=${from}&to=${to}`],
       ["Applicant pool0", "/admin/talent-pool"],

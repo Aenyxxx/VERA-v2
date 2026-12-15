@@ -27,6 +27,8 @@ function renderShell(props = { items: [] }, path = "/") {
       { path: "/", element: <AppShell {...props} />, children: [{ index: true, element: <p>Page content</p> }] },
       { path: "/applicant", element: <AppShell {...props} />, children: [{ index: true, element: <p>Page content</p> }] },
       { path: "/admin/endorsements", element: <AppShell {...props} />, children: [{ index: true, element: <p>Page content</p> }] },
+      // item 81: a vacancy's endorsement page (its Board view is ?view=board)
+      { path: "/admin/endorsements/:vacancyId", element: <AppShell {...props} />, children: [{ index: true, element: <p>Page content</p> }] },
     ],
     { initialEntries: [path] },
   );
@@ -77,7 +79,7 @@ describe("decision 61: phone bottom bar in the shell", () => {
   });
 
   it("decision 71: staff shell on the board view: no Application Board item; Endorsement Management and the Endorsements tab are current", () => {
-    renderShell({ items: ADMIN_NAV, bottomItems: STAFF_BOTTOM_NAV }, "/admin/endorsements?view=board");
+    renderShell({ items: ADMIN_NAV, bottomItems: STAFF_BOTTOM_NAV }, "/admin/endorsements/v1?view=board"); // item 81: the vacancy's Board view
     const bar = screen.getByRole("navigation", { name: "Quick navigation" });
     expect(within(bar).getAllByRole("link").map((a) => a.textContent)).toEqual(["Home", "Screening", "Endorsements", "Reports"]);
     expect(within(bar).getByRole("link", { name: "Endorsements" })).toHaveAttribute("aria-current", "page");
@@ -108,8 +110,8 @@ describe("decision 61: phone bottom bar in the shell", () => {
     },
   );
 
-  it("item 76: on /admin/endorsements?view=outcomes the sidebar's Endorsement Management is current", () => {
-    renderShell({ items: ADMIN_NAV, bottomItems: STAFF_BOTTOM_NAV }, "/admin/endorsements?view=outcomes");
+  it("item 76: on /admin/endorsements (item 81: was ?view=outcomes) the sidebar's Endorsement Management is current", () => {
+    renderShell({ items: ADMIN_NAV, bottomItems: STAFF_BOTTOM_NAV }, "/admin/endorsements");
     const main = screen.getAllByRole("navigation", { name: "Main" })[0];
     expect(within(main).getAllByRole("link").filter((a) => a.getAttribute("aria-current") === "page").map((a) => a.textContent)).toEqual([
       "Endorsement Management",

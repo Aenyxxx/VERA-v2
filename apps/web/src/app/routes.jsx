@@ -110,8 +110,8 @@ export const routes = [
               { path: "/admin/screening/:vacancyId", element: <ScreeningVacancy /> },
               { path: "/admin/screening/:vacancyId/:applicationId", element: <ScreeningVacancy /> },
               { path: "/admin/screening/:vacancyId/:applicationId/history", element: <ResumeHistory /> }, // decision 44 (p6)
-              // decision 71: the Application board (58) is the Board view of Endorsement Management; the old address
-              // redirects there with its query string (replace)
+              // decision 71: the Application board (58) moved into Endorsement Management; the old address redirects
+              // (replace). Item 81: ?vacancyId=X → that vacancy's endorsement page on its Board view, else the list
               { path: "/admin/board", element: <BoardRedirect /> },
               // decision 53: the Schedule interview page (schedule / edit time / approve a reschedule)
               { path: "/admin/screening/:vacancyId/:applicationId/schedule", element: <ScheduleInterview mode="schedule" /> },
@@ -123,8 +123,8 @@ export const routes = [
               { path: "/admin/interviews/:vacancyId/:applicationId", element: <InterviewEvaluation /> },
               { path: "/admin/interviews/:vacancyId/:interviewId/edit", element: <ScheduleInterview mode="edit" /> },
               { path: "/admin/interviews/:vacancyId/:interviewId/approve", element: <ScheduleInterview mode="approve" /> },
-              { path: "/admin/endorsements", element: <Endorsements /> }, // decision 71: ?view=board (default) | outcomes
-              { path: "/admin/endorsements/:vacancyId", element: <EndorsementVacancy /> },
+              { path: "/admin/endorsements", element: <Endorsements /> }, // item 81: the vacancy list (no view tabs)
+              { path: "/admin/endorsements/:vacancyId", element: <EndorsementVacancy /> }, // item 81: ?view=board = Board
               { path: "/admin/talent-pool", element: <TalentPool /> },
               // decision 50 Part A: Skills Bank (HR and admin); :id opens the skill panel ("new" = add a skill)
               { path: "/admin/skills", element: <SkillsBank /> },

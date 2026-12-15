@@ -1,23 +1,15 @@
 import { AlertCircle, ChevronRight, Handshake } from "lucide-react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useSearchParams } from "react-router-dom";
 
 import { EmptyState } from "@/components/shared/EmptyState";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { BoardView } from "@/features/board/BoardView";
 import { CompanyAvatar } from "@/features/companies/CompanyAvatar";
 import { useEndorsementVacancies } from "@/features/endorsements/api";
 
 const listCard = "overflow-hidden rounded-xl bg-card shadow-card ring-1 ring-border/80";
-
-// Decision 71: the Board view first (the default: applicant tracking), then the Outcomes list.
-const VIEWS = [
-  { value: "board", label: "Board" },
-  { value: "outcomes", label: "Outcomes" },
-];
 
 /** One count as a soft blue pill (design 21's meta row, with VERA's own counts). */
 function Count({ label, children }) {
@@ -29,7 +21,7 @@ function Count({ label, children }) {
   );
 }
 
-/** The Outcomes view (APP_FLOW §4.5, S16): vacancies that reached endorsement, with their counts. */
+/** The vacancy list (APP_FLOW §4.5, S16; decision 71's Outcomes view): vacancies that reached endorsement, with their counts. */
 function OutcomesView() {
   const vacancies = useEndorsementVacancies();
 
@@ -102,28 +94,30 @@ function OutcomesView() {
 }
 
 /**
- * Endorsement Management, /admin/endorsements?view=board | outcomes. Decision 71: two views. **Board** (the default;
- * decision 58's Application board, every published vacancy, its own picker) and **Outcomes** (the list of vacancies
- * that reached endorsement → their Outcomes pages). A missing or unknown view is the board. Switching views keeps only
- * `view` in the address (replace, as System Settings' tabs); leaving the board sends a waiting move.
+ * Where an old address of this page goes (item 81; replace): decision 71's `?view=board&vacancyId=X` → X's endorsement
+ * page on its Board view (as BoardRedirect); any other query (`?view=outcomes`, old board filters) → the plain list.
+ * Null when the address is already the plain list.
+ */
+function oldEndorsementsTarget(params) {
+  const vacancyId = params.get("vacancyId");
+  if (params.get("view") === "board" && vacancyId) return `/admin/endorsements/${encodeURIComponent(vacancyId)}?view=board`;
+  return params.toString() ? "/admin/endorsements" : null;
+}
+
+/**
+ * Endorsement Management, /admin/endorsements (APP_FLOW §4.5): the list of vacancies that reached endorsement → their
+ * endorsement pages. Item 81 (adviser revision): no view tabs (decision 71's Board · Outcomes); the board is the Board
+ * view of each vacancy's page (/admin/endorsements/:vacancyId?view=board).
  */
 export default function Endorsements() {
-  const [params, setParams] = useSearchParams();
-  const view = VIEWS.some((v) => v.value === params.get("view")) ? params.get("view") : VIEWS[0].value;
+  const [params] = useSearchParams();
+  const target = oldEndorsementsTarget(params);
+  if (target) return <Navigate to={target} replace />;
 
   return (
     <>
       <PageHeader title="Endorsement Management" />
-      <Tabs value={view} onValueChange={(value) => setParams({ view: value }, { replace: true })} className="mb-6">
-        <TabsList aria-label="Endorsement Management">
-          {VIEWS.map((v) => (
-            <TabsTrigger key={v.value} value={v.value}>
-              {v.label}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-      </Tabs>
-      {view === "outcomes" ? <OutcomesView /> : <BoardView />}
+      <OutcomesView />
     </>
   );
 }

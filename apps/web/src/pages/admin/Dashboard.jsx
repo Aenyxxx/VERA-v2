@@ -41,7 +41,7 @@ function tileLinks() {
     applicants: "/admin/users?tab=applicants",
     forScreening: "/admin/screening",
     forInterview: "/admin/interviews",
-    forEndorsement: "/admin/endorsements?view=outcomes", // decision 71: the Outcomes list (the page opens on the Board)
+    forEndorsement: "/admin/endorsements", // item 81: the page is the vacancy list (decision 71's ?view=outcomes)
     hired: `/admin/reports?${new URLSearchParams({ type: REPORT_TYPE.HIRES, from, to })}`,
     applicantPool: "/admin/talent-pool",
     activeVacancies: "/admin/vacancies",

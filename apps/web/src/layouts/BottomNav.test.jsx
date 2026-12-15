@@ -52,7 +52,8 @@ describe("BottomNav (decision 61)", () => {
     expect(current(nav)).toEqual(["Screening"]);
   });
 
-  it.each(["/admin/endorsements?view=board&vacancyId=v1", "/admin/endorsements?view=outcomes", "/admin/endorsements/v1"])(
+  // item 81: the list, a vacancy's List view and its Board view
+  it.each(["/admin/endorsements", "/admin/endorsements/v1", "/admin/endorsements/v1?view=board"])(
     "decision 71: on %s only Endorsements is active",
     (path) => {
       expect(current(renderAt(path, STAFF_BOTTOM_NAV))).toEqual(["Endorsements"]);
@@ -196,8 +197,8 @@ describe("isNavItemActive (decision 61; item 76)", () => {
   it("a query string does not break highlighting (System Settings gear, Endorsement Management)", () => {
     expect(isNavItemActive(STAFF_SETTINGS, loc("/admin/settings?tab=reapply"))).toBe(true);
     const at = (url) => ADMIN_NAV.filter((i) => isNavItemActive(i, loc(url))).map((i) => i.label);
-    expect(at("/admin/endorsements?view=outcomes")).toEqual(["Endorsement Management"]);
-    expect(at("/admin/endorsements?view=board&vacancyId=v1")).toEqual(["Endorsement Management"]);
+    expect(at("/admin/endorsements?view=outcomes")).toEqual(["Endorsement Management"]); // an old address (item 81 redirects it)
+    expect(at("/admin/endorsements/v1?view=board")).toEqual(["Endorsement Management"]);
     expect(at("/admin?x=1")).toEqual(["Dashboard"]);
     expect(at("/admin/settings?tab=reapply")).toEqual([]);
   });

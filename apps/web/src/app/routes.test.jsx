@@ -1,5 +1,6 @@
 // Decision 66: Review extracted details is removed; its old route sends the applicant to My Profile.
-// Decision 71: the Application Board's old address redirects to the Board view of Endorsement Management.
+// Decision 71: the Application Board's old address redirects to the Board view of Endorsement Management (item 81: of
+// the vacancy's endorsement page; guards.test.jsx follows the redirect).
 // Decision 74: Applicant Management's addresses redirected to that board too; item 80: they now open User Management →
 // Applicant accounts.
 import { STAFF_ROLES } from "@vera/shared";
@@ -64,9 +65,11 @@ describe("decision 71: /admin/board", () => {
     expect(guard.props.roles).toEqual(STAFF_ROLES);
   });
 
-  it("Endorsement Management (the board's page now) sits under the same guard", () => {
-    const found = find("/admin/endorsements");
-    expect(found).toHaveLength(1);
-    expect(found[0].chain.find((el) => el?.type === RequireRole).props.roles).toEqual(STAFF_ROLES);
+  it("Endorsement Management and the vacancy's endorsement page (item 81: the board's page now) sit under the same guard", () => {
+    for (const path of ["/admin/endorsements", "/admin/endorsements/:vacancyId"]) {
+      const found = find(path);
+      expect(found).toHaveLength(1);
+      expect(found[0].chain.find((el) => el?.type === RequireRole).props.roles).toEqual(STAFF_ROLES);
+    }
   });
 });

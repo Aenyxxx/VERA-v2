@@ -2,8 +2,10 @@
 // only (decision 39-3: no Candidates tab and no Create endorsement; Notify on the Ranking tab creates each batch), the
 // Outcomes view (decision 37C: the stage tracker, only the next valid buttons, Mark as deployed / not hired with their
 // consequences, the fill toast with the close-out counts), Training failed at For training, Remove at Final interview.
+// Item 81: the list has no view tabs (decision 71's old ?view= addresses redirect, replace); the vacancy page has the
+// List | Board switch (the board itself: Board.test.jsx).
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -42,7 +44,19 @@ function renderAt(path) {
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
+  return router;
 }
+
+/** Item 81: GET /api/admin/board?vacancyId=v1 for the Board view (no endorsed card). */
+const BOARD = {
+  vacancy: { vacancyId: V, jobTitle: "Cashier", companyId: "c1", companyName: "Kabayan Mart", status: "closed", slotsNeeded: 2, hiredCount: 0 },
+  vacancies: [],
+  clients: [],
+  cities: [],
+  applicantCount: 0,
+  columns: [],
+};
+const boardGets = () => api.get.mock.calls.map(([p]) => p).filter((p) => p.startsWith("/admin/board"));
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -56,6 +70,7 @@ beforeEach(() => {
       return [{ vacancyId: V, jobTitle: "Cashier", companyName: "Kabayan Mart", status: "endorsing", slotsNeeded: 2, endorsementCount: 4, endorsed: 3, hired: 1 }];
     }
     if (path === `/admin/endorsements/${V}`) return view;
+    if (path === `/admin/board?vacancyId=${V}`) return BOARD;
     if (path === `/admin/vacancies/${V}/ranking`) return { vacancy: {}, ranking };
     if (path === `/admin/screening/${V}`) return { groups: { experienced: { shortlisted: [], waitingPool: [{ applicationId: "w1" }] }, first_time: { shortlisted: [], waitingPool: [] } } };
     if (path === `/admin/interviews?vacancyId=${V}`) return [];
@@ -65,11 +80,12 @@ beforeEach(() => {
 
 describe("Endorsement Management list", () => {
   it("shows each vacancy with its endorsed and deployed counts (decision 39-3: no to-endorse count)", async () => {
-    // decision 71: the list is the Outcomes view (the mock throws on any other path, so the board is not loaded)
-    renderAt("/admin/endorsements?view=outcomes");
+    // item 81: the page is the list only (no Board · Outcomes tabs, no board request)
+    renderAt("/admin/endorsements");
     const card = await screen.findByRole("link", { name: "Endorsements for Cashier at Kabayan Mart" });
-    expect(screen.getByRole("tab", { name: "Outcomes" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("tab", { name: "Board" })).toHaveAttribute("aria-selected", "false");
+    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+    expect(boardGets()).toEqual([]);
     expect(card).toHaveAttribute("href", `/admin/endorsements/${V}`);
     expect(within(card).queryByText("To endorse")).not.toBeInTheDocument();
     expect(within(card).getAllByRole("term").map((t) => t.textContent)).toEqual(["Endorsed", "Deployed"]);
@@ -82,6 +98,34 @@ describe("Endorsement Management list", () => {
     expect(heading.nextElementSibling).toBeNull();
     expect(screen.queryByText(/Create the endorsement from the applicants who confirmed/)).not.toBeInTheDocument();
   });
+
+  it("item 81: decision 71's ?view=board&vacancyId=X → X's endorsement page on its Board view (replace)", async () => {
+    const router = renderAt(`/admin/endorsements?view=board&vacancyId=${V}&companyId=c1`);
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/admin/endorsements/${V}`));
+    expect(router.state.location.search).toBe("?view=board");
+    expect(router.state.historyAction).toBe("REPLACE");
+    expect(await screen.findByRole("region", { name: "Endorsed / Final interview, 0" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Board" })).toHaveAttribute("aria-selected", "true");
+    expect(boardGets()).toEqual([`/admin/board?vacancyId=${V}`]);
+    expect(api.get.mock.calls.map(([p]) => p)).not.toContain("/admin/endorsements"); // the list is never loaded
+  });
+
+  it.each([
+    "/admin/endorsements?view=outcomes",
+    "/admin/endorsements?view=board",
+    `/admin/endorsements?vacancyId=${V}`,
+    "/admin/endorsements?view=nonsense",
+    "/admin/endorsements?companyId=c1&cityCode=0301402000&search=ana",
+    "/admin/endorsements?view=board&list=notApplied",
+  ])("item 81: %s → the plain list (replace), no board request", async (path) => {
+    const router = renderAt(path);
+    expect(await screen.findByRole("link", { name: "Endorsements for Cashier at Kabayan Mart" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/admin/endorsements");
+    expect(router.state.location.search).toBe("");
+    expect(router.state.historyAction).toBe("REPLACE");
+    expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+    expect(boardGets()).toEqual([]);
+  });
 });
 
 describe("Endorsement vacancy page (decision 39-3: Outcomes only)", () => {
@@ -91,8 +135,9 @@ describe("Endorsement vacancy page (decision 39-3: Outcomes only)", () => {
     expect(await screen.findByRole("heading", { name: "Cashier", level: 1 })).toBeInTheDocument();
     expect(screen.getByText("Kabayan Mart · 0 of 2 slots filled")).toBeInTheDocument();
     expect(screen.getByRole("region", { name: /^Endorsement sent / })).toBeInTheDocument();
-    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
-    expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+    // item 81: the only tabs are the List | Board switch (no Candidates · Outcomes · Post-hiring tabs)
+    expect(screen.getAllByRole("tablist").map((t) => t.getAttribute("aria-label"))).toEqual(["View"]);
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["List", "Board"]);
     expect(screen.queryByText(/Candidates|for endorsement$|Nobody to endorse yet/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Create endorsement/ })).not.toBeInTheDocument();
     expect(api.post).not.toHaveBeenCalled();
@@ -103,30 +148,37 @@ describe("Endorsement vacancy page (decision 39-3: Outcomes only)", () => {
     const empty = await screen.findByText("No endorsement yet");
     expect(empty.nextElementSibling).toBeNull();
     expect(screen.queryByText(/Create the endorsement from the Candidates tab/)).not.toBeInTheDocument();
-    expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["List", "Board"]); // item 81: the switch only
   });
 
-  it("decision 71: View on the board opens this vacancy on the Board view; Back returns to the Outcomes view", async () => {
+  it("item 81: the List | Board switch (List selected, no view in the address, no board request); Back opens the list", async () => {
     renderAt(`/admin/endorsements/${V}`);
     await screen.findByRole("heading", { name: "Cashier", level: 1 });
-    expect(screen.getByRole("link", { name: "View on the board" })).toHaveAttribute("href", `/admin/endorsements?view=board&vacancyId=${V}`);
-    expect(screen.getByRole("link", { name: "Endorsement Management" })).toHaveAttribute("href", "/admin/endorsements?view=outcomes");
+    const tabs = within(screen.getByRole("tablist", { name: "View" })).getAllByRole("tab");
+    expect(tabs.map((t) => t.textContent)).toEqual(["List", "Board"]);
+    expect(screen.getByRole("tab", { name: "List" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("link", { name: "View on the board" })).not.toBeInTheDocument(); // decision 71's link
+    expect(screen.getByRole("link", { name: "Endorsement Management" })).toHaveAttribute("href", "/admin/endorsements");
+    expect(boardGets()).toEqual([]);
   });
 
-  it("decision 71: Back opens the Outcomes list (not the board)", async () => {
+  it("decision 71: Back opens the list (not the board)", async () => {
     const user = userEvent.setup();
     renderAt(`/admin/endorsements/${V}`);
     await screen.findByRole("heading", { name: "Cashier", level: 1 });
     await user.click(screen.getByRole("link", { name: "Endorsement Management" }));
     expect(await screen.findByRole("link", { name: "Endorsements for Cashier at Kabayan Mart" })).toBeInTheDocument();
-    expect(api.get.mock.calls.map(([p]) => p).filter((p) => p.startsWith("/admin/board"))).toEqual([]);
+    expect(boardGets()).toEqual([]);
   });
 
-  it("decision 71: no board link on an archived vacancy (the board lists published vacancies only)", async () => {
+  it("item 81: an archived vacancy has no switch, and ?view=board shows the List (the board lists published vacancies only)", async () => {
     view.vacancy.status = "archived";
-    renderAt(`/admin/endorsements/${V}`);
+    view.endorsements = [{ endorsementId: "e1", sentAt: "2030-10-10T06:00:00.000Z", items: [item({ status: "hired", outcome: "hired" })] }];
+    renderAt(`/admin/endorsements/${V}?view=board`);
     await screen.findByRole("heading", { name: "Cashier", level: 1 });
-    expect(screen.queryByRole("link", { name: "View on the board" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: /^Endorsement sent / })).toBeInTheDocument();
+    expect(boardGets()).toEqual([]);
   });
 });
 

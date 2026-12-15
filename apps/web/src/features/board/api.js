@@ -9,17 +9,14 @@ export const boardKey = ["board"];
 export const BOARD_MOVE_KEYS = [boardKey, ["endorsements"], ["ranking"], ["vacancies"], ["screening"], ["interviews"]];
 
 /**
- * GET /api/admin/board?vacancyId&companyId&cityCode → { vacancy, vacancies, clients, cities, applicantCount, columns }.
- * Without vacancyId the API shows the newest open vacancy (of the client, when chosen).
+ * GET /api/admin/board?vacancyId → { vacancy, vacancies, clients, cities, applicantCount, columns }.
+ * Item 81: the board is the Board view of one vacancy's endorsement page, so the web always sends that vacancy (the
+ * API's companyId / cityCode filters and default vacancy are no longer used by the web).
  */
-export function useBoard({ vacancyId, companyId, cityCode }) {
-  const params = new URLSearchParams();
-  if (vacancyId) params.set("vacancyId", vacancyId);
-  if (companyId) params.set("companyId", companyId);
-  if (cityCode) params.set("cityCode", cityCode);
-  const query = params.toString();
+export function useBoard(vacancyId) {
   return useQuery({
-    queryKey: [...boardKey, { vacancyId, companyId, cityCode }],
-    queryFn: () => api.get(`/admin/board${query ? `?${query}` : ""}`),
+    queryKey: [...boardKey, { vacancyId }],
+    queryFn: () => api.get(`/admin/board?${new URLSearchParams({ vacancyId })}`),
+    enabled: Boolean(vacancyId),
   });
 }

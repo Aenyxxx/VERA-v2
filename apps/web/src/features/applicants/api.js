@@ -3,24 +3,21 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { api } from "@/lib/apiClient";
 
 /**
- * GET /api/admin/applicants?search=&notApplied=&page=&pageSize= → { data, meta: { page, pageSize, total } } (FR-ADM-02,
- * S18). Decision 74: the Applicant Management page is gone; the board uses this list for "Not applied to a job"
- * (`notApplied`) and the "Other jobs" search (`enabled` only from 2 characters). The server pages the list.
- * Item 80: User Management → Applicant accounts adds `account` ("active" | "inactive") and `hasApplication` (true = any
- * application, false = never applied); each is sent only when given, so the board's requests are unchanged.
+ * GET /api/admin/applicants?search=&account=&hasApplication=&page=&pageSize= → { data, meta: { page, pageSize, total } }
+ * (FR-ADM-02, S18). Item 80: User Management → Applicant accounts adds `account` ("active" | "inactive") and
+ * `hasApplication` (true = any application, false = never applied); each is sent only when given. The server pages the
+ * list. Item 81: the board's "Not applied to a job" (`notApplied`) and "Other jobs" (`enabled`) are gone.
  */
-export function useApplicants({ search, notApplied = false, account = "", hasApplication = null, page, pageSize, enabled = true }) {
+export function useApplicants({ search, account = "", hasApplication = null, page, pageSize }) {
   const query = new URLSearchParams({ search });
-  if (notApplied) query.set("notApplied", "true");
   if (account) query.set("account", account);
   if (hasApplication !== null) query.set("hasApplication", String(hasApplication));
   query.set("page", String(page));
   query.set("pageSize", String(pageSize));
   return useQuery({
-    queryKey: ["applicants", "list", { search, notApplied, account, hasApplication, page, pageSize }],
+    queryKey: ["applicants", "list", { search, account, hasApplication, page, pageSize }],
     queryFn: () => api.list(`/admin/applicants?${query}`),
     placeholderData: keepPreviousData, // keep the rows visible while the next page or search loads
-    enabled,
   });
 }
 
