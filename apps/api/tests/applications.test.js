@@ -595,7 +595,7 @@ describe("one ongoing application and the company block (BR-17..BR-19)", () => {
     const res = await post();
     expect(res.status).toBe(404);
     expect(res.body.error.message).toBe("This job is not available for your application.");
-    expect(JSON.stringify(res.body)).not.toMatch(/company|kabayan|claygo|failed|rejected/i);
+    expect(JSON.stringify(res.body)).not.toMatch(/company|kabayan|claygo|failed|rejected|logo/i);
     expect(matchResume).not.toHaveBeenCalled();
   });
 
@@ -686,8 +686,9 @@ describe("GET /api/applicant/applications", () => {
     const res = await request(app).get("/api/applicant/applications").set("Authorization", "Bearer t");
     expect(res.status).toBe(200);
     expect(res.body.data).toEqual([row]);
+    expect(JSON.stringify(res.body)).not.toMatch(/logo/i); // item 82
     const [{ sql, params }] = poolSql;
-    expect(sql).not.toMatch(/company|status_reason|matching/i);
+    expect(sql).not.toMatch(/company|status_reason|matching|logo/i);
     // nextDueAt = the earliest pending document request only
     expect(params).toEqual([USER_ID, "pending"]);
     expect(sql).toContain(

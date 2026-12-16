@@ -95,6 +95,7 @@ const { EMPLOYMENT_TYPES } = await import("@vera/shared"); // decision 63
 function expectNoCompanyData(sql) {
   expect(sql.slice(0, sql.indexOf(" from "))).not.toMatch(/company/i);
   expect(sql).not.toMatch(/public\.company\b|company_name|contact_/i);
+  expect(sql).not.toMatch(/logo/i); // item 82: the company logo is never read for an applicant
   expect(sql.replace(/(fv|re)\.company_id = v\.company_id/g, "")).not.toMatch(/company/i);
 }
 
@@ -338,11 +339,13 @@ describe("decision 63: faceted counts = the list total for that selection", () =
     expect(queries).toHaveLength(9); // item 79: + the recommended count and the applicant's skills read
     for (const { sql } of queries) expectNoCompanyData(sql);
     expect(JSON.stringify(res.body)).not.toMatch(COMPANY_KEY);
+    expect(JSON.stringify(res.body)).not.toMatch(/logo/i); // item 82
   });
 
   it("never exposes the company in the rows, the counts or any query", async () => {
     const res = await get(`/api/applicant/vacancies?provinceCode=${BULACAN}`);
     expect(JSON.stringify(res.body)).not.toMatch(COMPANY_KEY);
+    expect(JSON.stringify(res.body)).not.toMatch(/logo/i); // item 82
     for (const { sql } of queries) expectNoCompanyData(sql);
   });
 });
@@ -506,6 +509,7 @@ describe("item 79: recommended for you first (display and order only)", () => {
     expect(queries).toHaveLength(9);
     for (const { sql } of queries) expectNoCompanyData(sql);
     expect(JSON.stringify(res.body)).not.toMatch(COMPANY_KEY);
+    expect(JSON.stringify(res.body)).not.toMatch(/logo/i); // item 82
   });
 
   it("job detail: skillsYouHave = the vacancy's bank skills this applicant has, in the vacancy's order; no new parameter", async () => {
@@ -528,6 +532,7 @@ describe("GET /api/applicant/vacancies/:id", () => {
     expect(res.status).toBe(200);
     expect(res.body.data).toEqual(JOB);
     expect(Object.keys(res.body.data).filter((key) => COMPANY_KEY.test(key))).toEqual([]);
+    expect(JSON.stringify(res.body)).not.toMatch(/logo/i); // item 82
     for (const key of PROHIBITED) expect(res.body.data).not.toHaveProperty(key);
 
     const detail = queries.find((q) => q.sql.includes("where v.job_vacancy_id = $1"));

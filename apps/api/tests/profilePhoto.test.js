@@ -45,6 +45,18 @@ function jpeg(width, height) {
   return Buffer.concat([Buffer.from([0xff, 0xd8]), app0, sof, Buffer.alloc(100)]);
 }
 
+/** Item 82: a valid WebP header (VP8X, the given size). imageInfo reads it, but photos stay JPG / PNG only. */
+function webp(width, height) {
+  const b = Buffer.alloc(120);
+  b.write("RIFF", 0, "ascii");
+  b.writeUInt32LE(b.length - 8, 4);
+  b.write("WEBPVP8X", 8, "ascii");
+  b.writeUInt32LE(10, 16);
+  b.writeUIntLE(width - 1, 24, 3);
+  b.writeUIntLE(height - 1, 27, 3);
+  return b;
+}
+
 let role;
 let own; // the applicant row as findOwnPhoto / lockOwnPhoto return it (null = no profile)
 let staffRow; // findPhotoByApplicant
@@ -139,6 +151,8 @@ describe("PUT /api/applicant/profile/photo (decision 48)", () => {
     ["a GIF", Buffer.concat([Buffer.from("GIF89a"), Buffer.alloc(100)]), "a.gif", "image/gif", "Only JPG or PNG photos are accepted."],
     ["a PDF renamed .jpg", Buffer.concat([Buffer.from("%PDF-1.7\n"), Buffer.alloc(100)]), "a.jpg", "image/jpeg", "Only JPG or PNG photos are accepted."],
     ["a PNG sent as image/jpeg", png(500, 500), "a.jpg", "image/jpeg", "Only JPG or PNG photos are accepted."],
+    ["a WebP (item 82: logos only)", webp(500, 500), "a.webp", "image/webp", "Only JPG or PNG photos are accepted."],
+    ["a WebP renamed .jpg, sent as image/jpeg", webp(500, 500), "a.jpg", "image/jpeg", "Only JPG or PNG photos are accepted."],
     ["399 × 500 px", jpeg(399, 500), "a.jpg", "image/jpeg", "The photo must be at least 400 × 400 pixels."],
     ["500 × 399 px", png(500, 399), "a.png", "image/png", "The photo must be at least 400 × 400 pixels."],
     ["over 2 MB", Buffer.concat([jpeg(800, 800), Buffer.alloc(2 * 1024 * 1024)]), "a.jpg", "image/jpeg", "The photo is larger than 2 MB. Choose a smaller photo."],

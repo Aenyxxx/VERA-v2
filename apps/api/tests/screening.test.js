@@ -587,3 +587,17 @@ describe("decision 44: Resume uploaded, Last changed and the HR flags", () => {
     expect(sql).toMatch(/nr\.uploaded_at > a\.applied_at/);
   });
 });
+
+describe("item 82: the screening list carries companyId (the staff avatar shows the company logo)", () => {
+  it("selects v.company_id next to the company name; the GROUP BY is unchanged and no logo is read here", async () => {
+    const res = await hr("get", "/api/admin/screening");
+    expect(res.status).toBe(200);
+    const [sql] = pool.query.mock.calls.find(([s]) => s.includes('as "firstTimeShortlisted"'));
+    const flat = sql.replace(/\s+/g, " ");
+    expect(flat).toContain(
+      'select v.job_vacancy_id as "vacancyId", v.job_title as "jobTitle", v.company_id as "companyId", c.company_name as "companyName",',
+    );
+    expect(flat).toContain("group by v.job_vacancy_id, c.company_name order by");
+    expect(sql).not.toMatch(/logo/i);
+  });
+});

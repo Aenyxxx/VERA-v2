@@ -197,7 +197,7 @@ export default function VacancyDetail() {
       </Link>
       <div className="mb-6 flex flex-col gap-4 rounded-xl bg-card p-4 shadow-card ring-1 ring-border/80 sm:p-6 lg:flex-row lg:items-start lg:justify-between">
         <div className="flex min-w-0 items-start gap-4">
-          <CompanyAvatar name={v.companyName} className="size-14 rounded-xl text-body" />
+          <CompanyAvatar name={v.companyName} companyId={v.companyId} className="size-14 rounded-xl text-body" />
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-3">
               <h1 className="font-heading text-page-title font-extrabold tracking-tight wrap-anywhere">{v.jobTitle}</h1>

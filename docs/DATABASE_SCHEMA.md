@@ -19,7 +19,7 @@
 | Status columns use Postgres **enums** | `application_status` |
 | Age is **never stored**; it is computed from `birthdate` | `v_applicant_profile.age` |
 | Ranks are **never stored**; they are computed with window functions | see §6 |
-| Files live in Supabase Storage; tables store the **path** only | `resumes/<applicant_id>/<uuid>.pdf`; v2 decision 48: `photos/<applicant_id>/<uuid>.jpg` (private bucket `photos`, 2 MB, JPEG / PNG) |
+| Files live in Supabase Storage; tables store the **path** only | `resumes/<applicant_id>/<uuid>.pdf`; v2 decision 48: `photos/<applicant_id>/<uuid>.jpg` (private bucket `photos`, 2 MB, JPEG / PNG); v2 item 82: `logos/<company_id>/<uuid>.png` (private bucket `logos`, 1 MB, PNG / JPEG / WebP) |
 | Schema changes = **new migration file**. Never edit an applied migration | — |
 
 ---
@@ -95,6 +95,7 @@ erDiagram
 ```
 *`email_template` (v2, decision 55, migration #18) is keyed by `template_key` = `notification.notification_type`; it has no foreign key to `notification`.*
 *`applicant` gains two attributes in v2 (decision 48, `20261205005000`): `photo_path`, `photo_updated_at`; no new entity or relationship (the file is in the `photos` bucket).*
+*`company` gains one attribute in v2 (item 82, `20261206017000`): `logo_path`; no new entity or relationship (the file is in the `logos` bucket).*
 *`applicant` gains five more (decision 46, `20261205006000`): `province_code`, `city_code`, `barangay_code`, `barangay`, `zip_code`. The PSGC lists are reference JSON in the API (`apps/api/data/psgc/`), not tables, so no new entity.*
 *`google_calendar_connection` (v2, decision 53, `20261206013000`) is one row (`connection_id = 1`): the agency's Google account; `connected_by` → `user_account` (set null).*
 *`audit_log` (v2, decision 54, `20261206014000`) records who changed a shared setting (`actor_id` → `user_account`, set null); `entity_id` is text (an item id or a section code), with no foreign key.*
@@ -209,6 +210,7 @@ erDiagram
 
 **`company`** — client company (name, industry, description, website) + contact person (name, position, email, number). Name unique (case-insensitive).
 - *v2, decision 59 (`20261206016000`):* **`requires_client_approval boolean not null default false`**: the company's vacancies need its client's approval before they are published (HR's "Requires client approval" in the company drawer). Every existing company is `false`. Turning it off takes back every draft of the company that is pending or approved (one `withdrawn` event each, reason `flag_off`), in the same transaction.
+- *v2, item 82 (migration `20261206017000_v2_company_logo.sql`; owner yes Dec 16, 2026):* **`logo_path text null`**: the company logo in the private Storage bucket `logos` (1 MB; PNG, JPEG or WebP), `<company_id>/<uuid>.png|jpg|webp`, checked by `company_logo_path_format`; null = no logo, the initials avatar is shown. Every existing company has no logo. HR and the admin upload, replace and remove it in the company window; the API stores the new file first, then sets the path under the company row lock (removing the new file if that write fails), and removes the old file after COMMIT. The browser only ever gets 10-minute signed URLs, and only on staff routes and the company's own client route. **Rule 4: no applicant route, email, notification or printable page reads `logo_path`.** No `logo_updated_at`: `company.updated_at` (trigger `set_updated_at`) already moves when the path changes, and every signed URL is new.
 
 **`competency_section`** — the 3 Competency Profile sections: `section_code` A (Communication and Interpersonal Skills), B (Personal Effectiveness Skills and Traits), C (Job Specific Skills and Experience). *(migration 20261007000000, S9b)*
 
@@ -705,7 +707,7 @@ select trim(concat_ws(' ', p.first_name, p.middle_name, p.last_name, p.suffix)) 
 
 ## 7. Applying this schema to your existing Supabase project
 
-**v2 migrations: apply in filename order** (audit H1, Dec 5, 2026). Each one is written and approved by the owner. **Applied status: all 16 files are applied on the v2 project. Files 1–3: owner verified Dec 5, 2026. Files 4–16 (`20261205006000` … `20261206016000`, 13 files): applied and verified by the owner on Dec 8, 2026, in filename order; every verification result below matched its expected line (data counts 0).** The API code needs all 16. Order in the SQL Editor, each followed by its verification block below (the blocks are in the same order):
+**v2 migrations: apply in filename order** (audit H1, Dec 5, 2026). Each one is written and approved by the owner. **Applied status: all 17 files are applied on the v2 project (all 16 until Dec 16, 2026; file 17 since then). Files 1–3: owner verified Dec 5, 2026. Files 4–16 (`20261205006000` … `20261206016000`, 13 files): applied and verified by the owner on Dec 8, 2026, in filename order; every verification result below matched its expected line (data counts 0).** The API code needs all 16. *Item 82 (Dec 16, 2026) adds file 17 (`20261206017000_v2_company_logo.sql`), not yet applied; the item 82 API code needs it too.* *(Dec 16, 2026: file 17 applied and verified by the owner; its result matched the expected line.)* Order in the SQL Editor, each followed by its verification block below (the blocks are in the same order):
 
 | # | File | Decision | Needs first | Applied |
 |---|---|---|---|---|
@@ -725,6 +727,7 @@ select trim(concat_ws(' ', p.first_name, p.middle_name, p.last_name, p.suffix)) 
 | 14 | `20261206014000_v2_competency_profile.sql` (#20e rest, 54) | 54 | — | **yes** (Dec 8, 2026; written Dec 5, 2026; owner yes 2026-12-05) |
 | 15 | `20261206015000_v2_client_role.sql` (#17, renamed: V2 Q36) | 59 | — | **yes** (Dec 8, 2026; written Dec 6, 2026; owner yes 2026-12-06) |
 | 16 | `20261206016000_v2_client_accounts.sql` (#22, changed for the client screen) | 59 | 15 committed first (uses `'client'`) | **yes** (Dec 8, 2026; written Dec 6, 2026; owner yes 2026-12-06) |
+| 17 | `20261206017000_v2_company_logo.sql` (item 82, adviser revision 8 of 9) | item 82 | — | **yes** (Dec 16, 2026; owner verified; written Dec 16, 2026; owner yes Dec 16, 2026) |
 
 **Before file 4 (done, owner, Dec 8, 2026):** v1 moved to its own Supabase project "Vera-v1"; the former shared project, where files 1–3 were already applied, now belongs to v2 only.
 
@@ -1256,6 +1259,22 @@ select (select string_agg(enumlabel, ',' order by enumsortorder) from pg_enum e 
 - **Expected:** `not_sent,pending,approved,changes_requested · 2 · 2 · 0 · 4 · 1 · 4 · 3 · 0 · 0 · 0`.
 - **After a client account is created** (User Management → Client accounts): one `company_user` row, and `select count(*) from public.company_user cu join public.user_account u using (user_account_id) where u.role <> 'client'` returns `0`.
 - **After Send for approval:** the vacancy is `pending` with `client_approval_requested_at` set, and one `vacancy_approval_event` row `sent`.
+
+**Verifying `20261206017000_v2_company_logo.sql`** (v2, item 82; approved by the owner on Dec 16, 2026).
+- Run it in the SQL Editor **before** starting the API code of item 82 (the company window, the company avatars and the client header read `company.logo_path` and use the `logos` bucket).
+- Then run:
+```sql
+select (select count(*) from information_schema.columns
+         where table_schema = 'public' and table_name = 'company' and column_name = 'logo_path') as logo_col,     -- 1
+       (select count(*) from pg_constraint where conname = 'company_logo_path_format')             as logo_check,   -- 1
+       (select public::text || '/' || file_size_limit || '/' || array_to_string(allowed_mime_types, ',')
+          from storage.buckets where id = 'logos')                                                  as logos_bucket, -- false/1048576/image/png,image/jpeg,image/webp
+       (select count(*) from public.company where logo_path is not null)                            as with_logo;    -- 0
+```
+- **Expected:** `1 · 1 · false/1048576/image/png,image/jpeg,image/webp · 0`.
+- **After one upload** in the company window: `with_logo` is `1` and Storage shows one file under `logos/<company_id>/`; after a replace still one file; after Remove logo, `0` and no file.
+- **Result (owner, Dec 16, 2026, v2 project):** `logo_col 1 · logo_check 1 · logos_bucket false/1048576/image/png,image/jpeg,image/webp · with_logo 0`, matching the expected line.
+- **Final-test reset** (`supabase/scripts/reset-all-for-final-test.sql`, item 82): empty the `logos` bucket in the dashboard with the other four first; the script refuses to run while any file is left in the five buckets.
 
 **Checking the document types (decision 29; no migration, read-only)** — run once before the final test:
 ```sql

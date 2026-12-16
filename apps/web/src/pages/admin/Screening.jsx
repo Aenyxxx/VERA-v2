@@ -65,7 +65,7 @@ export default function Screening() {
                 aria-label={`Screen ${v.jobTitle} at ${v.companyName}`}
               >
                 <div className="flex min-w-0 basis-full items-center gap-3 md:min-w-56 md:basis-0 md:flex-1">
-                  <CompanyAvatar name={v.companyName} />
+                  <CompanyAvatar name={v.companyName} companyId={v.companyId} />
                   <div className="min-w-0">
                     <p className="truncate font-heading text-card-title font-bold text-heading transition-colors group-hover:text-primary">
                       {v.jobTitle}

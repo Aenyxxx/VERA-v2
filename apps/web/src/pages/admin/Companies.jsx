@@ -44,7 +44,7 @@ export default function Companies() {
       accessorFn: (row) => row.companyName,
       cell: ({ row }) => (
         <div className="flex items-center gap-3">
-          <CompanyAvatar name={row.original.companyName} />
+          <CompanyAvatar name={row.original.companyName} companyId={row.original.companyId} />
           <div className="min-w-0">
             <p className="font-semibold text-heading">{row.original.companyName}</p>
             <p className="text-body-sm text-muted-foreground">{row.original.industry}</p>

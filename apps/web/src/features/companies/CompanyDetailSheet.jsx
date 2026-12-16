@@ -30,6 +30,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 
 import { useCompany, useSetClientApproval } from "./api";
 import { CompanyAvatar } from "./CompanyAvatar";
+import { CompanyLogoCard } from "./CompanyLogoCard";
 
 // FR-COMP-03 counts (definitions in PRD FR-COMP-03). Icons are decorative (design 05). Decision 40-1: no Awaiting
 // client tile (the API still sends awaitingClient).
@@ -199,6 +200,8 @@ function Details({ company, onEdit }) {
         </Row>
       </InfoCard>
 
+      <CompanyLogoCard company={company} />
+
       <ClientApprovalCard company={company} />
 
       <Button variant="secondary" onClick={() => onEdit(company)} className="self-start">
@@ -221,7 +224,9 @@ export function CompanyDetailSheet({ companyId, onClose, onEdit }) {
       header={
         <SheetHeader className="border-b border-border/70 bg-card px-4 py-4 pr-14 sm:px-6">
           <div className="flex items-center gap-3">
-            {company.data && <CompanyAvatar name={company.data.companyName} className="size-12 text-body" />}
+            {company.data && (
+              <CompanyAvatar name={company.data.companyName} companyId={company.data.companyId} className="size-12 text-body" />
+            )}
             <SheetTitle className="min-w-0 text-section-title font-bold wrap-anywhere text-heading">
               {company.data?.companyName ?? "Company details"}
             </SheetTitle>

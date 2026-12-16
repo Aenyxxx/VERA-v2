@@ -21,10 +21,13 @@ const NEW_UPLOAD = `(
     or exists (select 1 from public.document_request r where r.fulfilled_document_id = d.supporting_document_id)
   ))`;
 
-/** Vacancies HR screens (open, closed at the cap, endorsing) with shortlist counts per group. */
+/**
+ * Vacancies HR screens (open, closed at the cap, endorsing) with shortlist counts per group. Item 82: companyId lets
+ * the staff avatar show the company logo (grouped by the vacancy's key, so no GROUP BY change).
+ */
 export async function listScreeningVacancies({ statuses, shortlisted, waiting, rejected }, db = pool) {
   const { rows } = await db.query(
-    `select v.job_vacancy_id as "vacancyId", v.job_title as "jobTitle", c.company_name as "companyName",
+    `select v.job_vacancy_id as "vacancyId", v.job_title as "jobTitle", v.company_id as "companyId", c.company_name as "companyName",
             v.status, v.slots_needed as "slotsNeeded", v.shortlist_per_group as "quota",
             count(a.*) filter (where a.status = $2 and a.applicant_type = 'first_time')::int as "firstTimeShortlisted",
             count(a.*) filter (where a.status = $2 and a.applicant_type = 'experienced')::int as "experiencedShortlisted",

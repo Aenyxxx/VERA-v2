@@ -15,7 +15,7 @@ export function VacancyCard({ vacancy }) {
       className="group/card flex flex-col gap-4 rounded-xl bg-card p-4 shadow-card ring-1 ring-border/80 outline-none transition-[box-shadow,transform] duration-150 ease-out hover:-translate-y-0.5 hover:shadow-raised focus-visible:ring-3 focus-visible:ring-ring/40 sm:p-5"
     >
       <div className="flex items-start gap-3">
-        <CompanyAvatar name={vacancy.companyName} className="size-11" />
+        <CompanyAvatar name={vacancy.companyName} companyId={vacancy.companyId} className="size-11" />
         <div className="min-w-0 flex-1">
           <p className="truncate text-body-sm font-semibold text-heading">{vacancy.companyName}</p>
           <h2 className="truncate font-heading text-card-title font-bold text-primary">{vacancy.jobTitle}</h2>

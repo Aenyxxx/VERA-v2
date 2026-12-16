@@ -8,7 +8,7 @@
 --     unchanged), their auth identities / sessions, and their user_account rows (and their consent_record rows, if any);
 --   - the Competency Profile (competency, competency_section with its default section weights), system_setting,
 --     email_template, and google_calendar_connection (the agency Google Calendar stays connected);
---   - the storage bucket definitions (resumes, documents, endorsements, photos);
+--   - the storage bucket definitions (resumes, documents, endorsements, photos, logos);
 --   - the schema itself (tables, enums, functions, triggers, views, RLS).
 -- DELETED: every other row in the public schema and every other account (all applicants, all client accounts, every
 -- other HR / admin account) with its auth.users row (auth.identities, sessions and refresh tokens cascade).
@@ -46,13 +46,14 @@
 -- Usage:
 --   0. Stop pnpm dev on EVERY machine (laptop and PC), so no API or email worker writes during the reset.
 --      Restart it only after step 5 passes.
---   1. Storage FIRST, in the Supabase dashboard (SQL does not delete files): empty these four buckets
+--   1. Storage FIRST, in the Supabase dashboard (SQL does not delete files): empty these five buckets
 --      (select all -> Delete; do NOT delete the buckets themselves):
 --        Storage -> resumes      (incl. the drafts/ folder)
 --        Storage -> documents
 --        Storage -> photos
+--        Storage -> logos        (item 82: company logos; the company rows are deleted below)
 --        Storage -> endorsements (normally already empty: packets are never stored)
---      The script refuses to run while any file is left in these four buckets.
+--      The script refuses to run while any file is left in these five buckets.
 --   2. Type the confirmation phrase into v_confirm below (exactly: RESET EVERYTHING EXCEPT ADMIN AND HR).
 --   3. Run the whole file. One transaction: if a guard or the final check fails, NOTHING is changed.
 --   4. The SQL Editor hides NOTICE output, so the script ends with ONE result: rows deleted / cleared per table,
@@ -85,7 +86,7 @@
 --   union all select 'audit_log', count(*) from public.audit_log
 --   union all select 'company_user', count(*) from public.company_user
 --   union all select 'unmapped_skill_term', count(*) from public.unmapped_skill_term;
---   -- buckets kept, no files left (4 rows, files = 0)
+--   -- buckets kept, no files left (5 rows, files = 0)
 --   select b.id, count(o.id) as files
 --     from storage.buckets b left join storage.objects o on o.bucket_id = b.id group by b.id order by 1;
 -- =============================================================================
@@ -95,7 +96,7 @@ do $$
 declare
   v_confirm constant text := '';   -- <-- type: RESET EVERYTHING EXCEPT ADMIN AND HR
   c_phrase  constant text := 'RESET EVERYTHING EXCEPT ADMIN AND HR';
-  c_buckets constant text[] := array['resumes', 'documents', 'photos', 'endorsements'];
+  c_buckets constant text[] := array['resumes', 'documents', 'photos', 'logos', 'endorsements'];
   v_admin   uuid;
   v_hr      uuid;
   v_role    public.user_role;
@@ -160,7 +161,7 @@ begin
 
   select count(*) into v_count from storage.objects where bucket_id = any (c_buckets);
   if v_count > 0 then
-    raise exception 'Empty the resumes, documents, photos and endorsements buckets in the dashboard first (% files left). Nothing changed.', v_count;
+    raise exception 'Empty the resumes, documents, photos, logos and endorsements buckets in the dashboard first (% files left). Nothing changed.', v_count;
   end if;
 
   select user_account_id, role into v_admin, v_role

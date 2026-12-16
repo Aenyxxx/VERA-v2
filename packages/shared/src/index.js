@@ -9,6 +9,7 @@ export * from "./scoring.js";
 export * from "./dashboard.js";
 export * from "./legal.js";
 export * from "./photos.js";
+export * from "./logos.js";
 export * from "./skills.js";
 export * from "./reapply.js";
 export * from "./employment.js";

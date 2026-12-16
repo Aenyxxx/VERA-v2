@@ -794,3 +794,24 @@ describe("decision 53: the Google cleanup runs last (outcome / fill)", () => {
     expect(fetchMock.mock.invocationCallOrder[0]).toBeGreaterThan(deleteEvents.mock.invocationCallOrder[0]);
   });
 });
+
+describe("item 82: the endorsement list and vacancy view carry companyId (the staff avatar shows the company logo)", () => {
+  const SELECT = 'select v.job_vacancy_id as "vacancyId", v.job_title as "jobTitle", v.company_id as "companyId", c.company_name as "companyName", v.status,';
+
+  it("list: v.company_id next to the company name; the GROUP BY is unchanged and no logo is read here", async () => {
+    expect((await call("get", "/api/admin/endorsements")).status).toBe(200);
+    const [sql] = pool.query.mock.calls.find(([s]) => s.includes('as "endorsed"') && s.includes("group by v.job_vacancy_id"));
+    const flat = sql.replace(/\s+/g, " ");
+    expect(flat).toContain(SELECT);
+    expect(flat).toContain("group by v.job_vacancy_id, c.company_name having");
+    expect(sql).not.toMatch(/logo/i);
+  });
+
+  it("vacancy view: v.company_id next to the company name; no logo is read here", async () => {
+    addApp(1, "for_endorsement", { final: 70 });
+    expect((await call("get", `/api/admin/endorsements/${VACANCY_ID}`)).status).toBe(200);
+    const [sql] = pool.query.mock.calls.find(([s]) => s.includes('as "hiredCount"'));
+    expect(sql.replace(/\s+/g, " ")).toContain(SELECT);
+    expect(sql).not.toMatch(/logo/i);
+  });
+});

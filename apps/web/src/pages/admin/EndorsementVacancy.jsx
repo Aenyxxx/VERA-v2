@@ -71,7 +71,7 @@ export default function EndorsementVacancy() {
       {back}
       {/* design 22's header card: company initials tile, job title, status, and the slots line */}
       <div className="mb-6 flex items-start gap-4 rounded-xl bg-card p-4 shadow-card ring-1 ring-border/80 sm:p-6">
-        <CompanyAvatar name={vacancy.companyName} className="size-12 text-body sm:size-14" />
+        <CompanyAvatar name={vacancy.companyName} companyId={vacancy.companyId} className="size-12 text-body sm:size-14" />
         <div className="flex min-w-0 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <h1 className="font-heading text-page-title font-extrabold tracking-tight break-words">{vacancy.jobTitle}</h1>

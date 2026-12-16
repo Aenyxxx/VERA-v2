@@ -36,13 +36,13 @@ function PhotoActions() {
   );
 }
 
-function renderHeader(me, { withActions = false } = {}) {
+function renderHeader(me, { withActions = false, avatarUrl } = {}) {
   useMe.mockReturnValue({ data: me });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>
-        <Header items={[]} onMenuClick={() => {}} />
+        <Header items={[]} onMenuClick={() => {}} avatarUrl={avatarUrl} />
         {withActions && <PhotoActions />}
       </MemoryRouter>
     </QueryClientProvider>,
@@ -200,6 +200,32 @@ describe("item 75: the header avatar shows the applicant's own photo and follows
     expect(await screen.findByText(initials)).toBeInTheDocument();
     await waitFor(() => expect(api.list).toHaveBeenCalled()); // the header's other query has run
     expect(api.get).not.toHaveBeenCalled();
+    expect(headerPhoto()).toBeNull();
+  });
+});
+
+describe("item 82: avatarUrl (given only by the client layout) is shown in the avatar", () => {
+  const CLIENT = { userId: "c1", role: "client", email: "ana@kabayan.test", fullName: "Ana Santos", company: { companyId: "co-1", companyName: "Kabayan Mart" } };
+  const LOGO = "https://storage.test/logos/co-1/a.png?token=t";
+
+  it("a picture: shown in the avatar; the header itself requests nothing for it", async () => {
+    renderHeader(CLIENT, { avatarUrl: LOGO });
+    expect(headerPhoto()).toHaveAttribute("src", LOGO);
+    expect(screen.queryByText("KM")).not.toBeInTheDocument();
+    await waitFor(() => expect(api.list).toHaveBeenCalled());
+    expect(api.get).not.toHaveBeenCalled();
+  });
+
+  it("null: the initials", () => {
+    renderHeader(CLIENT, { avatarUrl: null });
+    expect(headerPhoto()).toBeNull();
+    expect(screen.getByText("KM")).toBeInTheDocument();
+  });
+
+  it("a picture that fails to load: the initials", async () => {
+    renderHeader(CLIENT, { avatarUrl: LOGO });
+    fireEvent.error(headerPhoto());
+    expect(await screen.findByText("KM")).toBeInTheDocument();
     expect(headerPhoto()).toBeNull();
   });
 });

@@ -132,5 +132,6 @@ describe("GET /api/me for a client (decision 59)", () => {
     const res = await getMe();
     expect(res.status).toBe(200);
     expect(res.body.data.company).toBeNull();
+    expect(JSON.stringify(res.body)).not.toMatch(/logo/i); // item 82: /me never carries a logo
   });
 });

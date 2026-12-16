@@ -1,4 +1,4 @@
-import { PHOTO_ERRORS, PROFILE_PHOTO } from "@vera/shared";
+import { COMPANY_LOGO, LOGO_ERRORS, PHOTO_ERRORS, PROFILE_PHOTO } from "@vera/shared";
 import multer from "multer";
 
 import { RESUME_TYPE_MESSAGE, resumeTypeOf } from "../lib/fileTypes.js";
@@ -82,6 +82,38 @@ export function uploadImage(field) {
       }
       if (info.width < PROFILE_PHOTO.MIN_PIXELS || info.height < PROFILE_PHOTO.MIN_PIXELS) {
         throw validationError(PHOTO_ERRORS.SMALL);
+      }
+      req.image = info;
+      next();
+    },
+  ];
+}
+
+/**
+ * Item 82: one company logo in field `field`, in memory, ≤ 1 MB, PNG / JPG / WebP, at least 64 × 64 px. The type comes
+ * from the file's bytes only (lib/imageInfo.js): the file name and the browser's mimetype are ignored, so an SVG, an
+ * HTML page or any other file renamed .png is refused. Sets req.image = { mime, ext, width, height }.
+ */
+export function uploadLogo(field) {
+  const single = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: COMPANY_LOGO.MAX_BYTES, files: 1 },
+  }).single(field);
+
+  return [
+    (req, res, next) =>
+      single(req, res, (err) => {
+        if (err instanceof multer.MulterError) {
+          return next(validationError(err.code === "LIMIT_FILE_SIZE" ? LOGO_ERRORS.SIZE : LOGO_ERRORS.MISSING));
+        }
+        return next(err);
+      }),
+    (req, res, next) => {
+      if (!req.file) throw validationError(LOGO_ERRORS.MISSING);
+      const info = imageInfo(req.file.buffer);
+      if (!info || !COMPANY_LOGO.TYPES[info.mime]) throw validationError(LOGO_ERRORS.TYPE);
+      if (info.width < COMPANY_LOGO.MIN_PIXELS || info.height < COMPANY_LOGO.MIN_PIXELS) {
+        throw validationError(LOGO_ERRORS.SMALL);
       }
       req.image = info;
       next();

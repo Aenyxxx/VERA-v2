@@ -76,6 +76,7 @@ describe("the matrix is built from the mounted routers", () => {
     expect(under("/api/admin/").length).toBeGreaterThan(120);
     expect(under("/api/applicant/").length).toBeGreaterThan(25);
     expect(under("/api/client/").map(label).sort()).toEqual([
+      "GET /api/client/company/logo/", // item 82: the client's own company logo
       "GET /api/client/vacancies/",
       "GET /api/client/vacancies/:id",
       "POST /api/client/vacancies/:id/approve",
@@ -84,6 +85,15 @@ describe("the matrix is built from the mounted routers", () => {
     expect(all.map(label)).toContain("POST /api/admin/client-accounts/");
     expect(all.map(label)).toContain("POST /api/admin/vacancies/:id/send-for-approval");
     expect(all.map(label)).toContain("PATCH /api/admin/companies/:id/client-approval");
+    // item 82: the staff logo routes are in the matrix (client → 403 below) and none is under /api/applicant/
+    expect(all.map(label)).toEqual(
+      expect.arrayContaining([
+        "GET /api/admin/companies/logos",
+        "PUT /api/admin/companies/:id/logo",
+        "DELETE /api/admin/companies/:id/logo",
+      ]),
+    );
+    expect(under("/api/applicant/").filter((r) => /logo/i.test(r.path))).toEqual([]);
   });
 });
 

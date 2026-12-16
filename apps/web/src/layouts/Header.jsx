@@ -29,8 +29,10 @@ import { pageContextFor } from "./navigation";
  * Item 75: an applicant with a confirmed profile sees their own photo in the avatar (decision 48; only applicants have a
  * photo). It reads the same cache as My Profile, which upload and remove write, so it changes at once without a
  * reload; a link that fails to load shows the initials. Staff, clients and an applicant in Setup keep the initials.
+ * Item 82: `avatarUrl` (given only by the client layout: its own company's picture) is shown in the avatar instead;
+ * null or a link that fails to load keeps the initials.
  */
-export function Header({ items, onMenuClick }) {
+export function Header({ items, onMenuClick, avatarUrl = null }) {
   const { pathname } = useLocation();
   const { data: me } = useMe();
   const [confirmingLogout, setConfirmingLogout] = useState(false);
@@ -75,7 +77,7 @@ export function Header({ items, onMenuClick }) {
               <PhotoDisc
                 as="span"
                 name={name}
-                photoUrl={ownPhoto.data?.url}
+                photoUrl={avatarUrl ?? ownPhoto.data?.url}
                 className="flex size-full items-center justify-center rounded-full bg-nav text-label-sm font-semibold text-white"
               />
             </Avatar>

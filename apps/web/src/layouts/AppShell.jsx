@@ -15,8 +15,9 @@ import { Sidebar } from "./Sidebar";
  * (`bottomItems`) is fixed to the screen, and the content column gets the bar's height as bottom padding.
  * Item 75: `settingsItem` (staff only) is the gear beside Log out in the sidebar and the phone drawer; the header still
  * names its page.
+ * Item 82: `avatarUrl` (the client layout only) is a picture for the header avatar; every other layout leaves it null.
  */
-export function AppShell({ items, bottomItems = [], navDisabled = false, settingsItem = null }) {
+export function AppShell({ items, bottomItems = [], navDisabled = false, settingsItem = null, avatarUrl = null }) {
   const [navOpen, setNavOpen] = useState(false);
 
   return (
@@ -38,7 +39,7 @@ export function AppShell({ items, bottomItems = [], navDisabled = false, setting
           bottomItems.length > 0 && "pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0",
         )}
       >
-        <Header items={settingsItem ? [...items, settingsItem] : items} onMenuClick={() => setNavOpen(true)} />
+        <Header items={settingsItem ? [...items, settingsItem] : items} onMenuClick={() => setNavOpen(true)} avatarUrl={avatarUrl} />
         <main className="w-full flex-1 p-4 md:p-6">
           <Outlet />
         </main>

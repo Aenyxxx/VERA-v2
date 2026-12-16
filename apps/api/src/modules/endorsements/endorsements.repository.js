@@ -22,10 +22,11 @@ const LEFT_OUTCOMES = [A.NOT_HIRED, A.TRAINING_FAILED, A.ARCHIVED];
 /**
  * Vacancies that have reached endorsement: someone with the client or hired, or the vacancy endorsing/filled.
  * "endorsed" counts everyone with the client (endorsed, final interview, the client stages; Phase 2, decision 37C).
+ * Item 82: companyId lets the staff avatar show the company logo (grouped by the vacancy's key: no GROUP BY change).
  */
 export async function listEndorsementVacancies(db = pool) {
   const { rows } = await db.query(
-    `select v.job_vacancy_id as "vacancyId", v.job_title as "jobTitle", c.company_name as "companyName", v.status,
+    `select v.job_vacancy_id as "vacancyId", v.job_title as "jobTitle", v.company_id as "companyId", c.company_name as "companyName", v.status,
             v.slots_needed as "slotsNeeded", v.endorsement_count as "endorsementCount",
             count(*) filter (where a.status = any($1::public.application_status[]))::int as "endorsed",
             count(*) filter (where a.status = $2::public.application_status)::int as "hired"
@@ -41,10 +42,10 @@ export async function listEndorsementVacancies(db = pool) {
   return rows;
 }
 
-/** One vacancy for Endorsement Management (and the hired count that decides "filled"). */
+/** One vacancy for Endorsement Management (and the hired count that decides "filled"); companyId for the logo (item 82). */
 export async function findEndorsementVacancy(vacancyId, db = pool) {
   const { rows } = await db.query(
-    `select v.job_vacancy_id as "vacancyId", v.job_title as "jobTitle", c.company_name as "companyName", v.status,
+    `select v.job_vacancy_id as "vacancyId", v.job_title as "jobTitle", v.company_id as "companyId", c.company_name as "companyName", v.status,
             v.slots_needed as "slotsNeeded", v.endorsement_count as "endorsementCount",
             (select count(*)::int from public.application a
               where a.job_vacancy_id = v.job_vacancy_id and a.status = $2::public.application_status) as "hiredCount",
