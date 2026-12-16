@@ -1,0 +1,343 @@
+{
+  "F1": {
+    "rawText": "JUAN MIGUEL P. DELA CRUZ JR.\nBlk 12 Lot 7, Brgy. San Isidro, Angeles City, Pampanga 2009\n+63 917 555 0123 | juan.delacruz@example.com\nCAREER OBJECTIVE\nTo work as a cashier in a busy store.\nWORK EXPERIENCE\nCashier - Kabayan Mart\nMarch 2021 - June 2024\n- Processed cash and cashless payments and issued receipts\n- Balanced the cash drawer at the end of each shift\nEDUCATION\nHoly Angel University\nBachelor of Science in Accountancy\nSKILLS\nCash handling, POS system, Customer service\nPERSONAL INFORMATION\nDate of Birth: January 5, 1998\nGender: Male\nHeight: 5'7\"\n",
+    "sections": {
+      "education": "Holy Angel University\nBachelor of Science in Accountancy",
+      "experience": "Cashier - Kabayan Mart\nMarch 2021 - June 2024\n- Processed cash and cashless payments and issued receipts\n- Balanced the cash drawer at the end of each shift",
+      "header": "JUAN MIGUEL P. DELA CRUZ JR.\nBlk 12 Lot 7, Brgy. San Isidro, Angeles City, Pampanga 2009\n+63 917 555 0123 | juan.delacruz@example.com",
+      "personal": "Date of Birth: January 5, 1998\nGender: Male\nHeight: 5'7\"",
+      "skills": "Cash handling, POS system, Customer service",
+      "summary": "To work as a cashier in a busy store."
+    },
+    "standardizedText": "JUAN MIGUEL P. DELA CRUZ JR.\nBlk 12 Lot 7, Brgy. San Isidro, Angeles City, Pampanga 2009\n+63 917 555 0123 | juan.delacruz@example.com\nCAREER OBJECTIVE\nTo work as a cashier in a busy store.\nWORK EXPERIENCE\nCashier - Kabayan Mart\nMarch 2021 - June 2024\n- Processed cash and cashless payments and issued receipts\n- Balanced the cash drawer at the end of each shift\nEDUCATION\nHoly Angel University\nBachelor of Science in Accountancy\nSKILLS\nCash handling, POS system, Customer service\nPERSONAL INFORMATION\nDate of Birth: January 5, 1998\nGender: Male\nHeight: 5'7\"",
+    "warnings": [],
+    "workHistory": [
+      {
+        "duties": "Processed cash and cashless payments and issued receipts\nBalanced the cash drawer at the end of each shift",
+        "employer": "Kabayan Mart",
+        "end": "2024-06",
+        "start": "2021-03",
+        "title": "Cashier"
+      }
+    ],
+    "yearsExperience": 3.3
+  },
+  "F2": {
+    "rawText": "RESUME\nPERSONAL INFORMATION\nLast Name\nReyes\nFirst Name\nAna Marie\nMiddle Name\nLopez\nDate of Birth\n05/01/1998\nSex\nFemale\nHeight\n160 cm\nPresent Address\n45 Mabini St., Brgy. Poblacion, Malolos City, Bulacan 3000\nMobile No.\n0918-765-4321\nEmail\nana.reyes@example.com\nWORK EXPERIENCE\nStore Crew - ClayGo\nJune 2022 - May 2025\n- Stocked and arranged items on shelves\n- Assisted customers during busy hours\nEDUCATION\nBulacan State University\nBachelor of Science in Business Administration\nSKILLS\nStock counting, Customer service, Inventory",
+    "sections": {
+      "education": "Bulacan State University\nBachelor of Science in Business Administration",
+      "experience": "Store Crew - ClayGo\nJune 2022 - May 2025\n- Stocked and arranged items on shelves\n- Assisted customers during busy hours",
+      "header": "RESUME",
+      "personal": "Last Name\nReyes\nFirst Name\nAna Marie\nMiddle Name\nLopez\nDate of Birth\n05/01/1998\nSex\nFemale\nHeight\n160 cm\nPresent Address\n45 Mabini St., Brgy. Poblacion, Malolos City, Bulacan 3000\nMobile No.\n0918-765-4321\nEmail\nana.reyes@example.com",
+      "skills": "Stock counting, Customer service, Inventory"
+    },
+    "standardizedText": "RESUME\nPERSONAL INFORMATION\nLast Name\nReyes\nFirst Name\nAna Marie\nMiddle Name\nLopez\nDate of Birth\n05/01/1998\nSex\nFemale\nHeight\n160 cm\nPresent Address\n45 Mabini St., Brgy. Poblacion, Malolos City, Bulacan 3000\nMobile No.\n0918-765-4321\nEmail\nana.reyes@example.com\nWORK EXPERIENCE\nStore Crew - ClayGo\nJune 2022 - May 2025\n- Stocked and arranged items on shelves\n- Assisted customers during busy hours\nEDUCATION\nBulacan State University\nBachelor of Science in Business Administration\nSKILLS\nStock counting, Customer service, Inventory",
+    "warnings": [],
+    "workHistory": [
+      {
+        "duties": "Stocked and arranged items on shelves\nAssisted customers during busy hours",
+        "employer": "ClayGo",
+        "end": "2025-05",
+        "start": "2022-06",
+        "title": "Store Crew"
+      }
+    ],
+    "yearsExperience": 3.0
+  },
+  "F3": {
+    "rawText": "MA. CRISTINA R. VILLANUEVA\nPurok 3, Barangay Malabanias, Angeles City, Pampanga\nMobile: 0927 123 4567\nEmail: cristina v@example.com\nBirthday: 5 Jan 1998\nGender: Female\nWORK EXPERIENCE\nCashier - Puregold\nJanuary 2020 - December 2023\n- Handled cash and card payments\n- Assisted customers at the checkout\nEDUCATION\nSenior High School - ABM Strand\nSKILLS\nCash handling, Customer service, POS system",
+    "sections": {
+      "education": "Senior High School - ABM Strand",
+      "experience": "Cashier - Puregold\nJanuary 2020 - December 2023\n- Handled cash and card payments\n- Assisted customers at the checkout",
+      "header": "MA. CRISTINA R. VILLANUEVA\nPurok 3, Barangay Malabanias, Angeles City, Pampanga\nMobile: 0927 123 4567\nEmail: cristina v@example.com\nBirthday: 5 Jan 1998\nGender: Female",
+      "skills": "Cash handling, Customer service, POS system"
+    },
+    "standardizedText": "MA. CRISTINA R. VILLANUEVA\nPurok 3, Barangay Malabanias, Angeles City, Pampanga\nMobile: 0927 123 4567\nEmail: cristina v@example.com\nBirthday: 5 Jan 1998\nGender: Female\nWORK EXPERIENCE\nCashier - Puregold\nJanuary 2020 - December 2023\n- Handled cash and card payments\n- Assisted customers at the checkout\nEDUCATION\nSenior High School - ABM Strand\nSKILLS\nCash handling, Customer service, POS system",
+    "warnings": [],
+    "workHistory": [
+      {
+        "duties": "Handled cash and card payments\nAssisted customers at the checkout",
+        "employer": "Puregold",
+        "end": "2023-12",
+        "start": "2020-01",
+        "title": "Cashier"
+      }
+    ],
+    "yearsExperience": 4.0
+  },
+  "F4": {
+    "rawText": "RAMON\nDE GUZMAN III\nCONTACT\nTel: (02) 8123-4567\nMobile: +63-918-222-3344\nramon.dg@example.com\nAddress:\n21 Kalayaan Ave., Brgy. Pinyahan,\nQuezon City, Metro Manila 1100\nPERSONAL DETAILS\nBirthdate: March 12, 1995\nSex: M\nHeight: 5'9''\nSKILLS\nStock counting\nInventory\nCustomer service\nWORK EXPERIENCE\nStore Crew - ClayGo\nJune 2021 - May 2024\n- Arranged items on shelves\n- Counted stock every week\nSales Clerk - Metro Hypermarket\nJanuary 2018 - April 2021\n- Assisted customers on the sales floor\nEDUCATION\nSenior High School - TVL Strand\n",
+    "sections": {
+      "education": "Senior High School - TVL Strand",
+      "experience": "Store Crew - ClayGo\nJune 2021 - May 2024\n- Arranged items on shelves\n- Counted stock every week\nSales Clerk - Metro Hypermarket\nJanuary 2018 - April 2021\n- Assisted customers on the sales floor",
+      "header": "RAMON\nDE GUZMAN III\nCONTACT\nTel: (02) 8123-4567\nMobile: +63-918-222-3344\nramon.dg@example.com\nAddress:\n21 Kalayaan Ave., Brgy. Pinyahan,\nQuezon City, Metro Manila 1100",
+      "personal": "Birthdate: March 12, 1995\nSex: M\nHeight: 5'9''",
+      "skills": "Stock counting\nInventory\nCustomer service"
+    },
+    "standardizedText": "RAMON\nDE GUZMAN III\nCONTACT\nTel: (02) 8123-4567\nMobile: +63-918-222-3344\nramon.dg@example.com\nAddress:\n21 Kalayaan Ave., Brgy. Pinyahan,\nQuezon City, Metro Manila 1100\nPERSONAL DETAILS\nBirthdate: March 12, 1995\nSex: M\nHeight: 5'9''\nSKILLS\nStock counting\nInventory\nCustomer service\nWORK EXPERIENCE\nStore Crew - ClayGo\nJune 2021 - May 2024\n- Arranged items on shelves\n- Counted stock every week\nSales Clerk - Metro Hypermarket\nJanuary 2018 - April 2021\n- Assisted customers on the sales floor\nEDUCATION\nSenior High School - TVL Strand",
+    "warnings": [],
+    "workHistory": [
+      {
+        "duties": "Arranged items on shelves\nCounted stock every week",
+        "employer": "ClayGo",
+        "end": "2024-05",
+        "start": "2021-06",
+        "title": "Store Crew"
+      },
+      {
+        "duties": "Assisted customers on the sales floor",
+        "employer": "Metro Hypermarket",
+        "end": "2021-04",
+        "start": "2018-01",
+        "title": "Sales Clerk"
+      }
+    ],
+    "yearsExperience": 6.3
+  },
+  "F5": {
+    "rawText": "CURRICULUM VITAE\nName: SANTOS, Pedro Jose B.\nPresent Address: 88 Rizal Ave., Brgy. Sabang, Baliuag, Bulacan\nTelephone: (044) 791-2345\nE-mail: pedro.santos@example.com\nBirth Date: January 5,1998\nGender: Male\nHeight: 168 cm\nEXPERIENCE\nWarehouse Helper at Northline Logistics\nFebruary 2019 - March 2022\n- Loaded and unloaded parcels\n- Counted inventory and recorded stock\nEDUCATION\nBaliuag National High School\nHigh School Graduate\nSKILLS\nInventory, Stock counting, Forklift operation\n",
+    "sections": {
+      "education": "Baliuag National High School\nHigh School Graduate",
+      "experience": "Warehouse Helper at Northline Logistics\nFebruary 2019 - March 2022\n- Loaded and unloaded parcels\n- Counted inventory and recorded stock",
+      "header": "CURRICULUM VITAE\nName: SANTOS, Pedro Jose B.\nPresent Address: 88 Rizal Ave., Brgy. Sabang, Baliuag, Bulacan\nTelephone: (044) 791-2345\nE-mail: pedro.santos@example.com\nBirth Date: January 5,1998\nGender: Male\nHeight: 168 cm",
+      "skills": "Inventory, Stock counting, Forklift operation"
+    },
+    "standardizedText": "CURRICULUM VITAE\nName: SANTOS, Pedro Jose B.\nPresent Address: 88 Rizal Ave., Brgy. Sabang, Baliuag, Bulacan\nTelephone: (044) 791-2345\nE-mail: pedro.santos@example.com\nBirth Date: January 5,1998\nGender: Male\nHeight: 168 cm\nEXPERIENCE\nWarehouse Helper at Northline Logistics\nFebruary 2019 - March 2022\n- Loaded and unloaded parcels\n- Counted inventory and recorded stock\nEDUCATION\nBaliuag National High School\nHigh School Graduate\nSKILLS\nInventory, Stock counting, Forklift operation",
+    "warnings": [],
+    "workHistory": [
+      {
+        "duties": "Loaded and unloaded parcels\nCounted inventory and recorded stock",
+        "employer": "Northline Logistics",
+        "end": "2022-03",
+        "start": "2019-02",
+        "title": "Warehouse Helper"
+      }
+    ],
+    "yearsExperience": 3.2
+  },
+  "F6": {
+    "rawText": "Kristine Joy M. Mendoza-Ramos\nkristine.mr@example.com | 09171234567\nLot 4, Phase 2, Brgy. Dolores, City of San Fernando, Pampanga\nBirthday: November 23, 1999\nGender: Female\nHeight: 5’3”\nWORK EXPERIENCE\nCashier - Northpoint Supermarket\nJuly 2022 - August 2025\n- Operated the POS terminal and issued receipts\n- Balanced the cash drawer daily\nEDUCATION\nSystems Plus College Foundation\nBachelor of Science in Information Technology (3rd year)\nSKILLS\nPOS system\nCash handling\nData entry",
+    "sections": {
+      "education": "Systems Plus College Foundation\nBachelor of Science in Information Technology (3rd year)",
+      "experience": "Cashier - Northpoint Supermarket\nJuly 2022 - August 2025\n- Operated the POS terminal and issued receipts\n- Balanced the cash drawer daily",
+      "header": "Kristine Joy M. Mendoza-Ramos\nkristine.mr@example.com | 09171234567\nLot 4, Phase 2, Brgy. Dolores, City of San Fernando, Pampanga\nBirthday: November 23, 1999\nGender: Female\nHeight: 5’3”",
+      "skills": "POS system\nCash handling\nData entry"
+    },
+    "standardizedText": "Kristine Joy M. Mendoza-Ramos\nkristine.mr@example.com | 09171234567\nLot 4, Phase 2, Brgy. Dolores, City of San Fernando, Pampanga\nBirthday: November 23, 1999\nGender: Female\nHeight: 5’3”\nWORK EXPERIENCE\nCashier - Northpoint Supermarket\nJuly 2022 - August 2025\n- Operated the POS terminal and issued receipts\n- Balanced the cash drawer daily\nEDUCATION\nSystems Plus College Foundation\nBachelor of Science in Information Technology (3rd year)\nSKILLS\nPOS system\nCash handling\nData entry",
+    "warnings": [],
+    "workHistory": [
+      {
+        "duties": "Operated the POS terminal and issued receipts\nBalanced the cash drawer daily",
+        "employer": "Northpoint Supermarket",
+        "end": "2025-08",
+        "start": "2022-07",
+        "title": "Cashier"
+      }
+    ],
+    "yearsExperience": 3.2
+  },
+  "F7": {
+    "rawText": "Carlo Reyes Bautista\nQuezon City\ncarlo.bautista@example.com\n0905 111 2222\nSKILLS\nCustomer service, Cash handling\nEXPERIENCE\nService Crew - Burger Hub\nMay 2023 - April 2025\n- Took orders and handled cash payments\nEDUCATION\nSenior High School",
+    "sections": {
+      "education": "Senior High School",
+      "experience": "Service Crew - Burger Hub\nMay 2023 - April 2025\n- Took orders and handled cash payments",
+      "header": "Carlo Reyes Bautista\nQuezon City\ncarlo.bautista@example.com\n0905 111 2222",
+      "skills": "Customer service, Cash handling"
+    },
+    "standardizedText": "Carlo Reyes Bautista\nQuezon City\ncarlo.bautista@example.com\n0905 111 2222\nSKILLS\nCustomer service, Cash handling\nEXPERIENCE\nService Crew - Burger Hub\nMay 2023 - April 2025\n- Took orders and handled cash payments\nEDUCATION\nSenior High School",
+    "warnings": [],
+    "workHistory": [
+      {
+        "duties": "Took orders and handled cash payments",
+        "employer": "Burger Hub",
+        "end": "2025-04",
+        "start": "2023-05",
+        "title": "Service Crew"
+      }
+    ],
+    "yearsExperience": 2.0
+  },
+  "G1": {
+    "rawText": "ABOUT ME\nFriendly and hardworking crew\nmember with three years in retail.\nCONTACT\n☎0917 555 0142\n\u0000 angelica.torres@example.com\n●\nBlk 5 Lot 9, Brgy. Sto. Rosario,\nMalolos City, Bulacan\nSKILLS\nCash handling\nCustomer service\nInventory\nANGELICA MAE D. TORRES\nCustomer Service Representative\nWORK EXPERIENCE\nSales Associate - Kabayan Mart\nMarch 2021 - June 2024\n- Assisted customers and handled cash\n- Counted stock every week\nEDUCATION\nMalolos National High School\nSenior High School - ABM Strand",
+    "sections": {
+      "education": "Malolos National High School\nSenior High School - ABM Strand",
+      "experience": "Sales Associate - Kabayan Mart\nMarch 2021 - June 2024\n- Assisted customers and handled cash\n- Counted stock every week",
+      "header": "ABOUT ME\nFriendly and hardworking crew\nmember with three years in retail.\nCONTACT\n☎0917 555 0142\n\u0000 angelica.torres@example.com\n●\nBlk 5 Lot 9, Brgy. Sto. Rosario,\nMalolos City, Bulacan",
+      "skills": "Cash handling\nCustomer service\nInventory\nANGELICA MAE D. TORRES\nCustomer Service Representative"
+    },
+    "standardizedText": "ABOUT ME\nFriendly and hardworking crew\nmember with three years in retail.\nCONTACT\n☎0917 555 0142\n\u0000 angelica.torres@example.com\n●\nBlk 5 Lot 9, Brgy. Sto. Rosario,\nMalolos City, Bulacan\nSKILLS\nCash handling\nCustomer service\nInventory\nANGELICA MAE D. TORRES\nCustomer Service Representative\nWORK EXPERIENCE\nSales Associate - Kabayan Mart\nMarch 2021 - June 2024\n- Assisted customers and handled cash\n- Counted stock every week\nEDUCATION\nMalolos National High School\nSenior High School - ABM Strand",
+    "warnings": [],
+    "workHistory": [
+      {
+        "duties": "Assisted customers and handled cash\nCounted stock every week",
+        "employer": "Kabayan Mart",
+        "end": "2024-06",
+        "start": "2021-03",
+        "title": "Sales Associate"
+      }
+    ],
+    "yearsExperience": 3.3
+  },
+  "G2": {
+    "rawText": "M A R I A\nL O U R D E S\nS .\nP A S C U A L\nSales Associate\nMobile: 0918 333 4455\nEmail: lourdes.pascual@example.com\nAddress: 7 Sampaguita St., Brgy. Malanday, Marikina City, Metro Manila 1805\nBirthday: 02/14/1997\nSex: Female\nHeight: 5'2\"\nWORK EXPERIENCE\nSales Associate - Marikina Shoe Center\nMay 2020 - April 2024\n- Assisted customers and handled cash payments\nEDUCATION\nBachelor of Science in Office Administration\nSKILLS\nCustomer service, Cash handling, Inventory\n",
+    "sections": {
+      "education": "Bachelor of Science in Office Administration",
+      "experience": "Sales Associate - Marikina Shoe Center\nMay 2020 - April 2024\n- Assisted customers and handled cash payments",
+      "header": "M A R I A\nL O U R D E S\nS .\nP A S C U A L\nSales Associate\nMobile: 0918 333 4455\nEmail: lourdes.pascual@example.com\nAddress: 7 Sampaguita St., Brgy. Malanday, Marikina City, Metro Manila 1805\nBirthday: 02/14/1997\nSex: Female\nHeight: 5'2\"",
+      "skills": "Customer service, Cash handling, Inventory"
+    },
+    "standardizedText": "M A R I A\nL O U R D E S\nS .\nP A S C U A L\nSales Associate\nMobile: 0918 333 4455\nEmail: lourdes.pascual@example.com\nAddress: 7 Sampaguita St., Brgy. Malanday, Marikina City, Metro Manila 1805\nBirthday: 02/14/1997\nSex: Female\nHeight: 5'2\"\nWORK EXPERIENCE\nSales Associate - Marikina Shoe Center\nMay 2020 - April 2024\n- Assisted customers and handled cash payments\nEDUCATION\nBachelor of Science in Office Administration\nSKILLS\nCustomer service, Cash handling, Inventory",
+    "warnings": [],
+    "workHistory": [
+      {
+        "duties": "Assisted customers and handled cash payments",
+        "employer": "Marikina Shoe Center",
+        "end": "2024-04",
+        "start": "2020-05",
+        "title": "Sales Associate"
+      }
+    ],
+    "yearsExperience": 4.0
+  },
+  "G3": {
+    "rawText": "ROSALIE B. GARCIA\nCashier\nPERSONAL DATA\nDate of Birth\nSex\nHeight\nCivil Status\nMobile No.\nEmail\nPresent Address\nAugust 9, 1999\nFemale\n155 cm\nSingle\n0919 876 5432\nrosalie.garcia@example.com\nPurok 2, Brgy. Lourdes, Angeles City, Pampanga\nWORK EXPERIENCE\nCashier - Kabayan Mart\nJuly 2021 - June 2024\n- Handled cash and card payments\nEDUCATION\nAngeles University Foundation\nBachelor of Science in Hospitality Management\nSKILLS\nCash handling, Customer service, POS system\n",
+    "sections": {
+      "education": "Angeles University Foundation\nBachelor of Science in Hospitality Management",
+      "experience": "Cashier - Kabayan Mart\nJuly 2021 - June 2024\n- Handled cash and card payments",
+      "header": "ROSALIE B. GARCIA\nCashier",
+      "personal": "Date of Birth\nSex\nHeight\nCivil Status\nMobile No.\nEmail\nPresent Address\nAugust 9, 1999\nFemale\n155 cm\nSingle\n0919 876 5432\nrosalie.garcia@example.com\nPurok 2, Brgy. Lourdes, Angeles City, Pampanga",
+      "skills": "Cash handling, Customer service, POS system"
+    },
+    "standardizedText": "ROSALIE B. GARCIA\nCashier\nPERSONAL DATA\nDate of Birth\nSex\nHeight\nCivil Status\nMobile No.\nEmail\nPresent Address\nAugust 9, 1999\nFemale\n155 cm\nSingle\n0919 876 5432\nrosalie.garcia@example.com\nPurok 2, Brgy. Lourdes, Angeles City, Pampanga\nWORK EXPERIENCE\nCashier - Kabayan Mart\nJuly 2021 - June 2024\n- Handled cash and card payments\nEDUCATION\nAngeles University Foundation\nBachelor of Science in Hospitality Management\nSKILLS\nCash handling, Customer service, POS system",
+    "warnings": [],
+    "workHistory": [
+      {
+        "duties": "Handled cash and card payments",
+        "employer": "Kabayan Mart",
+        "end": "2024-06",
+        "start": "2021-07",
+        "title": "Cashier"
+      }
+    ],
+    "yearsExperience": 3.0
+  },
+  "G4": {
+    "rawText": "JOSE MARI L.\nAQUINO\nWarehouse Staff\n\uf028 0920 444 5566\t\t\uf02a jose.aquino@example.com\nCAREER OBJECTIVE\nTo work in a warehouse where I can use my inventory skills.\nPERSONAL INFORMATION\nBirthday\n:\nJune 3, 1996\nGender\n:\nMale\nHeight\n:\n5'10\"\nCivil Status\n:\nSingle\nAddress\n:\n123 Mabini St., Brgy. San Roque, Tarlac City, Tarlac 2300\nWORK EXPERIENCE\nWarehouse Staff - Northline Logistics\nJanuary 2020 - February 2024\n- Picked and packed orders\n- Counted inventory\nEDUCATION\nTarlac State University\nBachelor of Science in Industrial Technology\nSKILLS\nInventory, Forklift operation, Packing",
+    "sections": {
+      "education": "Tarlac State University\nBachelor of Science in Industrial Technology",
+      "experience": "Warehouse Staff - Northline Logistics\nJanuary 2020 - February 2024\n- Picked and packed orders\n- Counted inventory",
+      "header": "JOSE MARI L.\nAQUINO\nWarehouse Staff\n\uf028 0920 444 5566 \uf02a jose.aquino@example.com",
+      "personal": "Birthday\n:\nJune 3, 1996\nGender\n:\nMale\nHeight\n:\n5'10\"\nCivil Status\n:\nSingle\nAddress\n:\n123 Mabini St., Brgy. San Roque, Tarlac City, Tarlac 2300",
+      "skills": "Inventory, Forklift operation, Packing",
+      "summary": "To work in a warehouse where I can use my inventory skills."
+    },
+    "standardizedText": "JOSE MARI L.\nAQUINO\nWarehouse Staff\n\uf028 0920 444 5566 \uf02a jose.aquino@example.com\nCAREER OBJECTIVE\nTo work in a warehouse where I can use my inventory skills.\nPERSONAL INFORMATION\nBirthday\n:\nJune 3, 1996\nGender\n:\nMale\nHeight\n:\n5'10\"\nCivil Status\n:\nSingle\nAddress\n:\n123 Mabini St., Brgy. San Roque, Tarlac City, Tarlac 2300\nWORK EXPERIENCE\nWarehouse Staff - Northline Logistics\nJanuary 2020 - February 2024\n- Picked and packed orders\n- Counted inventory\nEDUCATION\nTarlac State University\nBachelor of Science in Industrial Technology\nSKILLS\nInventory, Forklift operation, Packing",
+    "warnings": [],
+    "workHistory": [
+      {
+        "duties": "Picked and packed orders\nCounted inventory",
+        "employer": "Northline Logistics",
+        "end": "2024-02",
+        "start": "2020-01",
+        "title": "Warehouse Staff"
+      }
+    ],
+    "yearsExperience": 4.2
+  },
+  "G5": {
+    "rawText": "ple.com\nPoblacion, Tarlac City, Tarlac\n- packed items for customers\n_ Assisted at the checkout\nEDUCATION\nTarlac National High school\nSenior High school-TVL strand\nSKILLS\nCustomer service, Packing, Cash handling",
+    "sections": {
+      "education": "Tarlac National High school\nSenior High school-TVL strand",
+      "header": "ple.com\nPoblacion, Tarlac City, Tarlac\n- packed items for customers\n_ Assisted at the checkout",
+      "skills": "Customer service, Packing, Cash handling"
+    },
+    "standardizedText": "ple.com\nPoblacion, Tarlac City, Tarlac\n- packed items for customers\n_ Assisted at the checkout\nEDUCATION\nTarlac National High school\nSenior High school-TVL strand\nSKILLS\nCustomer service, Packing, Cash handling",
+    "warnings": [
+      "no experience section found: the whole resume was used for experience"
+    ],
+    "workHistory": [],
+    "yearsExperience": 0.0
+  },
+  "G6": {
+    "rawText": "Kevin John C. Lim\n(+63) 917 246 8101 · kevin.lim@example.com · Pasig City, Metro Manila\nPersonal summary\nReliable store crew with four years in retail.\nCareer history\nStore Crew\nClayGo\nJan 2021 - Dec 2024\nArranged items on shelves and counted stock.\nEducation\nRizal High School\nSenior High School, finished 2018\nSkills\nStock counting · Customer service · Inventory\nLanguages\nEnglish · Filipino\n",
+    "sections": {
+      "education": "Rizal High School\nSenior High School, finished 2018",
+      "header": "Kevin John C. Lim\n(+63) 917 246 8101 · kevin.lim@example.com · Pasig City, Metro Manila\nPersonal summary\nReliable store crew with four years in retail.\nCareer history\nStore Crew\nClayGo\nJan 2021 - Dec 2024\nArranged items on shelves and counted stock.",
+      "other": "English · Filipino",
+      "skills": "Stock counting · Customer service · Inventory"
+    },
+    "standardizedText": "Kevin John C. Lim\n(+63) 917 246 8101 · kevin.lim@example.com · Pasig City, Metro Manila\nPersonal summary\nReliable store crew with four years in retail.\nCareer history\nStore Crew\nClayGo\nJan 2021 - Dec 2024\nArranged items on shelves and counted stock.\nEducation\nRizal High School\nSenior High School, finished 2018\nSkills\nStock counting · Customer service · Inventory\nLanguages\nEnglish · Filipino",
+    "warnings": [
+      "no experience section found: the whole resume was used for experience"
+    ],
+    "workHistory": [],
+    "yearsExperience": 0.0
+  },
+  "G7": {
+    "rawText": "Carmela Joy V. Dizon\nBarista\n0928 135 7913 | carmela.dizon@example.com · Brgy. Pio del Pilar, Makati City\nPROFILE\nFriendly barista who keeps the counter clean and fast.\nEXPERIENCE\nBarista - Kape Tayo\nFebruary 2022 - January 2025\n- Prepared drinks and handled cash payments\nEDUCATION\nLyceum of the Philippines University\nBachelor of Science in Hotel and Restaurant Management\n(undergraduate)\nSKILLS\nCash handling, Customer service, Drink preparation\n",
+    "sections": {
+      "education": "Lyceum of the Philippines University\nBachelor of Science in Hotel and Restaurant Management\n(undergraduate)",
+      "experience": "Barista - Kape Tayo\nFebruary 2022 - January 2025\n- Prepared drinks and handled cash payments",
+      "header": "Carmela Joy V. Dizon\nBarista\n0928 135 7913 | carmela.dizon@example.com · Brgy. Pio del Pilar, Makati City",
+      "skills": "Cash handling, Customer service, Drink preparation",
+      "summary": "Friendly barista who keeps the counter clean and fast."
+    },
+    "standardizedText": "Carmela Joy V. Dizon\nBarista\n0928 135 7913 | carmela.dizon@example.com · Brgy. Pio del Pilar, Makati City\nPROFILE\nFriendly barista who keeps the counter clean and fast.\nEXPERIENCE\nBarista - Kape Tayo\nFebruary 2022 - January 2025\n- Prepared drinks and handled cash payments\nEDUCATION\nLyceum of the Philippines University\nBachelor of Science in Hotel and Restaurant Management\n(undergraduate)\nSKILLS\nCash handling, Customer service, Drink preparation",
+    "warnings": [],
+    "workHistory": [
+      {
+        "duties": "Prepared drinks and handled cash payments",
+        "employer": "Kape Tayo",
+        "end": "2025-01",
+        "start": "2022-02",
+        "title": "Barista"
+      }
+    ],
+    "yearsExperience": 3.0
+  },
+  "G8": {
+    "rawText": "RICARDO P. MANALO\nPERSONAL DATA\nDate of Birth 11/30/1994\nSex Male\nHeight 5 ft Gin\nCivil Status Married\nMobile No. 0995 246 1357\nEmail ricardo.manalo@example.com\nAddress Lot 3, Brgy. Sta. Cruz, Lubao, Pampanga\nWORK EXPERIENCE\nWarehouse Helper - Northline Logistics\nJune 2019 - May 2023\n- Loaded and unloaded deliveries\nEDUCATION\nLubao Vocational School\nTESDA NC II - Warehousing\nSKILLS\nInventory, Forklift operation",
+    "sections": {
+      "education": "Lubao Vocational School\nTESDA NC II - Warehousing",
+      "experience": "Warehouse Helper - Northline Logistics\nJune 2019 - May 2023\n- Loaded and unloaded deliveries",
+      "header": "RICARDO P. MANALO",
+      "personal": "Date of Birth 11/30/1994\nSex Male\nHeight 5 ft Gin\nCivil Status Married\nMobile No. 0995 246 1357\nEmail ricardo.manalo@example.com\nAddress Lot 3, Brgy. Sta. Cruz, Lubao, Pampanga",
+      "skills": "Inventory, Forklift operation"
+    },
+    "standardizedText": "RICARDO P. MANALO\nPERSONAL DATA\nDate of Birth 11/30/1994\nSex Male\nHeight 5 ft Gin\nCivil Status Married\nMobile No. 0995 246 1357\nEmail ricardo.manalo@example.com\nAddress Lot 3, Brgy. Sta. Cruz, Lubao, Pampanga\nWORK EXPERIENCE\nWarehouse Helper - Northline Logistics\nJune 2019 - May 2023\n- Loaded and unloaded deliveries\nEDUCATION\nLubao Vocational School\nTESDA NC II - Warehousing\nSKILLS\nInventory, Forklift operation",
+    "warnings": [],
+    "workHistory": [
+      {
+        "duties": "Loaded and unloaded deliveries",
+        "employer": "Northline Logistics",
+        "end": "2023-05",
+        "start": "2019-06",
+        "title": "Warehouse Helper"
+      }
+    ],
+    "yearsExperience": 4.0
+  },
+  "G9": {
+    "rawText": "Liza Mae P. Domingo\n0917 555 0101 | liza.domingo@example.com\nPurok 5, Brgy. Bulaon, City of San Fernando, Pampanga\nCAREER OBJECTIVE\nTo work as a cashier in a busy supermarket.\nWORK EXPERIENCE\nCashier - Kabayan Mart\nAugust 2020 - July 2024\n- Handled cash and card payments\nEDUCATION\nDon Honorio Ventura State University\nBachelor of Science in Business Administration\nSKILLS\nCash handling, Customer service, POS system\n\nCHARACTER REFERENCES\nName\nPosition\nCompany\nContact No.\nEmail\nEngr. Pedro Santos\nStore Manager\nKabayan Mart\n0918 999 0000\npedro.santos@example.com\n",
+    "sections": {
+      "education": "Don Honorio Ventura State University\nBachelor of Science in Business Administration",
+      "experience": "Cashier - Kabayan Mart\nAugust 2020 - July 2024\n- Handled cash and card payments",
+      "header": "Liza Mae P. Domingo\n0917 555 0101 | liza.domingo@example.com\nPurok 5, Brgy. Bulaon, City of San Fernando, Pampanga",
+      "references": "Name\nPosition\nCompany\nContact No.\nEmail\nEngr. Pedro Santos\nStore Manager\nKabayan Mart\n0918 999 0000\npedro.santos@example.com",
+      "skills": "Cash handling, Customer service, POS system",
+      "summary": "To work as a cashier in a busy supermarket."
+    },
+    "standardizedText": "Liza Mae P. Domingo\n0917 555 0101 | liza.domingo@example.com\nPurok 5, Brgy. Bulaon, City of San Fernando, Pampanga\nCAREER OBJECTIVE\nTo work as a cashier in a busy supermarket.\nWORK EXPERIENCE\nCashier - Kabayan Mart\nAugust 2020 - July 2024\n- Handled cash and card payments\nEDUCATION\nDon Honorio Ventura State University\nBachelor of Science in Business Administration\nSKILLS\nCash handling, Customer service, POS system\n\nCHARACTER REFERENCES\nName\nPosition\nCompany\nContact No.\nEmail\nEngr. Pedro Santos\nStore Manager\nKabayan Mart\n0918 999 0000\npedro.santos@example.com",
+    "warnings": [],
+    "workHistory": [
+      {
+        "duties": "Handled cash and card payments",
+        "employer": "Kabayan Mart",
+        "end": "2024-07",
+        "start": "2020-08",
+        "title": "Cashier"
+      }
+    ],
+    "yearsExperience": 4.0
+  }
+}

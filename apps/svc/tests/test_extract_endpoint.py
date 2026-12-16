@@ -57,11 +57,14 @@ def test_extract_returns_sections_years_and_profile(auth_headers):
     assert body["warnings"] == []
 
     profile = body["profile"]
-    assert profile["lastName"] == "DELA CRUZ"
+    assert profile["firstName"] == "Juan"                      # item 83: ALL-CAPS names in Title Case
+    assert profile["lastName"] == "Dela Cruz"
     assert profile["birthdate"] == "2002-07-10"
     assert profile["gender"] == "male"
     assert profile["heightCm"] == 172.7
-    assert profile["addressLine"] == "Blk 5 Lot 3, Brgy. San Jose"
+    assert profile["addressLine"] == "Blk 5 Lot 3"             # item 83: the barangay has its own field (decision 46)
+    assert profile["barangay"] == "San Jose"
+    assert profile["zipCode"] == ""
     assert profile["city"] == "Baliuag"
     assert profile["province"] == "Bulacan"
     assert profile["educationLevel"] == "senior_high"          # "MS Office" in skills is not a master's

@@ -14,6 +14,7 @@ MAX_ENTRIES = 500                   # a real resume DOCX has a few dozen parts
 MAX_PART_BYTES = 20 * 1024 * 1024   # 20 MB of XML per part, uncompressed
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
 R_ID = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
 REL = "{http://schemas.openxmlformats.org/package/2006/relationships}Relationship"
 
@@ -73,52 +74,151 @@ def _first_header_part(archive: zipfile.ZipFile, document: ET.Element) -> str | 
 
 
 # VERA-ALGO[EXT-06] BEGIN DOCX text (paragraphs and tables in document order)
-# Rule: text = the first section's header paragraphs, then every body paragraph and table cell in the order they appear in word/document.xml; one line per paragraph (w:t text, w:tab = space, w:br = new line); a table row by row, cell by cell; blank lines dropped (a vertically merged cell repeats as an empty cell, so it counts once)   Ref: docs/ALGORITHM.md §4 EXT-06
-def _paragraph_text(paragraph: ET.Element) -> str:
-    parts = []
-    for node in paragraph.iter():
-        if node.tag == f"{W}t":
-            parts.append(node.text or "")
-        elif node.tag == f"{W}tab":
-            parts.append(" ")
-        elif node.tag in (f"{W}br", f"{W}cr"):
-            parts.append("\n")
-    return "".join(parts)
+# Rule: text = the first section's header paragraphs, then every body paragraph and table cell in the order they appear in word/document.xml; one line per paragraph (w:t text, w:tab = space, w:br = new line); a table row by row, cell by cell; a text box's paragraphs follow the paragraph that anchors it, one line each, and of an mc:AlternateContent only the first alternative with text is read (Word's fallback copy is not read twice); blank lines dropped (a vertically merged cell repeats as an empty cell, so it counts once)   Ref: docs/ALGORITHM.md §4 EXT-06
+def _paragraph_parts(paragraph: ET.Element) -> tuple[str, list[ET.Element]]:
+    """(the paragraph's own text, the text boxes it anchors). Item 83: a text box's text is not glued to its anchor
+    paragraph, and only one alternative of an mc:AlternateContent is read."""
+    parts: list[str] = []
+    boxes: list[ET.Element] = []
+
+    def walk(node: ET.Element) -> None:
+        for child in node:
+            if child.tag == f"{MC}AlternateContent":
+                for choice in child:  # mc:Choice first, mc:Fallback last: the first one that holds text or a box
+                    before = (len(parts), len(boxes))
+                    walk(choice)
+                    if (len(parts), len(boxes)) != before:
+                        break
+            elif child.tag == f"{W}txbxContent":
+                boxes.append(child)
+            elif child.tag == f"{W}t":
+                parts.append(child.text or "")
+            elif child.tag == f"{W}tab":
+                parts.append(" ")
+            elif child.tag in (f"{W}br", f"{W}cr"):
+                parts.append("\n")
+            else:
+                walk(child)
+
+    walk(paragraph)
+    return "".join(parts), boxes
 
 
-def _block_lines(container: ET.Element) -> list[str]:
-    """Paragraphs and tables directly inside a body, cell, header or content control, in order."""
-    lines = []
+def _block_entries(container: ET.Element) -> list[tuple[str, ET.Element]]:
+    """(line, its paragraph) for the paragraphs and tables directly inside a body, cell, header, content control or
+    text box, in order. (Item 83 Part B: the paragraph comes along for the layout hints; the lines are unchanged.)"""
+    entries = []
     for child in container:
         if child.tag == f"{W}p":
-            lines.extend(_paragraph_text(child).split("\n"))
+            text, boxes = _paragraph_parts(child)
+            entries.extend((line, child) for line in text.split("\n"))
+            for box in boxes:
+                entries.extend(_block_entries(box))
         elif child.tag == f"{W}tbl":
             for row in child.iter(f"{W}tr"):
                 for cell in row.findall(f"{W}tc"):
-                    lines.extend(_block_lines(cell))
+                    entries.extend(_block_entries(cell))
         elif child.tag == f"{W}sdt":  # a content control: its content holds paragraphs / tables
             content = child.find(f"{W}sdtContent")
             if content is not None:
-                lines.extend(_block_lines(content))
-    return lines
+                entries.extend(_block_entries(content))
+    return entries
+
+
+def _document_entries(archive: zipfile.ZipFile) -> list[tuple[str, ET.Element]]:
+    """The first section's header, then the body, as (line, paragraph) entries."""
+    body_xml = _read_part(archive, "word/document.xml")
+    if body_xml is None:
+        raise UnreadableDocx("Unable to read the Word file.")
+    document = _parse(body_xml)
+    entries: list[tuple[str, ET.Element]] = []
+    header_name = _first_header_part(archive, document)
+    header_xml = _read_part(archive, header_name) if header_name else None
+    if header_xml is not None:
+        entries.extend(_block_entries(_parse(header_xml)))
+    body = document.find(f"{W}body")
+    if body is not None:
+        entries.extend(_block_entries(body))
+    return entries
 
 
 def extract_docx_text(data: bytes) -> str:
     with _open(data) as archive:
-        body_xml = _read_part(archive, "word/document.xml")
-        if body_xml is None:
-            raise UnreadableDocx("Unable to read the Word file.")
-        document = _parse(body_xml)
-        lines: list[str] = []
-        header_name = _first_header_part(archive, document)
-        header_xml = _read_part(archive, header_name) if header_name else None
-        if header_xml is not None:
-            lines.extend(_block_lines(_parse(header_xml)))
-        body = document.find(f"{W}body")
-        if body is not None:
-            lines.extend(_block_lines(body))
+        lines = [line for line, _ in _document_entries(archive)]
     return "\n".join(line.strip() for line in lines if line.strip())
 # VERA-ALGO[EXT-06] END
+
+
+# ------------------------------------------------------------------ item 83 Part B: font sizes for the layout hints
+DEFAULT_SIZE = 10.0  # points: a run with no size anywhere in its style chain (the OOXML default)
+
+
+def _size_of(properties: ET.Element | None) -> float | None:
+    """The w:sz of a run-properties element, in points (w:sz is in half-points), or None."""
+    size = None if properties is None else properties.find(f"{W}sz")
+    try:
+        return int(size.get(f"{W}val")) / 2 if size is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _style_sizes(archive: zipfile.ZipFile) -> dict:
+    """{style id: size in points} from word/styles.xml, following basedOn; None = the document default."""
+    styles_xml = _read_part(archive, "word/styles.xml")
+    if styles_xml is None:
+        return {}
+    root = _parse(styles_xml)
+    default = _size_of(root.find(f"{W}docDefaults/{W}rPrDefault/{W}rPr"))
+    own, parent = {}, {}
+    for style in root.iter(f"{W}style"):
+        style_id = style.get(f"{W}styleId")
+        own[style_id] = _size_of(style.find(f"{W}rPr"))
+        based = style.find(f"{W}basedOn")
+        parent[style_id] = based.get(f"{W}val") if based is not None else None
+    sizes = {None: default}
+    for style_id in own:
+        current, size = style_id, None
+        for _ in range(10):  # a basedOn chain is short; a loop in a broken file stops here
+            if current is None or size is not None:
+                break
+            size, current = own.get(current), parent.get(current)
+        sizes[style_id] = size if size is not None else default
+    return sizes
+
+
+def _own_runs(node: ET.Element):
+    """The runs of a paragraph, without those of the text boxes it anchors (those are their own lines)."""
+    for child in node:
+        if child.tag == f"{W}txbxContent":
+            continue
+        if child.tag == f"{W}r":
+            yield child
+        else:
+            yield from _own_runs(child)
+
+
+def _paragraph_size(paragraph: ET.Element, styles: dict) -> float:
+    """The largest font size of the paragraph's runs that hold text: the run's w:sz, else its character style, else
+    the paragraph style, else the document default, else DEFAULT_SIZE."""
+    style = paragraph.find(f"{W}pPr/{W}pStyle")
+    base = styles.get(style.get(f"{W}val") if style is not None else None) or styles.get(None) or DEFAULT_SIZE
+    sizes = []
+    for run in _own_runs(paragraph):
+        if not any((t.text or "").strip() for t in run.iter(f"{W}t")):
+            continue
+        run_style = run.find(f"{W}rPr/{W}rStyle")
+        sizes.append(_size_of(run.find(f"{W}rPr"))
+                     or (styles.get(run_style.get(f"{W}val")) if run_style is not None else None) or base)
+    return max(sizes) if sizes else base
+
+
+def docx_layout(data: bytes) -> list[tuple[str, float]]:
+    """Every non-blank line EXT-06 reads, as written (inner spaces kept), with its font size in points. Used only for
+    the personal-field layout hints (layout.docx_hints); the text of the resume is extract_docx_text."""
+    with _open(data) as archive:
+        styles = _style_sizes(archive)
+        return [(line, _paragraph_size(paragraph, styles)) for line, paragraph in _document_entries(archive)
+                if line.strip()]
 
 
 def docx_page_count(data: bytes) -> int | None:

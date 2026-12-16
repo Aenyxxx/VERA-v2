@@ -3,6 +3,8 @@
 tests/fixtures/text_pdf_golden.json was written by tests/text_pdf_fixtures.py from the svc BEFORE decision 43 changed
 it. The same PDFs must now give byte-identical text, sections, profile, years and warnings (source pdf_text, no OCR),
 and therefore the same /match scores.
+Item 83 (Dec 16, 2026) changed only the golden `profile`, on purpose and by hand (Title Case names; the barangay out of
+addressLine; + barangay, zipCode); every other compared field is still the pre-decision-43 snapshot.
 """
 import json
 

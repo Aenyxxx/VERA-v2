@@ -5,7 +5,7 @@ import zipfile
 import pytest
 from fastapi.testclient import TestClient
 
-from app.extractors.docx_text import MAX_ENTRIES, MAX_PART_BYTES, UnreadableDocx, docx_page_count, extract_docx_text
+from app.extractors.docx_text import MAX_ENTRIES, MAX_PART_BYTES, UnreadableDocx, docx_layout, docx_page_count, extract_docx_text
 from app.main import app
 
 client = TestClient(app)
@@ -86,6 +86,95 @@ def test_page_count_from_app_xml_or_none():
 def test_no_header_reference_means_body_only():
     body = BODY.replace('<w:headerReference w:type="default" r:id="rIdHead"/>', "")
     assert extract_docx_text(make_docx(body=body)).startswith("EXPERIENCE\n")
+
+
+# ------------------------------------------------------------------ item 83: text boxes (EXT-06)
+MC = 'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"'
+WPS = 'xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"'
+V = 'xmlns:v="urn:schemas-microsoft-com:vml"'
+
+
+def box_content(inner: str) -> str:
+    return f"<w:txbxContent>{inner}</w:txbxContent>"
+
+
+def alternate(choice: str, fallback: str) -> str:
+    """Word's floating shape: mc:Choice (the shape) and mc:Fallback (a VML copy for old readers)."""
+    return (f'<mc:AlternateContent {MC}><mc:Choice Requires="wps"><w:drawing><wps:wsp {WPS}><wps:txbx>{choice}'
+            f"</wps:txbx></wps:wsp></w:drawing></mc:Choice><mc:Fallback><w:pict><v:shape {V}><v:textbox>{fallback}"
+            "</v:textbox></v:shape></w:pict></mc:Fallback></mc:AlternateContent>")
+
+
+def text_box(*lines: str, anchor_text: str = "") -> str:
+    inner = box_content("".join(p(line) for line in lines))
+    own = f"<w:r><w:t>{anchor_text}</w:t></w:r>" if anchor_text else ""
+    return f"<w:p>{own}<w:r>{alternate(inner, inner)}</w:r></w:p>"
+
+
+def test_a_text_box_is_read_once_with_its_own_lines_after_its_anchor():
+    body = p("TOP") + text_box("Kristine Joy M. Mendoza-Ramos", "kristine@example.com") + p("EXPERIENCE")
+    assert extract_docx_text(make_docx(body=body, header="")) == (
+        "TOP\nKristine Joy M. Mendoza-Ramos\nkristine@example.com\nEXPERIENCE")   # was one glued line, twice
+
+
+def test_the_anchor_paragraphs_own_text_comes_first():
+    body = text_box("SKILLS", "POS system", anchor_text="Cashier")
+    assert extract_docx_text(make_docx(body=body, header="")) == "Cashier\nSKILLS\nPOS system"
+
+
+def test_a_vml_only_text_box_is_read_the_same_way():
+    vml = f'<w:p><w:r><w:pict><v:shape {V}><v:textbox>{box_content(p("Ana Reyes") + p("Malolos City, Bulacan"))}</v:textbox></v:shape></w:pict></w:r></w:p>'
+    assert extract_docx_text(make_docx(body=vml + p("SKILLS"), header="")) == "Ana Reyes\nMalolos City, Bulacan\nSKILLS"
+
+
+def test_the_fallback_is_read_when_the_choice_has_no_text():
+    body = f'<w:p><w:r>{alternate("", box_content(p("Only in the fallback")))}</w:r></w:p>'
+    assert extract_docx_text(make_docx(body=body, header="")) == "Only in the fallback"
+
+
+def test_a_table_inside_a_text_box_is_read_cell_by_cell():
+    table = "<w:tbl><w:tr>" + cell(p("Mobile")) + cell(p("0917 123 4567")) + "</w:tr></w:tbl>"
+    body = f"<w:p><w:r>{alternate(box_content(table), box_content(table))}</w:r></w:p>"
+    assert extract_docx_text(make_docx(body=body, header="")) == "Mobile\n0917 123 4567"
+
+
+# ------------------------------------------------------------------ item 83 Part B: font sizes (layout hints only)
+def sized(text: str, half_points: int | None = None, style: str | None = None, run_style: str | None = None) -> str:
+    paragraph = f'<w:pPr><w:pStyle w:val="{style}"/></w:pPr>' if style else ""
+    props = (f'<w:sz w:val="{half_points}"/>' if half_points else "") + (f'<w:rStyle w:val="{run_style}"/>' if run_style else "")
+    return f'<w:p>{paragraph}<w:r><w:rPr>{props}</w:rPr><w:t xml:space="preserve">{text}</w:t></w:r></w:p>'
+
+
+STYLES = ('<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+          '<w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="22"/></w:rPr></w:rPrDefault></w:docDefaults>'
+          '<w:style w:styleId="Title"><w:rPr><w:sz w:val="56"/></w:rPr></w:style>'
+          '<w:style w:styleId="NameBig"><w:basedOn w:val="Title"/></w:style>'
+          '<w:style w:styleId="Loop1"><w:basedOn w:val="Loop2"/></w:style><w:style w:styleId="Loop2"><w:basedOn w:val="Loop1"/></w:style>'
+          '<w:style w:styleId="Strong"><w:rPr><w:sz w:val="30"/></w:rPr></w:style></w:styles>')
+
+
+def test_docx_layout_gives_each_line_its_font_size():
+    body = (sized("J U A N  D E L A  C R U Z", 48) + sized("Ana Reyes", style="Title") + sized("Maria", style="NameBig")
+            + sized("Loop", style="Loop1") + sized("Bold words", run_style="Strong") + sized("Body text")
+            + text_box("In a box", anchor_text="") + '<w:sectPr><w:headerReference w:type="default" r:id="rIdHead"/></w:sectPr>')
+    data = make_docx(body=body, header=sized("HEADER NAME", 40), extra_parts={"word/styles.xml": STYLES})
+    assert docx_layout(data) == [
+        ("HEADER NAME", 20.0),                       # header first, as EXT-06 reads it
+        ("J U A N  D E L A  C R U Z", 24.0),         # the run's w:sz (half-points); inner spaces kept
+        ("Ana Reyes", 28.0),                         # the paragraph style
+        ("Maria", 28.0),                             # basedOn Title
+        ("Loop", 11.0),                              # a basedOn loop stops; the document default
+        ("Bold words", 15.0),                        # the run's character style
+        ("Body text", 11.0),                         # the document default (docDefaults)
+        ("In a box", 11.0),                          # a text box line has its own size, not its anchor's
+    ]
+
+
+def test_docx_layout_without_styles_uses_ten_points_and_the_text_is_unchanged():
+    data = make_docx(body=sized("Name", 36) + sized("Body"), header="")
+    assert docx_layout(data) == [("Name", 18.0), ("Body", 10.0)]
+    assert extract_docx_text(data) == "Name\nBody"
+    assert extract_docx_text(make_docx()) == EXPECTED  # the text EXT-06 reads is unchanged by the layout reader
 
 
 @pytest.mark.parametrize(

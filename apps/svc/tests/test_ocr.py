@@ -10,12 +10,14 @@ import fitz
 import pytesseract
 import pytest
 from fastapi.testclient import TestClient
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 import app.api.extract as extract_api
 from app.core.config import get_tesseract_cmd
 from app.extractors import ocr
 from app.extractors.ocr import LOW_CONFIDENCE, MAX_LOW_WORDS, OCR_DPI, OcrUnavailable, ocr_image, render_pdf_page, summarize_confidence
+from app.extractors.ocr import (DESKEW_THUMB, MAX_RETRY_PAGES, MAX_SIDE, RETRY_BELOW, UPSCALE_BELOW, ocr_page, preprocess,
+                                skew_angle)
 from app.extractors.pdf_text import extract_page_text
 from app.main import app
 
@@ -140,14 +142,14 @@ def fake_ocr(monkeypatch):
     """Replace the Tesseract call: each OCR'd page reads as 'SCANNED PAGE <n>' with one low-confidence word."""
     calls = []
 
-    def fake(image, page=1, first_line=1):
+    def fake(image, page=1, first_line=1, retry=True):
         calls.append({"page": page, "size": image.size})
         return f"SCANNED PAGE {page}", [
             {"text": "SCANNED", "confidence": 91.0, "page": page, "line": first_line},
             {"text": f"PAGE{page}", "confidence": 42.0, "page": page, "line": first_line},
-        ]
+        ], {"width": image.width, "height": image.height, "words": []}
 
-    monkeypatch.setattr(extract_api, "ocr_image", fake)
+    monkeypatch.setattr(extract_api, "ocr_page", fake)  # item 83 Part B: /extract calls ocr_page (+ the layout)
     return calls
 
 
@@ -189,7 +191,8 @@ def test_a_blank_page_without_an_image_never_calls_ocr(fake_ocr, auth_headers):
 
 
 def test_a_scan_with_no_readable_text_is_refused(monkeypatch, auth_headers):
-    monkeypatch.setattr(extract_api, "ocr_image", lambda image, page=1, first_line=1: ("", []))
+    monkeypatch.setattr(extract_api, "ocr_page", lambda image, page=1, first_line=1, retry=True: ("", [], {
+        "width": 1, "height": 1, "words": []}))
     response = post("scan.pdf", pdf_with_pages([known_words_png()]), auth_headers, "application/pdf")
     assert response.status_code == 400
     assert response.json()["detail"].startswith("We could not read text from this file.")
@@ -233,3 +236,141 @@ def test_real_ocr_through_extract_for_a_png_and_a_scanned_pdf(auth_headers):
     scanned = post("scan.pdf", pdf_with_pages([known_words_png()]), auth_headers, "application/pdf").json()
     assert scanned["source"] == "ocr"
     assert "CASH HANDLING" in scanned["rawText"]
+
+
+# ------------------------------------------------------------------ item 83 Part B: cleanup and the second reading
+
+
+def lines_image(width=1600, height=1200, angle=0.0) -> Image.Image:
+    """Black text rows on white paper, turned `angle` degrees counter-clockwise."""
+    image = Image.new("L", (width, height), 255)
+    draw = ImageDraw.Draw(image)
+    font = ImageFont.load_default(size=40)
+    for i in range(12):
+        draw.text((80, 80 + i * 80), "CASHIER KABAYAN MART CASH HANDLING", fill=0, font=font)
+    return image.rotate(angle, resample=Image.Resampling.BICUBIC, expand=True, fillcolor=255) if angle else image
+
+
+def test_preprocess_greys_enlarges_only_small_images_and_caps_the_size():
+    assert preprocess(Image.new("RGB", (1000, 1300), "white")).mode == "L"
+    assert preprocess(Image.new("RGB", (1000, 1300), "white")).size == (2000, 2600)        # narrower than 1500: 2×
+    assert preprocess(Image.new("RGB", (UPSCALE_BELOW, 2000), "white")).size == (1500, 2000)
+    assert preprocess(Image.new("RGB", (5000, 3000), "white")).size == (4000, 2400)        # no side over MAX_SIDE
+    assert (UPSCALE_BELOW, MAX_SIDE) == (1500, 4000)
+
+
+def test_a_tilted_page_is_straightened_and_a_straight_one_is_left_alone():
+    assert skew_angle(lines_image()) == 0.0
+    assert preprocess(lines_image()).size == (1600, 1200)                                   # not turned
+    assert abs(skew_angle(lines_image(angle=3.0)) + 3.0) <= 0.5                             # turned back by about -3°
+    assert abs(skew_angle(lines_image(angle=-2.0)) - 2.0) <= 0.5
+
+
+def test_the_tilt_is_measured_on_a_small_copy(monkeypatch):
+    sizes, rotate = [], Image.Image.rotate
+
+    def spy(self, *args, **kwargs):
+        sizes.append(self.size)
+        return rotate(self, *args, **kwargs)
+
+    monkeypatch.setattr(Image.Image, "rotate", spy)
+    skew_angle(Image.new("L", (2480, 3509), 255))
+    assert len(sizes) == 21                                                                  # -5° … +5° in 0.5° steps
+    assert all(max(size) <= DESKEW_THUMB == 800 for size in sizes)
+
+
+def test_a_shadow_is_flattened_and_the_ink_stays_dark():
+    page = lines_image()
+    shade = Image.linear_gradient("L").resize(page.size).point(lambda v: 110 + v * 145 // 255)  # dark at the top
+    shaded = ImageChops.multiply(page, shade)
+    assert shaded.getpixel((1500, 5)) < 120                                                   # dim paper before
+    clean = preprocess(shaded)
+    assert clean.getpixel((1500, 5)) > 230                                                    # white paper after
+    assert clean.crop((80, 80, 900, 130)).getextrema()[0] < 80                                # the first text row is still ink
+
+
+def tesseract_data(confidence: float, text: str) -> dict:
+    return {"text": ["", text], "conf": ["-1", str(confidence)], "block_num": [1, 1], "par_num": [1, 1],
+            "line_num": [1, 1], "left": [0, 10], "top": [0, 20], "width": [0, 120], "height": [0, 30]}
+
+
+@pytest.fixture
+def fake_tesseract(monkeypatch):
+    """Tesseract replaced: psm 3 reads "AUTO" (confidence set per test), psm 6 reads "BLOCK"; the orientation check
+    answers what the test sets. Records every call."""
+    state = {"auto": 50.0, "block": 88.0, "upright_auto": 95.0, "osd": {"rotate": 0, "orientation_conf": 9.0},
+             "calls": [], "osd_calls": 0}
+
+    def image_to_data(image, lang, config, output_type):
+        state["calls"].append((config, image.size))
+        if config == "--psm 6":
+            return tesseract_data(state["block"], "BLOCK")
+        upright = image.size[0] > image.size[1] and state["osd"]["rotate"] in (90, 270)
+        return tesseract_data(state["upright_auto"], "UPRIGHT") if upright else tesseract_data(state["auto"], "AUTO")
+
+    def image_to_osd(image, config, output_type):
+        state["osd_calls"] += 1
+        if state["osd"] is None:
+            raise pytesseract.TesseractError(1, "Too few characters")
+        return state["osd"]
+
+    monkeypatch.setattr(pytesseract, "image_to_data", image_to_data)
+    monkeypatch.setattr(pytesseract, "image_to_osd", image_to_osd)
+    return state
+
+
+def portrait() -> Image.Image:
+    return Image.new("RGB", (1600, 2000), "white")
+
+
+def test_a_sure_first_reading_is_kept_alone(fake_tesseract):
+    fake_tesseract["auto"] = RETRY_BELOW
+    text, words, layout = ocr_page(portrait())
+    assert text == "AUTO"
+    assert [config for config, _ in fake_tesseract["calls"]] == ["--psm 3"] and fake_tesseract["osd_calls"] == 0
+    assert layout == {"width": 1600, "height": 2000, "words": [{"text": "AUTO", "box": (10, 20, 130, 50), "size": 30}]}
+
+
+def test_a_low_confidence_page_is_read_as_one_block_and_the_surer_reading_wins(fake_tesseract):
+    text, words, _ = ocr_page(portrait(), page=2, first_line=4)
+    assert [config for config, _ in fake_tesseract["calls"]] == ["--psm 3", "--psm 6"]
+    assert fake_tesseract["osd_calls"] == 1                                                   # upright already (rotate 0)
+    assert text == "BLOCK" and words == [{"text": "BLOCK", "confidence": 88.0, "page": 2, "line": 4}]
+
+    fake_tesseract.update(calls=[], block=50.0)                                               # a tie keeps the first reading
+    assert ocr_page(portrait())[0] == "AUTO"
+
+
+def test_a_sideways_page_is_turned_upright_when_the_orientation_check_is_sure(fake_tesseract):
+    fake_tesseract["osd"] = {"rotate": 90, "orientation_conf": 6.5}
+    text, _, layout = ocr_page(portrait())
+    assert [(config, size) for config, size in fake_tesseract["calls"]] == [
+        ("--psm 3", (1600, 2000)), ("--psm 3", (2000, 1600)), ("--psm 6", (1600, 2000))]
+    assert text == "UPRIGHT" and (layout["width"], layout["height"]) == (2000, 1600)
+
+
+@pytest.mark.parametrize("osd", [{"rotate": 90, "orientation_conf": 1.5}, None])            # unsure, or too little text
+def test_an_unsure_orientation_check_never_turns_the_page(fake_tesseract, osd):
+    fake_tesseract["osd"] = osd
+    assert ocr_page(portrait())[0] == "BLOCK"
+    assert [config for config, _ in fake_tesseract["calls"]] == ["--psm 3", "--psm 6"]
+
+
+def test_retry_false_skips_the_second_reading(fake_tesseract):
+    assert ocr_page(portrait(), retry=False)[0] == "AUTO"
+    assert len(fake_tesseract["calls"]) == 1 and fake_tesseract["osd_calls"] == 0
+
+
+def test_a_long_scan_is_bounded_by_its_page_count(fake_tesseract, auth_headers):
+    """Owner addition 1: a 10-page scan where every page reads with low confidence and sideways. Tesseract runs once
+    per page, plus the orientation check and 2 more readings on the first MAX_RETRY_PAGES pages only; no image Tesseract
+    sees is larger than MAX_SIDE. (The measured time is in the item 83 Part B diff header.)"""
+    fake_tesseract["osd"] = {"rotate": 90, "orientation_conf": 9.0}
+    pages = 10
+    response = post("long.pdf", pdf_with_pages([known_words_png()] * pages), auth_headers, "application/pdf")
+    assert response.status_code == 200
+    assert MAX_RETRY_PAGES == 2
+    assert fake_tesseract["osd_calls"] == MAX_RETRY_PAGES
+    assert len(fake_tesseract["calls"]) == pages + 2 * MAX_RETRY_PAGES                      # 14 readings, not 30
+    assert all(max(size) <= MAX_SIDE for _, size in fake_tesseract["calls"])
+    assert response.json()["ocr"]["meanConfidence"] == round((2 * 95.0 + 8 * 50.0) / 10, 1)  # pages 1-2 turned upright

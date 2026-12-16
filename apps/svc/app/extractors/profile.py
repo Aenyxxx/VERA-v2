@@ -11,10 +11,11 @@ from __future__ import annotations
 import datetime as dt
 import re
 
+from app.extractors.layout import profile_text
 from app.extractors.regex import extract_regex_entities
 
 # VERA-ALGO[EXT-04] BEGIN Profile normalization and education level for the auto-filled card
-# Raw entities -> profile: birthdate -> YYYY-MM-DD, height -> cm, education keywords -> highest education_level.   Ref: docs/ALGORITHM.md §4 EXT-04
+# Raw entities (read from the layout name + label pairs + the cleaned lines) -> profile: birthdate -> YYYY-MM-DD (numeric = MM/DD; day first only when the first number > 12), height -> cm, M / F -> male / female, education keywords -> highest education_level.   Ref: docs/ALGORITHM.md §4 EXT-04
 
 # Lowest -> highest, same order as the SQL enum education_level.
 EDUCATION_LEVELS = [
@@ -97,15 +98,21 @@ _MONTHS = {m: i + 1 for i, m in enumerate(
 
 
 def normalize_birthdate(raw: str) -> str:
-    """'July 10, 2002' / '10 July 2002' / '07/10/2002' (MM/DD/YYYY, PH convention) -> '2002-07-10'; else ''."""
-    s = raw.strip().lower().replace(",", " ")
+    """'July 10, 2002' / '10 July 2002' / '10-Jul-2002' / '2002-07-10' / '07/10/2002' -> '2002-07-10'; else ''.
+    Numeric dates are MM/DD/YYYY (PH convention); only when the first number is over 12 is it the day (25/01/1998).
+    Ordinals ("10th", "10th of July") and a missing space after the comma ("July 10,2002") are accepted."""
+    s = re.sub(r"(\d)(?:st|nd|rd|th)\b", r"\1", raw.strip().lower())
+    s = re.sub(r"\s+", " ", s.replace(",", " ")).strip()
     year = month = day = None
-    if m := re.fullmatch(r"([a-z]+)\.?\s+(\d{1,2})\s+(\d{4})", s):
+    if m := re.fullmatch(r"([a-z]+)\.? (\d{1,2})\.? ?(\d{4})", s):
         month, day, year = _MONTHS.get(m[1][:3]), int(m[2]), int(m[3])
-    elif m := re.fullmatch(r"(\d{1,2})\s+([a-z]+)\.?\s+(\d{4})", s):
+    elif m := re.fullmatch(r"(\d{1,2})[ -](?:of )?([a-z]+)\.?[ -](\d{4})", s):
         day, month, year = int(m[1]), _MONTHS.get(m[2][:3]), int(m[3])
+    elif m := re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", s):
+        year, month, day = int(m[1]), int(m[2]), int(m[3])
     elif m := re.fullmatch(r"(\d{1,2})[/-](\d{1,2})[/-](\d{4})", s):
-        month, day, year = int(m[1]), int(m[2]), int(m[3])
+        first, second, year = int(m[1]), int(m[2]), int(m[3])
+        month, day = (second, first) if first > 12 else (first, second)
     try:
         return dt.date(year, month, day).isoformat() if year and month and day else ""
     except ValueError:
@@ -113,20 +120,22 @@ def normalize_birthdate(raw: str) -> str:
 
 
 def height_to_cm(raw: str) -> float | None:
-    """'175 cm' -> 175.0; 5'8" -> 172.7 (1 ft = 30.48 cm, 1 in = 2.54 cm); outside 100-250 cm -> None."""
+    """'175 cm' -> 175.0; 5'8" / 5'8'' / 5’8” / 5 ft 8 in -> 172.7 (1 ft = 30.48 cm, 1 in = 2.54 cm); outside 100-250 cm -> None."""
     if m := re.search(r"(\d{2,3}(?:\.\d+)?)\s*(?:cm|centimeters?)", raw, re.I):
         cm = float(m[1])
-    elif m := re.search(r"(\d{1,2})\s*'\s*(?:(\d{1,2})\s*\")?", raw):
+    elif m := re.search(r"(\d{1,2})\s*(?:['’′]|ft\.?|feet|foot)\s*(\d{1,2})?", raw, re.I):
         cm = int(m[1]) * 30.48 + int(m[2] or 0) * 2.54
     else:
         return None
     return round(cm, 1) if 100 <= cm <= 250 else None
 
 
-def build_profile(text: str, sections: dict) -> dict:
-    """The auto-filled profile card (TRD §8). Missing values are "" (or None for height)."""
-    raw = extract_regex_entities(text)
-    gender = raw["gender"].lower()
+def build_profile(text: str, sections: dict, hints: dict | None = None) -> dict:
+    """The auto-filled profile card (TRD §8). Missing values are "" (or None for height).
+    Item 83 Part B: the personal fields read the text through layout.profile_text (the layout hints of the file, icons
+    removed, letter-spacing joined, contact items one per line); the education level reads the text and sections."""
+    raw = extract_regex_entities(profile_text(text, hints))
+    gender = {"m": "male", "f": "female"}.get(raw["gender"].lower(), raw["gender"].lower())  # "Sex: M" -> male
     return {
         "firstName": raw["first_name"],
         "middleName": raw["middle_name"],
@@ -137,9 +146,11 @@ def build_profile(text: str, sections: dict) -> dict:
         "birthdate": normalize_birthdate(raw["birth_date"]),
         "gender": gender if gender in ("male", "female") else "",
         "heightCm": height_to_cm(raw["height"]),
-        "addressLine": raw["address_line"],
+        "addressLine": raw["address_line"],                       # house no. / street (decision 46)
+        "barangay": raw["barangay"],                              # item 83: the API matches it to the dropdown
         "city": raw["city"],
         "province": raw["province"],
+        "zipCode": raw["zip_code"],                               # item 83
         "educationLevel": extract_education_level(sections, text),
     }
 # VERA-ALGO[EXT-04] END

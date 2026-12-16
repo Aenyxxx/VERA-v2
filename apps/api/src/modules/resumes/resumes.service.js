@@ -14,7 +14,7 @@ import { insertExtraction, insertResume } from "../applicant-profile/applicant-p
 import { findApplicantId } from "../documents/documents.repository.js";
 import { listJobs } from "../employment/employment.repository.js";
 import { reasonsComplete, reviewedJobs, writeReviewedJobs } from "../employment/employment.service.js";
-import { matchAddress } from "../geo/geo.data.js";
+import { matchAddress, matchBarangay } from "../geo/geo.data.js";
 import { hasApplicantProfile } from "../me/me.repository.js";
 
 import {
@@ -124,8 +124,11 @@ export async function parseResume({ userId, email, file, fileType = RESUME_TYPES
   if (replacing) return result;
   // The account email is the login and cannot be changed here (FR-PROF-05); the resume's email is ignored.
   // Decision 46: the extracted province / city names pre-select the PSGC dropdowns (null when no match).
+  // Item 83: so does the barangay, inside the matched city; the svc's zipCode pre-fills the ZIP as it is.
   const profile = extraction.profile ?? {};
-  return { profile: { ...profile, ...matchAddress(profile.province, profile.city), email }, ...result };
+  const address = matchAddress(profile.province, profile.city);
+  const barangayCode = matchBarangay(address.cityCode, profile.barangay);
+  return { profile: { ...profile, ...address, barangayCode, email }, ...result };
 }
 
 /**

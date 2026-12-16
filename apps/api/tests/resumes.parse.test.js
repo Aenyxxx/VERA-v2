@@ -61,7 +61,7 @@ describe("POST /api/applicant/resume/parse", () => {
     expect(res.status).toBe(200);
     expect(res.body.data).toEqual({
       // decision 46: no province / city extracted → no codes to pre-select
-      profile: { ...EXTRACTION.profile, provinceCode: null, cityCode: null, email: "applicant@vera.test" },
+      profile: { ...EXTRACTION.profile, provinceCode: null, cityCode: null, barangayCode: null, email: "applicant@vera.test" },
       warnings: [],
       fileName: "resume.pdf",
       yearsExperience: 2.5,
@@ -85,16 +85,18 @@ describe("POST /api/applicant/resume/parse", () => {
     expect(queries.some((sql) => sql.includes("insert into public.resume_draft"))).toBe(true);
   });
 
+  // Item 83: + the barangay (its code inside the matched city) and the ZIP code, passed as read. The rows are reused
+  // (not new uploads): the parse route allows 20 requests a minute and this file is near it.
   it.each([
-    ["Bulacan", "Malolos", { provinceCode: "0301400000", cityCode: "0301410000" }], // "City of Malolos" in PSGC
-    ["NCR", "Quezon City", { provinceCode: "1300000000", cityCode: "1381300000" }], // NCR → Metro Manila (A10)
-    ["Pampanga", "Angeles City", { provinceCode: "0305400000", cityCode: "0330100000" }], // HUC under its province
-    ["Bulacan", "Baliuag", { provinceCode: "0301400000", cityCode: null }], // old spelling: the applicant picks
-  ])("decision 46: the extracted %s / %s pre-select the PSGC codes", async (province, city, codes) => {
-    extractResume.mockResolvedValue({ ...EXTRACTION, profile: { ...EXTRACTION.profile, province, city } });
+    ["Bulacan", "Malolos", "Atlag", { provinceCode: "0301400000", cityCode: "0301410000", barangayCode: "0301410002" }], // "City of Malolos" in PSGC
+    ["NCR", "Quezon City", "Commonwealth", { provinceCode: "1300000000", cityCode: "1381300000", barangayCode: "1381300002" }], // NCR → Metro Manila (A10)
+    ["Pampanga", "Angeles City", "Balibago", { provinceCode: "0305400000", cityCode: "0330100000", barangayCode: "0330100001" }], // HUC under its province
+    ["Bulacan", "Baliuag", "Sabang", { provinceCode: "0301400000", cityCode: null, barangayCode: null }], // old spelling: the applicant picks (no city, no barangay guess)
+  ])("decision 46: the extracted %s / %s / %s pre-select the PSGC codes", async (province, city, barangay, codes) => {
+    extractResume.mockResolvedValue({ ...EXTRACTION, profile: { ...EXTRACTION.profile, province, city, barangay, zipCode: "2009" } });
     const res = await upload();
     expect(res.status).toBe(200);
-    expect(res.body.data.profile).toMatchObject({ province, city, ...codes });
+    expect(res.body.data.profile).toMatchObject({ province, city, barangay, zipCode: "2009", ...codes });
   });
 
   it("removes the previous draft file when a new resume is parsed", async () => {

@@ -99,4 +99,19 @@ describe("geo data (decision 46)", () => {
   ])("matchAddress(%j, %j)", (province, city, expected) => {
     expect(geo.matchAddress(province, city)).toEqual(expected);
   });
+
+  // Item 83: the resume reader's barangay name → its code inside the matched city (pre-selects the dropdown).
+  it.each([
+    ["0305416000", "Dolores", "0305416001"],
+    ["0305416000", "DOLORES", "0305416001"], // case and accents do not matter (normalizePlace)
+    ["0301402000", "Sabang", "0301402002"], // City of Baliwag has two barangays: the named one
+    ["1380600000", "1", "1380601001"], // "Brgy. 1" → "Barangay 1 (Tondo I)"
+    ["1380600000", "Barangay 1", "1380601001"],
+    ["0301402000", "Dolores", null], // not in that city
+    ["0301402000", "", null],
+    [null, "Dolores", null], // no city matched: no guess
+    ["9999999999", "Dolores", null], // unknown city
+  ])("matchBarangay(%j, %j)", (cityCode, name, expected) => {
+    expect(geo.matchBarangay(cityCode, name)).toBe(expected);
+  });
 });

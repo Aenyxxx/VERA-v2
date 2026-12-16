@@ -98,3 +98,18 @@ export function matchAddress(provinceName, cityName) {
   const found = cityKey ? cities.filter((c) => normalizePlace(c.name) === cityKey) : [];
   return found.length === 1 ? { provinceCode: found[0].provinceCode, cityCode: found[0].code } : { provinceCode: null, cityCode: null };
 }
+
+/**
+ * Item 83: the resume reader's barangay name → its code inside the matched city, to pre-select the barangay dropdown
+ * (never scored; the applicant checks it). The name may be written with or without "Barangay" ("Brgy. 1" → PSGC
+ * "Barangay 1 (Tondo I)"). Only one barangay of that city may match; otherwise null (no guess).
+ * @returns {string|null}
+ */
+export function matchBarangay(cityCode, barangayName) {
+  const rows = cityCode ? load().barangaysByCity.get(cityCode) : null;
+  const key = normalizePlace(barangayName);
+  if (!rows || !key) return null;
+  const wanted = new Set([key, `barangay ${key}`]);
+  const found = [...rows].filter(([, name]) => wanted.has(normalizePlace(name)));
+  return found.length === 1 ? found[0][0] : null;
+}

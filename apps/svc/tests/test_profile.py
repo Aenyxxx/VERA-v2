@@ -80,6 +80,21 @@ def test_height_to_cm(raw, cm):
 
 
 @pytest.mark.parametrize(
+    "raw, cm",
+    [
+        ("5'9''", 175.3),                  # two single quotes for inches (was read as 5 ft = 152.4)
+        ("5’3”", 160.0),         # Word's curly quotes
+        ("5′9″", 175.3),         # prime and double prime
+        ("5 ft 9 in", 175.3),
+        ("5ft. 9in.", 175.3),
+        ("5 feet", 152.4),
+    ],
+)
+def test_height_to_cm_other_feet_and_inch_marks(raw, cm):  # item 83
+    assert height_to_cm(raw) == cm
+
+
+@pytest.mark.parametrize(
     "raw, iso",
     [
         ("July 10, 2002", "2002-07-10"),
@@ -92,6 +107,32 @@ def test_height_to_cm(raw, cm):
 )
 def test_normalize_birthdate(raw, iso):
     assert normalize_birthdate(raw) == iso
+
+
+@pytest.mark.parametrize(
+    "raw, iso",
+    [
+        ("January 5,1998", "1998-01-05"),       # no space after the comma
+        ("January 5. 1998", "1998-01-05"),      # OCR read the comma as a dot
+        ("January 5th, 1998", "1998-01-05"),
+        ("5th of January 1998", "1998-01-05"),
+        ("5 Jan 1998", "1998-01-05"),
+        ("5-Jan-1998", "1998-01-05"),
+        ("1998-01-05", "1998-01-05"),           # ISO
+        ("05/01/1998", "1998-05-01"),           # still MM/DD (owner, Dec 16)
+        ("25/01/1998", "1998-01-25"),           # first number over 12: the day
+        ("13/13/1998", ""),                     # no month 13 either way
+        ("Smarch 5, 1998", ""),                 # not a month
+    ],
+)
+def test_normalize_birthdate_more_forms(raw, iso):  # item 83
+    assert normalize_birthdate(raw) == iso
+
+
+@pytest.mark.parametrize("line, gender", [("Sex: M", "male"), ("Sex: F", "female"), ("Gender: Female", "female"), ("Sex: Mf", "")])
+def test_build_profile_gender_letters(line, gender):  # item 83
+    text = "Ana Cruz\n" + line
+    assert build_profile(text, split_sections(text))["gender"] == gender
 
 
 # ------------------------------------------------------------------ whole profile
@@ -110,17 +151,19 @@ def test_build_profile_from_resume_text():
         "Cash handling, MS Office"
     )
     assert build_profile(text, split_sections(text)) == {
-        "firstName": "JUAN",
+        "firstName": "Juan",                                    # item 83: ALL-CAPS names in Title Case
         "middleName": "",
-        "lastName": "DELA CRUZ",
+        "lastName": "Dela Cruz",
         "suffix": "",
         "email": "juan@example.com",
         "contactNumber": "0917-123-4567",
         "birthdate": "2002-07-10",
         "gender": "male",
         "heightCm": 172.7,
-        "addressLine": "Blk 5 Lot 3, Brgy. San Jose",
+        "addressLine": "Blk 5 Lot 3",                           # item 83: the barangay has its own field
+        "barangay": "San Jose",
         "city": "Baliuag",
         "province": "Bulacan",
+        "zipCode": "",
         "educationLevel": "senior_high",
     }
