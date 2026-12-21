@@ -2,7 +2,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/apiClient", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -469,6 +469,70 @@ describe("VacancyForm", () => {
       await user.click(screen.getByRole("button", { name: "Save draft" }));
       expect(await screen.findByText("Choose at least one skill")).toBeInTheDocument();
       expect(onSubmit).not.toHaveBeenCalled();
+    });
+
+    describe("item 86: the picker's lists scroll in their own boxes", () => {
+      const scrollIntoView = vi.fn();
+      beforeEach(() => {
+        Element.prototype.scrollIntoView = scrollIntoView;
+      });
+      afterEach(() => {
+        delete Element.prototype.scrollIntoView;
+        scrollIntoView.mockClear();
+      });
+
+      it("the chosen skills sit in a box; the search, its error, the hint and Add a skill to the bank stay outside; a new pick is scrolled into view", async () => {
+        const { user } = renderForm();
+        await user.selectOptions(screen.getByLabelText("Company"), "co-1");
+        await set(user, "Job title", "Cashier");
+        await set(user, "Description", "x");
+        await set(user, "Key responsibilities", "x");
+        await set(user, "Passing score (%)", "75");
+        await user.click(screen.getByRole("button", { name: "Save draft" }));
+        const error = await screen.findByText("Choose at least one skill");
+        expect(error.closest('[data-slot="skill-scroll"]')).toBeNull();
+
+        const customer = await within(await screen.findByRole("region", { name: "Skills in the bank" })).findByRole("group", { name: "Customer-facing" });
+        await user.click(within(customer).getByRole("button", { name: "Cash handling" }));
+        expect(scrollIntoView).not.toHaveBeenCalled(); // the first pick: the box has just appeared
+        await user.click(within(customer).getByRole("button", { name: "Customer service" }));
+        expect(scrollIntoView).toHaveBeenCalledOnce();
+        expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+        expect(scrollIntoView.mock.contexts[0]).toHaveTextContent("Customer service");
+
+        const box = screen.getByRole("group", { name: "Chosen skills" });
+        expect(box).toHaveAttribute("data-slot", "skill-scroll");
+        expect(box).toHaveClass("max-h-64", "overflow-y-auto");
+        expect(box).toContainElement(screen.getByRole("list", { name: "Chosen skills" }));
+        for (const outside of [
+          screen.getByPlaceholderText("Search the skills bank (skill or other wording)"),
+          screen.getByText(/Click a skill to add it/),
+          screen.getByRole("button", { name: "Add a skill to the bank" }),
+        ]) {
+          expect(box).not.toContainElement(outside);
+        }
+      });
+
+      it("the bank: one box for every category (no box per grid), each heading sticky on the bank's background; the 'Only the first' note outside", async () => {
+        api.list.mockResolvedValue({ data: BANK, meta: { truncated: true } });
+        renderForm();
+        const browse = await screen.findByRole("region", { name: "Skills in the bank" });
+        const box = await within(browse).findByRole("group", { name: "Skills in the bank" });
+        expect(box).toHaveAttribute("data-slot", "skill-scroll");
+        expect(box).toHaveClass("max-h-64", "overflow-y-auto");
+        expect(browse.querySelectorAll('[data-slot="skill-scroll"]')).toHaveLength(1); // no nested scroll box
+        expect(browse).toHaveClass("bg-surface-subtle");
+        for (const name of ["Customer-facing", "Technical"]) {
+          const group = within(box).getByRole("group", { name });
+          const heading = within(group).getByRole("heading", { name });
+          expect(heading.tagName).toBe("H4"); // the same element and text as before
+          expect(heading).toHaveClass("sticky", "top-0", "z-10", "bg-surface-subtle");
+          expect(group.querySelector('[data-slot="skill-scroll"]')).toBeNull();
+        }
+        const note = screen.getByText("Only the first skills are shown. Type to search the rest.");
+        expect(browse).toContainElement(note);
+        expect(box).not.toContainElement(note);
+      });
     });
 
     it("a draft made before the bank shows 'Not linked to the bank' with its typed text and must pick from the bank", async () => {

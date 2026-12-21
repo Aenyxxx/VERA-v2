@@ -19,6 +19,8 @@ import { needsCheck, skillProblem, SKILLS_MAX } from "./skills";
  * Decision 66: `readOnly` (My Profile) shows the chips with their labels only: no ×, no Add (skills change only at the
  * review right after an upload).
  * Item 77: the chips sit in tidy columns (SkillGrid); `columns="narrow"` (at most 2) for a dialog or a card.
+ * Item 86: a long list scrolls inside its own box; the Add field, its error and the count stay below the box, always
+ * visible, and an added skill is scrolled into view.
  */
 export function SkillChips({ skills, onChange, lowConfidenceWords = [], disabled = false, readOnly = false, columns = "wide" }) {
   const inputId = useId();
@@ -45,6 +47,7 @@ export function SkillChips({ skills, onChange, lowConfidenceWords = [], disabled
         <SkillGrid
           label="Skills"
           columns={columns}
+          revealAdded={!readOnly}
           items={skills}
           getKey={(skill) => skill}
           renderItem={(skill) => {

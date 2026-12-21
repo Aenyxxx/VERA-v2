@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 
 import { EmptyState } from "@/components/shared/EmptyState";
 import { PageHeader } from "@/components/shared/PageHeader";
+import { SkillScrollBox } from "@/components/shared/SkillGrid";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { openSignedUrl } from "@/features/documents/api";
@@ -22,18 +23,23 @@ function Tile({ label, value, detail }) {
   );
 }
 
-/** A changed value: lists show removed items struck through and added items in green; text shows before → now. */
-function Value({ value, marked = [], tone }) {
+/**
+ * A changed value: lists show removed items struck through and added items in green; text shows before → now.
+ * Item 86: a list (the skills) scrolls inside its own box, still one per line; `label` names the box.
+ */
+function Value({ value, marked = [], tone, label }) {
   if (Array.isArray(value)) {
     if (value.length === 0) return <span className="text-muted-foreground">None</span>;
     return (
-      <ul className="flex flex-col gap-0.5">
-        {value.map((item) => (
-          <li key={item} className={cn(marked.includes(item) && (tone === "removed" ? "text-error line-through" : "font-semibold text-success"))}>
-            {item}
-          </li>
-        ))}
-      </ul>
+      <SkillScrollBox label={label}>
+        <ul className="flex flex-col gap-0.5">
+          {value.map((item) => (
+            <li key={item} className={cn(marked.includes(item) && (tone === "removed" ? "text-error line-through" : "font-semibold text-success"))}>
+              {item}
+            </li>
+          ))}
+        </ul>
+      </SkillScrollBox>
     );
   }
   if (!value) return <span className="text-muted-foreground">—</span>;
@@ -189,8 +195,8 @@ export default function ResumeHistory() {
                   {whatChanged.map((row) => (
                     <tr key={row.field} className="border-b border-border/60 align-top">
                       <th scope="row" className="py-2 pr-4 font-semibold text-heading">{row.label}</th>
-                      <td className="py-2 pr-4"><Value value={row.before} marked={row.removed ?? []} tone="removed" /></td>
-                      <td className="py-2"><Value value={row.now} marked={row.added ?? []} tone="added" /></td>
+                      <td className="py-2 pr-4"><Value value={row.before} marked={row.removed ?? []} tone="removed" label={`${row.label} before`} /></td>
+                      <td className="py-2"><Value value={row.now} marked={row.added ?? []} tone="added" label={`${row.label} now`} /></td>
                     </tr>
                   ))}
                 </tbody>

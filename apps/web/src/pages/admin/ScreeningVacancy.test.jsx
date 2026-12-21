@@ -172,7 +172,11 @@ describe("Review sheet (FR-SCR-02..06)", () => {
     const matched = within(dialog).getByRole("list", { name: "Matched" });
     expect(within(matched).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Handling cash"]);
     expect(matched).toHaveClass("grid", "grid-cols-1", "sm:grid-cols-2", "lg:grid-cols-3");
-    expect(matched.previousElementSibling.textContent).toBe("Matched:");
+    // item 86: the list scrolls in its own box, still right under its label
+    const matchedBox = within(dialog).getByRole("group", { name: "Matched" });
+    expect(matchedBox).toContainElement(matched);
+    expect(matchedBox).toHaveClass("max-h-64", "overflow-y-auto");
+    expect(matchedBox.parentElement.previousElementSibling.textContent).toBe("Matched:");
     expect(within(dialog).getByText("Missing:").nextElementSibling.textContent).toBe("none");
     expect(within(dialog).queryByRole("list", { name: "Missing" })).not.toBeInTheDocument();
     // only the stored values: matching score and the two section scores

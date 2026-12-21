@@ -88,6 +88,25 @@ describe("Resume history (decision 44)", () => {
     expect(within(table).getAllByText("Cash handling").every((el) => !el.className.includes("line-through"))).toBe(true);
   });
 
+  it("item 86: the before / now skills each scroll in their own box, still one per line with the same marks; text stays plain", async () => {
+    renderPage();
+    const table = await screen.findByRole("table");
+    for (const [name, items, marked] of [
+      ["Skills before", ["Cash handling", "POS system"], ["POS system", "line-through"]],
+      ["Skills now", ["Cash handling", "Inventory"], ["Inventory", "text-success"]],
+    ]) {
+      const box = within(table).getByRole("group", { name });
+      expect(box).toHaveAttribute("data-slot", "skill-scroll");
+      expect(box).toHaveClass("max-h-64", "overflow-y-auto", "print:max-h-none");
+      const list = within(box).getByRole("list");
+      expect(list).toHaveClass("flex", "flex-col"); // one per line, no columns
+      expect(list).not.toHaveClass("grid");
+      expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(items);
+      expect(within(list).getByText(marked[0])).toHaveClass(marked[1]);
+    }
+    expect(within(table).getAllByRole("group")).toHaveLength(2); // the contact number is text, not boxed
+  });
+
   it("Download v1 / Download latest / Open latest resume ask for short signed links", async () => {
     const user = renderPage();
     await user.click(await screen.findByRole("button", { name: "Download v1" }));

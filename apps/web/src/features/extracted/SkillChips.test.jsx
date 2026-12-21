@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/apiClient", async (importOriginal) => ({ ...(await importOriginal()), api: { post: vi.fn() } }));
 
@@ -112,5 +112,46 @@ describe("SkillChips", () => {
   it("decision 66: readOnly with no skills", () => {
     renderChips({ initial: [], readOnly: true });
     expect(screen.getByText("No skills were read from your resume.")).toBeInTheDocument();
+  });
+});
+
+describe("item 86: the chips scroll in their own box", () => {
+  const scrollIntoView = vi.fn();
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = scrollIntoView;
+  });
+  afterEach(() => {
+    delete Element.prototype.scrollIntoView;
+    scrollIntoView.mockClear();
+  });
+
+  it("an added skill is scrolled into view (block: nearest); a removal scrolls nothing", async () => {
+    const user = renderChips({ initial: ["Cash handling", "POS system"] });
+    expect(scrollIntoView).not.toHaveBeenCalled();
+    await user.type(screen.getByLabelText("Add a skill"), "Forklift operation{Enter}");
+    expect(scrollIntoView).toHaveBeenCalledOnce();
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+    expect(scrollIntoView.mock.contexts[0]).toHaveTextContent("Forklift operation");
+    await user.click(screen.getByRole("button", { name: "Remove POS system" }));
+    expect(scrollIntoView).toHaveBeenCalledOnce();
+  });
+
+  it("the Add field, its error and the count stay outside the box; readOnly (My Profile) is boxed too", async () => {
+    const user = renderChips({ initial: ["Cash handling"] });
+    const box = screen.getByRole("group", { name: "Skills" });
+    expect(box).toHaveClass("max-h-64", "overflow-y-auto");
+    expect(box).toContainElement(screen.getByRole("list", { name: "Skills" }));
+    await user.type(screen.getByLabelText("Add a skill"), "Go{Enter}");
+    const error = screen.getByText("A skill needs at least 3 characters.");
+    for (const outside of [screen.getByLabelText("Add a skill"), screen.getByRole("button", { name: "Add" }), error, screen.getByText(/1 of 50 skills/)]) {
+      expect(box).not.toContainElement(outside);
+    }
+    expect(scrollIntoView).not.toHaveBeenCalled(); // nothing was added
+  });
+
+  it("readOnly (My Profile): the same box; nothing to add, so nothing scrolls", async () => {
+    renderChips({ initial: ["Cash handling", "POS system"], readOnly: true });
+    expect(screen.getByRole("group", { name: "Skills" })).toContainElement(screen.getByRole("list", { name: "Skills" }));
+    expect(scrollIntoView).not.toHaveBeenCalled();
   });
 });

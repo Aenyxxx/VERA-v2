@@ -4,7 +4,7 @@ import { useController } from "react-hook-form";
 
 import { Chip } from "@/components/shared/Chip";
 import { FieldError } from "@/components/shared/FieldError";
-import { SkillGrid } from "@/components/shared/SkillGrid";
+import { SkillGrid, SkillScrollBox } from "@/components/shared/SkillGrid";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -33,6 +33,9 @@ function groupByCategory(options) {
  *   user keeps their place; click, Enter and Space do nothing). Only its × in the chosen list removes it.
  * - The chosen skills, in order, sit above as removable chips; the order is the order matching reads.
  * - Item 77: the chosen skills and each category's options are in tidy columns (SkillGrid).
+ * - Item 86: the chosen skills scroll in their own box (a new pick is scrolled into view); the bank's categories scroll
+ *   together in one box, each category heading staying at the top while its group scrolls. The search, its error, the
+ *   hint and the "Only the first skills" note stay outside the boxes.
  * - "+ Add a skill to the bank" opens the skill panel; the new skill is added to the vacancy.
  * The form field is `skillIds` (API errors land on it); the API writes required_skills from the names.
  * `initialSkills` = the vacancy's stored skills (names for the chosen chips). Item 72: `onChosenSkills(skills)` gets the
@@ -74,6 +77,7 @@ export function SkillPicker({ control, initialSkills = [], onChosenSkills }) {
         <SkillGrid
           label="Chosen skills"
           ordered
+          revealAdded
           items={chosen}
           getKey={(id) => id}
           renderItem={(id) => (
@@ -121,36 +125,42 @@ export function SkillPicker({ control, initialSkills = [], onChosenSkills }) {
             {debounced ? `No skill or wording matches "${debounced}".` : "The skills bank has no active skills yet."}
           </p>
         ) : (
-          groupByCategory(list).map(([category, skills]) => (
-            <div key={category} role="group" aria-label={category} className="flex flex-col gap-1.5">
-              <h4 className="text-label-sm font-semibold text-muted-foreground uppercase">{category}</h4>
-              <SkillGrid
-                items={skills}
-                getKey={(skill) => skill.skillId}
-                renderItem={(skill) => {
-                  const selected = chosen.includes(skill.skillId);
-                  return (
-                    // item 77: a chosen skill stays focusable (no native disabled), so focus never jumps to <body>
-                    <button
-                      type="button"
-                      aria-pressed={selected}
-                      aria-disabled={selected || undefined}
-                      onClick={() => add(skill)}
-                      className={cn(
-                        "inline-flex min-h-8 items-center gap-1 rounded-full px-3 py-1 text-left text-body-sm font-medium ring-1 outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/40",
-                        selected
-                          ? "bg-primary/80 text-primary-foreground ring-primary/80 aria-disabled:cursor-default"
-                          : "bg-card text-heading ring-border hover:ring-primary",
-                      )}
-                    >
-                      {selected ? <Check className="size-3.5 shrink-0" aria-hidden="true" /> : <Plus className="size-3.5 shrink-0" aria-hidden="true" />}
-                      {skill.name}
-                    </button>
-                  );
-                }}
-              />
+          // item 86: one scroll box for every category (no box per grid); the heading sticks while its group scrolls
+          <SkillScrollBox label={debounced ? "Matching skills" : "Skills in the bank"}>
+            <div className="flex flex-col gap-3">
+              {groupByCategory(list).map(([category, skills]) => (
+                <div key={category} role="group" aria-label={category} className="flex flex-col gap-1.5">
+                  <h4 className="sticky top-0 z-10 bg-surface-subtle text-label-sm font-semibold text-muted-foreground uppercase">{category}</h4>
+                  <SkillGrid
+                    scroll={false}
+                    items={skills}
+                    getKey={(skill) => skill.skillId}
+                    renderItem={(skill) => {
+                      const selected = chosen.includes(skill.skillId);
+                      return (
+                        // item 77: a chosen skill stays focusable (no native disabled), so focus never jumps to <body>
+                        <button
+                          type="button"
+                          aria-pressed={selected}
+                          aria-disabled={selected || undefined}
+                          onClick={() => add(skill)}
+                          className={cn(
+                            "inline-flex min-h-8 items-center gap-1 rounded-full px-3 py-1 text-left text-body-sm font-medium ring-1 outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/40",
+                            selected
+                              ? "bg-primary/80 text-primary-foreground ring-primary/80 aria-disabled:cursor-default"
+                              : "bg-card text-heading ring-border hover:ring-primary",
+                          )}
+                        >
+                          {selected ? <Check className="size-3.5 shrink-0" aria-hidden="true" /> : <Plus className="size-3.5 shrink-0" aria-hidden="true" />}
+                          {skill.name}
+                        </button>
+                      );
+                    }}
+                  />
+                </div>
+              ))}
             </div>
-          ))
+          </SkillScrollBox>
         )}
         {options.data?.meta?.truncated && (
           <p className="text-body-sm text-muted-foreground">Only the first skills are shown. Type to search the rest.</p>

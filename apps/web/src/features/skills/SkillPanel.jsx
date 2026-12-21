@@ -162,9 +162,10 @@ function SkillForm({ skill, categories, onSaved, onClose }) {
       <div className="flex flex-col gap-2">
         <Label htmlFor="skill-alias">Other names on resumes</Label>
         {aliases.length > 0 && (
-          // item 77: tidy columns, as every skill list
+          // item 77: tidy columns, as every skill list; item 86: in its own scroll box, a new wording scrolled into view
           <SkillGrid
             label="Other names on resumes"
+            revealAdded
             items={aliases}
             getKey={(alias) => alias.toLowerCase()}
             renderItem={(alias) => <Chip onRemove={() => setAliases(aliases.filter((a) => a !== alias))}>{alias}</Chip>}

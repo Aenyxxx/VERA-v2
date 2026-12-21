@@ -73,7 +73,11 @@ describe("Printable endorsement", () => {
     const matched = within(ana).getByRole("list", { name: "Matched skills" });
     expect(within(matched).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Handling cash", "Customer service"]);
     expect(matched).toHaveClass("grid", "grid-cols-1", "sm:grid-cols-2", "lg:grid-cols-3", "print:grid-cols-3");
-    expect(matched.previousElementSibling.textContent).toBe("Matched skills:");
+    // item 86: the list scrolls in its own box (opened up on paper), still right under its label
+    const box = within(ana).getByRole("group", { name: "Matched skills" });
+    expect(box).toContainElement(matched);
+    expect(box).toHaveClass("max-h-64", "print:max-h-none", "print:overflow-visible", "print:mask-none");
+    expect(box.parentElement.previousElementSibling.textContent).toBe("Matched skills:");
     const ben = screen.getByRole("region", { name: "Profile of Ben Reyes" });
     expect(within(ben).getByText("Matched skills:").nextElementSibling.textContent).toBe("none");
     expect(within(ben).queryByRole("list", { name: "Matched skills" })).not.toBeInTheDocument();

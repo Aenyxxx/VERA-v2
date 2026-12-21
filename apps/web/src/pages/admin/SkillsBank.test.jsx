@@ -207,6 +207,33 @@ describe("skill panel", () => {
     expect(toast.success).toHaveBeenCalledWith("Skill saved");
   });
 
+  it("item 86: the wording chips scroll in their own box; a new wording is scrolled into view; the field, hint and error stay outside", async () => {
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    try {
+      const user = userEvent.setup();
+      renderAt("/admin/skills/s1");
+      const panel = await screen.findByRole("dialog", { name: "Cashiering" });
+      const input = await within(panel).findByRole("textbox", { name: "Other names on resumes" });
+      const box = within(panel).getByRole("group", { name: "Other names on resumes" });
+      expect(box).toHaveAttribute("data-slot", "skill-scroll");
+      expect(box).toContainElement(within(panel).getByRole("list", { name: "Other names on resumes" }));
+      expect(scrollIntoView).not.toHaveBeenCalled();
+      await user.type(input, "payment processing{Enter}");
+      expect(scrollIntoView).toHaveBeenCalledOnce();
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+      expect(scrollIntoView.mock.contexts[0]).toHaveTextContent("payment processing");
+      await user.type(input, "till operation{Enter}"); // already listed → the field's error, nothing added
+      const error = within(panel).getByText('"till operation" is already in the list.');
+      for (const outside of [input, within(panel).getByRole("button", { name: "Add" }), within(panel).getByText(/Words applicants write on resumes/), error]) {
+        expect(box).not.toContainElement(outside);
+      }
+      expect(scrollIntoView).toHaveBeenCalledOnce();
+    } finally {
+      delete Element.prototype.scrollIntoView;
+    }
+  });
+
   it("the API's field message shows on the field (e.g. wording another skill has)", async () => {
     api.patch.mockRejectedValue(
       new ApiError(409, "CONFLICT", '"till operation" is already another name for a different skill.', [

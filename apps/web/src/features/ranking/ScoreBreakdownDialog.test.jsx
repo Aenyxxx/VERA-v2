@@ -68,7 +68,11 @@ describe("ScoreBreakdownDialog", () => {
       expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(skills);
       expect(list).toHaveClass("grid", "grid-cols-1", "sm:grid-cols-2");
       expect(list).not.toHaveClass("lg:grid-cols-3");
-      expect(list.previousElementSibling.textContent).toBe(label);
+      // item 86: the list scrolls in its own box, still right under its label
+      const box = within(dialog).getByRole("group", { name });
+      expect(box).toContainElement(list);
+      expect(box).toHaveClass("max-h-64", "overflow-y-auto");
+      expect(box.parentElement.previousElementSibling.textContent).toBe(label);
     }
   });
 
