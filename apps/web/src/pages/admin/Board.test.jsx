@@ -1,14 +1,17 @@
-// Application board (decision 58, p13 / p15; A4, A18, A24). The board draws one vacancy's applications by stage from
-// GET /api/admin/board and moves cards only through moves.js: a simple step waits 6 s behind Undo before the existing
-// /advance request (Undo = nothing sent; a second move, the List switch or leaving the page sends it at once); a move
-// with consequences opens its existing dialog (Cancel sends nothing); a refused move stays with its reason; a 409 after
-// the commit shows the server's message and refetches. Desktop drags with the keyboard sensor (dnd-kit); phones use
-// stage chips and "Move to…". Decision 74: the card's email, last update and Inactive badge, and the account menu
-// (Deactivate / Activate with the existing dialog, Early reapply).
-// Item 81 (adviser revision): the board is the Board view of each vacancy's endorsement page
-// (/admin/endorsements/:vacancyId?view=board), so it is rendered through that page. Only the endorsement stages
-// (Endorsed / Final interview … Deployed, Closed) and only endorsed applications (a Closed card needs its endorsement
-// item). No vacancy, client or city pickers, no "Not applied to a job", no "Other jobs" (item 80: User Management).
+// Application board (decision 58, p13 / p15; A18, A24). The board draws one vacancy's applications by stage from
+// GET /api/admin/board and moves cards only through moves.js; a refused move stays with its reason. Desktop drags with
+// the keyboard sensor (dnd-kit); phones use stage chips and "Move to…". Decision 74: the card's email, last update and
+// Inactive badge, and the account menu (Deactivate / Activate with the existing dialog, Early reapply).
+// Item 81 (adviser revision): the board belongs to each vacancy's endorsement page (/admin/endorsements/:vacancyId), so
+// it is rendered through that page. Only the endorsement stages (Endorsed / Final interview … Deployed, Closed) and
+// only endorsed applications (a Closed card needs its endorsement item). No vacancy, client or city pickers, no "Not
+// applied to a job", no "Other jobs" (item 80: User Management).
+// Item 85 (owner): the board is the page's ONLY view (no List | Board switch; any old ?view= replaces itself). Cards
+// move FORWARD only, and every allowed move asks first: the three stage steps open the Move confirm (focus on Cancel;
+// Move disabled while the request runs; Cancel / Escape / an error put the card back and the focus on it), the other
+// moves their existing dialog with the same sentence (their errors stay in the dialog). Item 81's 6 s Undo is gone.
+// The List's features live on the board: the Printable pages menu, each card's Details (rank, type, batch, final
+// interview, instructions, remarks, Schedule final interview / Change time), the existing dialogs' texts and toasts.
 import { BOARD_COLUMNS, boardColumnOf } from "@vera/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -87,6 +90,10 @@ const GIL = card("a-gil", "Gil Ong", "interview_confirmed", {
 });
 const HIDDEN = [BEN, DAN, EVA, FE, GIL];
 const ALL = [ANA, HANA, CARLA, JO, KIM, LIA, ...HIDDEN];
+// extra cards for some tests (item 85: the List's per-stage dialogs, now reached through the board)
+const FAY = card("a-fay", "Fay Go", "for_requirements", { itemId: "item-fay", finalScore: 76 });
+const BEA = card("a-bea", "Bea Cruz", "endorsed", { itemId: "item-bea", finalScore: 75 }); // an old row: no final interview yet
+const OLD = card("a-old", "Odi Lim", "for_hiring", { itemId: "item-old", finalScore: 74 }); // an old For hiring row
 
 function boardOf(cards = ALL, vacancy = VACANCY) {
   return {
@@ -105,7 +112,23 @@ function boardOf(cards = ALL, vacancy = VACANCY) {
   };
 }
 
-/** GET /api/admin/endorsements/:vacancyId: the page's header and its List view (one batch). */
+const row = (itemId, applicationId, applicantName, status, rank, extra = {}) => ({
+  itemId,
+  applicationId,
+  applicantName,
+  applicantType: "experienced",
+  status,
+  rank,
+  finalScore: 80,
+  outcome: "pending",
+  clientInterviewAt: null,
+  finalInterviewDetails: null,
+  outcomeRemarks: null,
+  outcomeRecordedAt: null,
+  ...extra,
+});
+
+/** GET /api/admin/endorsements/:vacancyId: the page's header, the Printable pages menu and each card's Details. */
 const ENDORSEMENT_VIEW = {
   vacancy: { vacancyId: VACANCY_ID, jobTitle: "Cashier", companyName: "Kabayan Mart", status: "endorsing", slotsNeeded: 3, endorsementCount: 4, hiredCount: 1, passedCount: 0 },
   endorsements: [
@@ -113,22 +136,21 @@ const ENDORSEMENT_VIEW = {
       endorsementId: "e1",
       sentAt: "2030-10-10T06:00:00.000Z",
       items: [
-        {
-          itemId: "item-ana",
-          applicationId: "a-ana",
-          applicantName: "Ana Reyes",
-          applicantType: "experienced",
-          status: "final_interview_scheduled",
-          rank: 1,
+        row("item-ana", "a-ana", "Ana Reyes", "final_interview_scheduled", 1, {
           finalScore: 83.1,
-          outcome: "pending",
           clientInterviewAt: "2030-10-16T01:30:00.000Z",
           finalInterviewDetails: "Bring two valid IDs.",
-          outcomeRemarks: null,
-          outcomeRecordedAt: null,
-        },
+        }),
+        row("item-hana", "a-hana", "Hana Uy", "for_training", 2, { applicantType: "first_time" }),
+        row("item-carla", "a-carla", "Carla Tan", "for_orientation", 3),
+        row("item-jo", "a-jo", "Jo Lee", "hired", 4, { outcome: "hired", outcomeRemarks: "Started on Dec 1." }),
+        row("item-fay", "a-fay", "Fay Go", "for_requirements", 5),
+        row("item-bea", "a-bea", "Bea Cruz", "endorsed", 6),
+        row("item-old", "a-old", "Odi Lim", "for_hiring", 7),
       ],
     },
+    // a batch whose applicants all left: it keeps its Printable page (the List showed it with no row)
+    { endorsementId: "e0", sentAt: "2030-10-01T06:00:00.000Z", items: [] },
   ],
 };
 
@@ -148,8 +170,10 @@ function LocationProbe() {
   return <span data-testid="location">{`${location.pathname}${location.search}`}</span>;
 }
 
-function renderBoard(path = `/admin/endorsements/${VACANCY_ID}?view=board`) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+const PAGE = `/admin/endorsements/${VACANCY_ID}`;
+
+function renderBoard(path = PAGE) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   const router = createMemoryRouter(
     [
       {
@@ -186,25 +210,25 @@ function renderBoard(path = `/admin/endorsements/${VACANCY_ID}?view=board`) {
 const BOARD_PATH = `/admin/board?vacancyId=${VACANCY_ID}`;
 const boardCalls = () => api.get.mock.calls.filter(([p]) => p.startsWith("/admin/board"));
 const column = (label) => screen.getByRole("region", { name: new RegExp(`^${label.replace(/[/]/g, "\\/")}, \\d+$`) });
-const pendingToast = () => toast.info.mock.calls.find(([text]) => text.includes("Sending in"));
+/** The same while a modal dialog is open (the page behind it is hidden from the accessibility tree). */
+const behind = (label) => screen.getByRole("region", { name: new RegExp(`^${label.replace(/[/]/g, "\\/")}, \\d+$`), hidden: true });
 const ENDORSEMENT_LABELS = ["Endorsed / Final interview", "For training", "For requirements", "For orientation", "Deployed", "Closed"];
+const SENTENCE = (name, from, to) => `Move ${name} from ${from} to ${to}? This can't be moved back on the board.`;
+const confirmName = (name, from, to) => `Move ${name} from ${from} to ${to}?`;
 
 /** Opens a card's "Move to…" and chooses a target (desktop button or phone card). */
 async function moveVia(user, name, choice) {
   await user.click(screen.getByRole("button", { name: `Move ${name} to…` }));
-  const dialog = screen.getByRole("dialog");
+  const dialog = screen.getByRole("dialog", { name: `Move ${name} to…` });
   await user.click(within(dialog).getByRole("button", { name: new RegExp(choice) }));
 }
 
-/**
- * The same with fireEvent, for the fake-timer tests: userEvent goes through Testing Library's async wrapper, which
- * waits on a setTimeout(0) that Vitest's fake timers never run (it only advances Jest's), so the test would hang.
- */
-function moveNow(name, choice) {
-  fireEvent.click(screen.getByRole("button", { name: `Move ${name} to…` }));
-  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: new RegExp(choice) }));
+/** Waits until exactly one dialog is open (the Move to sheet has gone) and returns it. */
+async function onlyDialog(name) {
+  const dialog = await screen.findByRole("dialog", { name });
+  await waitFor(() => expect(screen.getAllByRole("dialog")).toHaveLength(1));
+  return dialog;
 }
-const fakeTimers = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -232,21 +256,33 @@ describe("Application board: page and states", () => {
     }
   });
 
-  it("item 81: the vacancy's endorsement page shows its header and the List | Board switch (Board selected); the board asks for this vacancy only", async () => {
+  it("item 85: the vacancy's endorsement page IS the board: its header, no List | Board switch, the board of this vacancy only", async () => {
     renderBoard();
     expect(await screen.findByText("Ana Reyes")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Cashier", level: 1 })).toBeInTheDocument();
+    expect(screen.getByText("Kabayan Mart · 1 of 3 slots filled")).toBeInTheDocument();
+    expect(screen.getByText("The vacancy fills, and closes out, when the last slot is deployed.")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Application Board" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("tablist", { name: "Endorsement Management" })).not.toBeInTheDocument(); // decision 71's tabs
-    const tabs = within(screen.getByRole("tablist", { name: "View" })).getAllByRole("tab");
-    expect(tabs.map((t) => t.textContent)).toEqual(["List", "Board"]);
-    expect(screen.getByRole("tab", { name: "Board" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("tab", { name: "List" })).toHaveAttribute("aria-selected", "false");
-    // the Board view shows no batch; the page asks for its own endorsements and the board of this vacancy only
-    expect(screen.queryByRole("region", { name: /^Endorsement sent / })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tablist")).not.toBeInTheDocument(); // neither decision 71's tabs nor item 81's switch
+    expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: /^Endorsement sent / })).not.toBeInTheDocument(); // no List batches
+    expect(screen.getByTestId("location")).toHaveTextContent(new RegExp(`^${PAGE}$`));
     expect(boardCalls().map(([p]) => p)).toEqual([BOARD_PATH]);
     expect(api.get.mock.calls.map(([p]) => p).filter((p) => p.startsWith("/admin/endorsements"))).toEqual([`/admin/endorsements/${VACANCY_ID}`]);
   });
+
+  it.each(["?view=board", "?view=list", "?view=list&vacancyId=x&search=ana"])(
+    "item 85: the old address %s replaces itself with the bare page (the board)",
+    async (query) => {
+      const { router } = renderBoard(`${PAGE}${query}`);
+      expect(await screen.findByText("Ana Reyes")).toBeInTheDocument();
+      expect(router.state.location.pathname).toBe(PAGE);
+      expect(router.state.location.search).toBe("");
+      expect(router.state.historyAction).toBe("REPLACE");
+      expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+      expect(boardCalls().map(([p]) => p)).toEqual([BOARD_PATH]);
+    },
+  );
 
   it("item 81: no Vacancy, Client or City picker, no 'N applicants · M slots', no Not applied to a job, no Other jobs", async () => {
     const user = userEvent.setup();
@@ -262,22 +298,25 @@ describe("Application board: page and states", () => {
     expect(api.list).not.toHaveBeenCalled(); // no applicant list is searched any more
   });
 
-  it("item 81: List shows the batches (view leaves the address, replace) without reloading the board; Board brings it back", async () => {
+  it("item 85: Printable pages lists every endorsement batch (an empty one too) with its printable page", async () => {
     const user = userEvent.setup();
-    const { router } = renderBoard();
+    renderBoard();
     await screen.findByText("Ana Reyes");
-    await user.click(screen.getByRole("tab", { name: "List" }));
-    expect(await screen.findByRole("region", { name: /^Endorsement sent / })).toBeInTheDocument();
-    expect(screen.getByTestId("location")).toHaveTextContent(new RegExp(`^/admin/endorsements/${VACANCY_ID}$`));
-    expect(router.state.historyAction).toBe("REPLACE");
-    expect(screen.queryByRole("region", { name: /^For training, \d+$/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "List" })).toHaveAttribute("aria-selected", "true");
-    expect(boardCalls()).toHaveLength(1); // only the first load, before the switch
+    await user.click(screen.getByRole("button", { name: "Printable pages" }));
+    const items = within(await screen.findByRole("menu")).getAllByRole("menuitem");
+    expect(items.map((i) => [i.textContent, i.getAttribute("href")])).toEqual([
+      ["Endorsement sent Oct 10, 2030, 2:00 PM", `/admin/endorsements/${VACANCY_ID}/print/e1`],
+      ["Endorsement sent Oct 1, 2030, 2:00 PM", `/admin/endorsements/${VACANCY_ID}/print/e0`],
+    ]);
+  });
 
-    await user.click(screen.getByRole("tab", { name: "Board" }));
-    expect(screen.getByTestId("location")).toHaveTextContent(new RegExp(`^/admin/endorsements/${VACANCY_ID}\\?view=board$`));
-    expect(router.state.historyAction).toBe("REPLACE");
-    expect(await within(column("Endorsed / Final interview")).findByText("Ana Reyes")).toBeInTheDocument();
+  it("decisions 33 and 39-2 (from the List): no Download packet and no rematch button anywhere on the page", async () => {
+    renderBoard();
+    await screen.findByText("Ana Reyes");
+    expect(screen.queryByText("Download packet")).not.toBeInTheDocument();
+    expect(screen.queryAllByRole("button", { name: /endorsement packet|rematch/i })).toEqual([]);
+    expect(screen.queryByText("Rematch:")).not.toBeInTheDocument();
+    expect(api.download).not.toHaveBeenCalled();
   });
 
   it("item 81: only the endorsement stages and the endorsed applications; badges and the final score; Closed is collapsed", async () => {
@@ -295,6 +334,8 @@ describe("Application board: page and states", () => {
     expect(within(column("Endorsed / Final interview")).getByText("Ana Reyes")).toBeInTheDocument();
     expect(within(column("Endorsed / Final interview")).getByText("Awaiting client")).toBeInTheDocument();
     expect(within(column("Endorsed / Final interview")).getByText("83.10%")).toBeInTheDocument(); // the stored final score, 2 dp
+    // item 85: an Endorsed card shows its final interview (Philippine time) instead of the applied date
+    expect(within(column("Endorsed / Final interview")).getByText("Final interview Oct 16, 2030, 9:30 AM")).toBeInTheDocument();
     expect(within(column("For training")).getByText("Hana Uy")).toBeInTheDocument();
     expect(within(column("For orientation")).getByText("Carla Tan")).toBeInTheDocument();
     expect(within(column("Deployed")).getByText("Jo Lee")).toBeInTheDocument();
@@ -303,6 +344,10 @@ describe("Application board: page and states", () => {
     expect(screen.queryByRole("button", { name: "Drag Jo Lee" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Move Jo Lee to…" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Drag Ana Reyes" })).toBeInTheDocument();
+    // item 85: Details on every card with an endorsement item (locked ones too), never without one
+    expect(screen.getByRole("button", { name: "Endorsement details for Ana Reyes" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Endorsement details for Jo Lee" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Endorsement details for Lia Go" })).not.toBeInTheDocument();
     // Closed: count only (the endorsed closure; the dropped application without an item is not counted), then Show
     const closed = column("Closed");
     expect(closed).toHaveAccessibleName("Closed, 1");
@@ -326,7 +371,7 @@ describe("Application board: page and states", () => {
     expect(screen.getByText("Carla Tan")).toBeInTheDocument();
     expect(screen.queryByText("Hana Uy")).not.toBeInTheDocument();
     expect(boardCalls()).toHaveLength(1);
-    expect(screen.getByTestId("location")).toHaveTextContent(new RegExp(`^/admin/endorsements/${VACANCY_ID}\\?view=board$`));
+    expect(screen.getByTestId("location")).toHaveTextContent(new RegExp(`^${PAGE}$`));
   });
 
   it("loading, then the error state with Try again", async () => {
@@ -357,175 +402,439 @@ describe("Application board: page and states", () => {
   });
 });
 
-// ---------------------------------------------------------------- delayed commit (A4)
+// ---------------------------------------------------------------- item 85: the Move confirm (replaces the 6 s Undo)
 
-describe("simple moves: 6 s Undo, then the existing /advance", () => {
-  it("nothing is sent during the window; then exactly one request; the owner's success text", async () => {
-    renderBoard();
-    await screen.findByText("Ana Reyes");
-    fakeTimers();
-    moveNow("Ana Reyes", "For training · Proceed");
-    expect(pendingToast()[0]).toBe("Ana Reyes → For training. Sending in 6 s.");
-    expect(pendingToast()[1]).toMatchObject({ description: "Leaving this page sends it now; closing the tab cancels it.", action: { label: "Undo" } });
-    expect(within(column("For training")).getByText("Ana Reyes")).toBeInTheDocument(); // drawn in its target column
-    await act(() => vi.advanceTimersByTimeAsync(5999));
-    expect(api.post).not.toHaveBeenCalled();
-    await act(() => vi.advanceTimersByTimeAsync(1));
-    expect(api.post).toHaveBeenCalledTimes(1);
-    expect(api.post).toHaveBeenCalledWith("/admin/endorsement-items/item-ana/advance", { to: "for_training" });
-    await act(() => vi.advanceTimersByTimeAsync(10));
-    expect(toast.success).toHaveBeenCalledWith("Ana Reyes moved to For training. They were notified in VERA.");
-    expect(toast.dismiss).toHaveBeenCalledWith("toast-id");
-  });
-
-  it("Undo: the card returns and nothing is ever sent", async () => {
-    renderBoard();
-    await screen.findByText("Ana Reyes");
-    fakeTimers();
-    moveNow("Ana Reyes", "For training · Proceed");
-    act(() => pendingToast()[1].action.onClick());
-    expect(toast.info).toHaveBeenCalledWith("Move undone. Nothing was sent.");
-    expect(within(column("Endorsed / Final interview")).getByText("Ana Reyes")).toBeInTheDocument();
-    await act(() => vi.advanceTimersByTimeAsync(10_000));
-    expect(api.post).not.toHaveBeenCalled();
-  });
-
-  it("leaving the page sends the waiting move at once", async () => {
-    renderBoard();
-    await screen.findByText("Ana Reyes");
-    fakeTimers();
-    moveNow("Ana Reyes", "For training · Proceed");
-    expect(api.post).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("link", { name: "Leave the board" }));
-    expect(screen.getByText("Another page")).toBeInTheDocument();
-    expect(api.post).toHaveBeenCalledTimes(1);
-    expect(api.post).toHaveBeenCalledWith("/admin/endorsement-items/item-ana/advance", { to: "for_training" });
-    await act(() => vi.advanceTimersByTimeAsync(10_000));
-    expect(api.post).toHaveBeenCalledTimes(1); // never twice
-  });
-
-  it("item 81: switching to List sends it at once, never twice", async () => {
-    renderBoard();
-    await screen.findByText("Ana Reyes");
-    fakeTimers();
-    moveNow("Ana Reyes", "For training · Proceed");
-    expect(api.post).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("tab", { name: "List" }));
-    expect(screen.getByTestId("location")).toHaveTextContent(new RegExp(`^/admin/endorsements/${VACANCY_ID}$`));
-    expect(api.post).toHaveBeenCalledTimes(1);
-    expect(api.post).toHaveBeenCalledWith("/admin/endorsement-items/item-ana/advance", { to: "for_training" });
-    await act(() => vi.advanceTimersByTimeAsync(10_000));
-    expect(api.post).toHaveBeenCalledTimes(1);
-  });
-
-  it("unmounting the page sends it too", async () => {
-    const { unmount } = renderBoard();
-    await screen.findByText("Ana Reyes");
-    fakeTimers();
-    moveNow("Ana Reyes", "For training · Proceed");
-    unmount();
-    expect(api.post).toHaveBeenCalledTimes(1);
-  });
-
-  it("one pending move at a time: a second move sends the first, then waits its own 6 s", async () => {
-    renderBoard();
-    await screen.findByText("Ana Reyes");
-    fakeTimers();
-    moveNow("Ana Reyes", "For training · Proceed");
-    moveNow("Hana Uy", "For requirements · Training passed");
-    expect(api.post.mock.calls).toEqual([["/admin/endorsement-items/item-ana/advance", { to: "for_training" }]]);
-    await act(() => vi.advanceTimersByTimeAsync(6000));
-    expect(api.post.mock.calls).toEqual([
-      ["/admin/endorsement-items/item-ana/advance", { to: "for_training" }],
-      ["/admin/endorsement-items/item-hana/advance", { to: "for_requirements" }],
-    ]);
-  });
-
-  it("a 409 after the commit: the server's message, the card back where the server has it, the board refetched", async () => {
-    api.post.mockRejectedValue(new ApiError(409, "CONFLICT", "This applicant is not at the step before that stage. Refresh the page."));
+describe("item 85: a stage step asks first (the Move confirm)", () => {
+  it("Move to → the confirm (the card drawn in its target meanwhile); Move posts once, the owner's toast, the board refetches", async () => {
+    api.post.mockImplementation(async () => {
+      board = boardOf(ALL.map((c) => (c === ANA ? { ...ANA, status: "for_training" } : c))); // the server moved it
+      return { itemId: "item-ana", status: "for_training" };
+    });
+    const user = userEvent.setup();
     renderBoard();
     await screen.findByText("Ana Reyes");
     const before = boardCalls().length;
-    fakeTimers();
-    moveNow("Ana Reyes", "For training · Proceed");
-    expect(within(column("For training")).getByText("Ana Reyes")).toBeInTheDocument();
-    await act(() => vi.advanceTimersByTimeAsync(6000));
-    await act(() => vi.advanceTimersByTimeAsync(100)); // the refetch
-    expect(toast.error).toHaveBeenCalledWith("This applicant is not at the step before that stage. Refresh the page.");
-    expect(boardCalls().length).toBeGreaterThan(before);
-    expect(within(column("Endorsed / Final interview")).getByText("Ana Reyes")).toBeInTheDocument();
+    await moveVia(user, "Ana Reyes", "For training · Proceed");
+    const dialog = await onlyDialog(confirmName("Ana Reyes", "Endorsed / Final interview", "For training"));
+    expect(within(dialog).getByText("This can't be moved back on the board.")).toBeInTheDocument();
+    expect(within(dialog).getAllByRole("button").map((b) => b.textContent).filter((t) => t !== "Close" && t !== "")).toEqual(["Cancel", "Move"]);
+    expect(within(behind("For training")).getByText("Ana Reyes")).toBeInTheDocument(); // drawn in its target column
+    expect(api.post).not.toHaveBeenCalled(); // nothing is sent before Move
+
+    await user.click(within(dialog).getByRole("button", { name: "Move" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Ana Reyes moved to For training. They were notified in VERA."));
+    expect(api.post.mock.calls).toEqual([["/admin/endorsement-items/item-ana/advance", { to: "for_training" }]]);
+    await waitFor(() => expect(boardCalls().length).toBeGreaterThan(before));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(within(column("For training")).getByText("Ana Reyes")).toBeInTheDocument(); // where the server has it
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("opens with the focus on Cancel: Enter alone cancels; the card returns and gets the focus back; nothing is sent", async () => {
+    const user = userEvent.setup();
+    renderBoard();
+    await screen.findByText("Ana Reyes");
+    await moveVia(user, "Ana Reyes", "For training · Proceed");
+    const dialog = await onlyDialog(confirmName("Ana Reyes", "Endorsed / Final interview", "For training"));
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus());
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(within(column("Endorsed / Final interview")).getByText("Ana Reyes")).toBeInTheDocument());
+    expect(within(column("For training")).queryByText("Ana Reyes")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Drag Ana Reyes" })).toHaveFocus());
+    expect(api.post).not.toHaveBeenCalled();
     expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("Cancel returns the card; nothing is sent, ever", async () => {
+    const user = userEvent.setup();
+    renderBoard();
+    await screen.findByText("Hana Uy");
+    await moveVia(user, "Hana Uy", "For requirements · Training passed");
+    const dialog = await onlyDialog(confirmName("Hana Uy", "For training", "For requirements"));
+    expect(within(behind("For requirements")).getByText("Hana Uy")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(within(column("For training")).getByText("Hana Uy")).toBeInTheDocument());
+    expect(within(column("For requirements")).queryByText("Hana Uy")).not.toBeInTheDocument();
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it("Move is disabled while the request runs: a double click sends exactly one request", async () => {
+    let finish;
+    api.post.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+    const user = userEvent.setup();
+    renderBoard();
+    await screen.findByText("Ana Reyes");
+    await moveVia(user, "Ana Reyes", "For training · Proceed");
+    const dialog = await onlyDialog(confirmName("Ana Reyes", "Endorsed / Final interview", "For training"));
+    const moveButton = within(dialog).getByRole("button", { name: "Move" });
+    await user.dblClick(moveButton);
+    await waitFor(() => expect(moveButton).toBeDisabled());
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeDisabled();
+    expect(api.post).toHaveBeenCalledTimes(1);
+    await act(async () => finish({ itemId: "item-ana", status: "for_training" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+    expect(api.post).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [[], "Ana Reyes", "For training · Proceed", "Endorsed / Final interview", "For training", "item-ana", "for_training"],
+    [[], "Hana Uy", "For requirements · Training passed", "For training", "For requirements", "item-hana", "for_requirements"],
+    [[FAY], "Fay Go", "For orientation · For orientation", "For requirements", "For orientation", "item-fay", "for_orientation"],
+  ])("each stage step (%#: %s) posts its next stage through /advance", async (extra, name, choice, from, to, itemId, status) => {
+    board = boardOf([...ALL, ...extra]);
+    const user = userEvent.setup();
+    renderBoard();
+    await screen.findByText(name);
+    await moveVia(user, name, choice);
+    const dialog = await onlyDialog(confirmName(name, from, to));
+    await user.click(within(dialog).getByRole("button", { name: "Move" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(`${name} moved to ${to}. They were notified in VERA.`));
+    expect(api.post.mock.calls).toEqual([[`/admin/endorsement-items/${itemId}/advance`, { to: status }]]);
+  });
+
+  it("an API error (409): the confirm closes, the server's message, the card back where the server has it, the board refetched", async () => {
+    api.post.mockRejectedValue(new ApiError(409, "CONFLICT", "This applicant is not at the step before that stage. Refresh the page."));
+    const user = userEvent.setup();
+    renderBoard();
+    await screen.findByText("Ana Reyes");
+    const before = boardCalls().length;
+    await moveVia(user, "Ana Reyes", "For training · Proceed");
+    const dialog = await onlyDialog(confirmName("Ana Reyes", "Endorsed / Final interview", "For training"));
+    await user.click(within(dialog).getByRole("button", { name: "Move" }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("This applicant is not at the step before that stage. Refresh the page."));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(within(column("Endorsed / Final interview")).getByText("Ana Reyes")).toBeInTheDocument());
+    expect(boardCalls().length).toBeGreaterThan(before);
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(api.post).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaving the page while the confirm is open sends nothing", async () => {
+    const user = userEvent.setup();
+    renderBoard();
+    await screen.findByText("Ana Reyes");
+    await moveVia(user, "Ana Reyes", "For training · Proceed");
+    await onlyDialog(confirmName("Ana Reyes", "Endorsed / Final interview", "For training"));
+    fireEvent.click(screen.getByText("Leave the board")); // the page behind the modal is inert: a direct click
+    expect(await screen.findByText("Another page")).toBeInTheDocument();
+    expect(api.post).not.toHaveBeenCalled();
   });
 });
 
-// ---------------------------------------------------------------- dialogs, refusals
+// ---------------------------------------------------------------- the existing dialogs (one dialog, with the sentence)
 
-describe("moves that open a dialog (no Undo window)", () => {
-  it("Mark as deployed opens the existing dialog: Cancel sends nothing, Confirm sends once", async () => {
+describe("item 85: moves with consequences open their existing dialog with the same sentence", () => {
+  it("Mark as deployed: the sentence once, one dialog; Cancel sends nothing and the card returns; Confirm sends once", async () => {
     const user = userEvent.setup();
     renderBoard();
     await screen.findByText("Carla Tan");
     await moveVia(user, "Carla Tan", "Deployed · Mark as deployed");
-    const dialog = await screen.findByRole("dialog", { name: "Mark Carla Tan as deployed?" });
+    const dialog = await onlyDialog("Mark Carla Tan as deployed?");
+    expect(screen.getAllByText(SENTENCE("Carla Tan", "For orientation", "Deployed"))).toHaveLength(1);
+    expect(within(dialog).getByText(SENTENCE("Carla Tan", "For orientation", "Deployed"))).toBeInTheDocument();
+    expect(within(behind("Deployed")).getByText("Carla Tan")).toBeInTheDocument(); // drawn in its target meanwhile
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(within(column("For orientation")).getByText("Carla Tan")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Drag Carla Tan" })).toHaveFocus()); // the focus is back on the card
     expect(api.patch).not.toHaveBeenCalled();
-    expect(pendingToast()).toBeUndefined();
 
     await moveVia(user, "Carla Tan", "Deployed · Mark as deployed");
-    await user.click(within(await screen.findByRole("dialog", { name: "Mark Carla Tan as deployed?" })).getByRole("button", { name: "Mark as deployed" }));
+    await user.click(within(await onlyDialog("Mark Carla Tan as deployed?")).getByRole("button", { name: "Mark as deployed" }));
     await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1));
     expect(api.patch).toHaveBeenCalledWith("/admin/endorsement-items/item-carla/outcome", { outcome: "hired", remarks: null });
   });
 
-  it("Remove from endorsement and Not hired open their dialogs from the Closed choices", async () => {
+  it("Remove from endorsement and Not hired open their dialogs from the Closed choices, each with its sentence", async () => {
     const user = userEvent.setup();
     renderBoard();
     await screen.findByText("Ana Reyes");
     await moveVia(user, "Ana Reyes", "Closed: Remove from endorsement");
-    expect(await screen.findByRole("dialog", { name: "Remove Ana Reyes from the endorsement?" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    const remove = await onlyDialog("Remove Ana Reyes from the endorsement?");
+    expect(within(remove).getByText(SENTENCE("Ana Reyes", "Endorsed / Final interview", "Closed: Remove from endorsement"))).toBeInTheDocument();
+    await user.click(within(remove).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     await moveVia(user, "Ana Reyes", "Closed: Not hired");
-    expect(await screen.findByRole("dialog", { name: "Mark Ana Reyes as not hired?" })).toBeInTheDocument();
+    const notHired = await onlyDialog("Mark Ana Reyes as not hired?");
+    expect(within(notHired).getByText(SENTENCE("Ana Reyes", "Endorsed / Final interview", "Closed: Not hired"))).toBeInTheDocument();
     expect(api.post).not.toHaveBeenCalled();
     expect(api.patch).not.toHaveBeenCalled();
   });
 
-  it("item 81: Training failed opens its existing dialog from the Closed choices: Cancel sends nothing, Confirm posts by item once", async () => {
+  it("item 81: Training failed opens its existing dialog from the Closed choices: its consequence and sentence; Cancel sends nothing, Confirm posts by item once", async () => {
     const user = userEvent.setup();
     renderBoard();
     await screen.findByText("Hana Uy");
     await moveVia(user, "Hana Uy", "Closed: Training failed");
-    const first = await screen.findByRole("dialog", { name: "Mark Hana Uy's training as failed?" });
+    const first = await onlyDialog("Mark Hana Uy's training as failed?");
+    expect(within(first).getByText(SENTENCE("Hana Uy", "For training", "Closed: Training failed"))).toBeInTheDocument();
+    expect(
+      within(first).getByText(
+        "Hana Uy does not continue: they join the applicant pool (Returned by Client) and can no longer apply to Kabayan Mart's jobs; they can apply to other jobs.",
+      ),
+    ).toBeInTheDocument();
     await user.click(within(first).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(api.post).not.toHaveBeenCalled();
 
     await moveVia(user, "Hana Uy", "Closed: Training failed");
-    const dialog = await screen.findByRole("dialog", { name: "Mark Hana Uy's training as failed?" });
+    const dialog = await onlyDialog("Mark Hana Uy's training as failed?");
     await user.click(within(dialog).getByRole("button", { name: "Mark training failed" }));
     await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
     expect(api.post).toHaveBeenCalledWith("/admin/endorsement-items/item-hana/training-failed");
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Marked Hana Uy's training as failed."));
-    expect(pendingToast()).toBeUndefined();
   });
 
-  it("Move to lists only the allowed moves; none → the reason", async () => {
+  it("Move to lists only the allowed forward moves, each opening a confirmation; none → the reason", async () => {
+    board = boardOf([...ALL, OLD]);
     const user = userEvent.setup();
     renderBoard();
     await screen.findByText("Lia Go");
     await user.click(screen.getByRole("button", { name: "Move Lia Go to…" }));
-    const dialog = await screen.findByRole("dialog");
+    const dialog = await screen.findByRole("dialog", { name: "Move Lia Go to…" });
     expect(within(dialog).getByText("No move available here.")).toBeInTheDocument();
     expect(within(dialog).getByText(REASONS.noItem)).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    await user.click(screen.getByRole("button", { name: "Move Ana Reyes to…" }));
-    const choices = within(await screen.findByRole("dialog")).getAllByRole("button").map((b) => b.textContent);
-    expect(choices.filter((t) => t !== "Cancel" && t !== "Close")).toEqual([
-      "For training · ProceedYou can undo for 6 s before it is sent.",
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    const choices = async (name) => {
+      await user.click(screen.getByRole("button", { name: `Move ${name} to…` }));
+      const sheet = await screen.findByRole("dialog", { name: `Move ${name} to…` });
+      const list = within(sheet).getAllByRole("button").map((b) => b.textContent).filter((t) => t !== "Cancel" && t !== "Close");
+      await user.click(within(sheet).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      return list;
+    };
+    expect(await choices("Ana Reyes")).toEqual([
+      "For training · ProceedOpens a confirmation first.",
       "Closed: Not hiredOpens a confirmation first.",
       "Closed: Remove from endorsementOpens a confirmation first.",
     ]);
+    // an old For hiring row can still be deployed (no stage step for it)
+    expect(await choices("Odi Lim")).toEqual(["Deployed · Mark as deployedOpens a confirmation first.", "Closed: Not hiredOpens a confirmation first."]);
+  });
+});
+
+// ---------------------------------------------------------------- the List's dialogs, through the board
+
+const CLOSE_OUT = {
+  [`/admin/screening/${VACANCY_ID}`]: { groups: { experienced: { shortlisted: [], waitingPool: [{ applicationId: "w1" }] }, first_time: { shortlisted: [], waitingPool: [] } } },
+  [`/admin/interviews?vacancyId=${VACANCY_ID}`]: [],
+  // with the client: Carla (for_orientation, being deployed) and one in training → 1 more standby, plus the notified one
+  [`/admin/vacancies/${VACANCY_ID}/ranking`]: { vacancy: {}, ranking: [{ status: "for_training" }, { status: "for_orientation" }, { status: "for_endorsement" }, { status: "hired" }] },
+};
+
+describe("item 85: the client-step dialogs (moved from the List), reached through the board", () => {
+  it("not hired before the final interview (an old endorsed row): the confirm says the client declined, then sends only outcome and remarks", async () => {
+    board = boardOf([...ALL, BEA]);
+    api.patch.mockResolvedValue({ itemId: "item-bea", status: "not_hired", vacancyStatus: "endorsing", closeOut: null });
+    const user = userEvent.setup();
+    renderBoard();
+    await screen.findByText("Bea Cruz");
+    await moveVia(user, "Bea Cruz", "Closed: Not hired");
+    const dialog = await onlyDialog("Mark Bea Cruz as not hired?");
+    expect(
+      within(dialog).getByText(
+        "Kabayan Mart declined before the final interview: Bea Cruz joins the applicant pool and can no longer apply to Kabayan Mart's jobs for 1 year; they can apply to other jobs, and VERA looks for another job for them.",
+      ),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText("Date")).not.toBeInTheDocument(); // the time is the final interview now
+    await user.type(within(dialog).getByLabelText("Remarks (HR only, optional)"), "Chose another candidate");
+    await user.click(within(dialog).getByRole("button", { name: "Mark as not hired" }));
+    expect(api.patch).toHaveBeenCalledWith("/admin/endorsement-items/item-bea/outcome", { outcome: "not_hired", remarks: "Chose another candidate" });
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Marked Bea Cruz as not hired."));
+  });
+
+  it.each([
+    ["Ana Reyes", "did not continue after the final interview"],
+    ["Hana Uy", "decided not to hire during training"],
+    ["Fay Go", "decided not to hire at the requirements step"],
+    ["Carla Tan", "decided not to hire at orientation"],
+    ["Odi Lim", "decided not to hire"],
+  ])("Not hired for %s opens the not-hired confirm with its stage's wording", async (name, meaning) => {
+    board = boardOf([...ALL, FAY, OLD]);
+    const user = userEvent.setup();
+    renderBoard();
+    await screen.findByText(name);
+    await moveVia(user, name, "Closed: Not hired");
+    const dialog = await onlyDialog(`Mark ${name} as not hired?`);
+    expect(within(dialog).getByText(new RegExp(`^Kabayan Mart ${meaning}: ${name} joins the applicant pool`))).toBeInTheDocument();
+  });
+
+  it("a deployment that fills (from For orientation): the confirm shows the close-out counts and the toast reports the fill", async () => {
+    board = boardOf(ALL, { ...VACANCY, hiredCount: 2 }); // slots 3: the next deployment fills
+    api.get.mockImplementation(serveGet(CLOSE_OUT));
+    api.patch.mockResolvedValue({ itemId: "item-carla", status: "hired", vacancyStatus: "filled", closeOut: { notSelected: 1, standby: 2 } });
+    const user = userEvent.setup();
+    renderBoard();
+    await screen.findByText("Carla Tan");
+    await moveVia(user, "Carla Tan", "Deployed · Mark as deployed");
+    const dialog = await onlyDialog("Mark Carla Tan as deployed?");
+    expect(await within(dialog).findByText("This fills Cashier (3 of 3 deployed): the vacancy closes.")).toBeInTheDocument();
+    expect(within(dialog).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "1 applicant in the waiting pool, screening, or interview → Not selected",
+      "2 applicants (passed, notified, or still with the client) → Standby",
+    ]);
+    await user.click(within(dialog).getByRole("button", { name: "Mark as deployed" }));
+    expect(api.patch).toHaveBeenCalledWith("/admin/endorsement-items/item-carla/outcome", { outcome: "hired", remarks: null });
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Marked as deployed. Cashier is now filled: 1 not selected, 2 moved to standby."));
+  });
+
+  it("a deployment that does not fill says how many slots are filled after it", async () => {
+    api.patch.mockResolvedValue({ itemId: "item-carla", status: "hired", vacancyStatus: "endorsing", closeOut: null });
+    const user = userEvent.setup();
+    renderBoard();
+    await screen.findByText("Carla Tan");
+    await moveVia(user, "Carla Tan", "Deployed · Mark as deployed");
+    const dialog = await onlyDialog("Mark Carla Tan as deployed?");
+    expect(within(dialog).getByText("After this, 2 of 3 slots are filled; the vacancy stays open for the others.")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Mark as deployed" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Marked Carla Tan as deployed."));
+  });
+
+  it("a 409 (decided by someone else) stays in the dialog (the typed remarks are kept); Cancel then returns the card", async () => {
+    api.patch.mockRejectedValue(new ApiError(409, "CONFLICT", "The client's decision for this applicant was already recorded, or the application moved. Refresh the page."));
+    const user = userEvent.setup();
+    renderBoard();
+    await screen.findByText("Ana Reyes");
+    await moveVia(user, "Ana Reyes", "Closed: Not hired");
+    const dialog = await onlyDialog("Mark Ana Reyes as not hired?");
+    await user.type(within(dialog).getByLabelText("Remarks (HR only, optional)"), "Client called");
+    await user.click(within(dialog).getByRole("button", { name: "Mark as not hired" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("already recorded");
+    expect(within(dialog).getByLabelText("Remarks (HR only, optional)")).toHaveValue("Client called");
+    expect(toast.error).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(within(column("Endorsed / Final interview")).getByText("Ana Reyes")).toBeInTheDocument());
+  });
+
+  it("S17: Mark as not hired shows the rematch result from the response (offered / no match / failed)", async () => {
+    const cases = [
+      [{ status: "offered", offerId: "o1", jobTitle: "Store Crew", companyName: "ClayGo" }, "success", "Marked Ana Reyes as not hired. VERA offered them Store Crew at ClayGo."],
+      [{ status: "no_match" }, "success", "Marked Ana Reyes as not hired. No matching open job right now; they stay in the applicant pool."],
+      // decision 39-2: no manual rematch to point to; the applicant stays in the pool for the next published job
+      [{ status: "failed" }, "error", "Marked Ana Reyes as not hired. The rematch did not run; they stay in the applicant pool and are matched when a new job is published."],
+    ];
+    const user = userEvent.setup();
+    renderBoard();
+    await screen.findByText("Ana Reyes");
+    for (const [rematch, kind, text] of cases) {
+      api.patch.mockResolvedValueOnce({ itemId: "item-ana", status: "not_hired", vacancyStatus: "endorsing", closeOut: null, rematch });
+      await waitFor(() => expect(screen.getByRole("button", { name: "Move Ana Reyes to…" })).toBeInTheDocument()); // back after the refetch
+      await moveVia(user, "Ana Reyes", "Closed: Not hired");
+      await user.click(within(await onlyDialog("Mark Ana Reyes as not hired?")).getByRole("button", { name: "Mark as not hired" }));
+      await waitFor(() => expect(toast[kind]).toHaveBeenLastCalledWith(text));
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    }
+  });
+
+  it("decision 39-3: Remove (reason required, trimmed, posts by item); a 409 shows in the dialog, then the success", async () => {
+    api.post
+      .mockRejectedValueOnce(new ApiError(409, "CONFLICT", "Only an applicant at the final interview can be removed. Refresh the page."))
+      .mockResolvedValueOnce({ itemId: "item-ana", applicationId: "a-ana", status: "archived" });
+    const user = userEvent.setup();
+    renderBoard();
+    await screen.findByText("Ana Reyes");
+    await moveVia(user, "Ana Reyes", "Closed: Remove from endorsement");
+    const dialog = await onlyDialog("Remove Ana Reyes from the endorsement?");
+    expect(
+      within(dialog).getByText(
+        "Ana Reyes will not continue with Kabayan Mart for Cashier. The application is closed (neutral: no applicant pool entry, no company block) and the place can be given to another passed applicant. The applicant is told only that the application is closed.",
+      ),
+    ).toBeInTheDocument();
+
+    await user.type(within(dialog).getByLabelText("Reason"), "no");
+    await user.click(within(dialog).getByRole("button", { name: "Remove from endorsement" }));
+    expect(within(dialog).getByText("Write at least 5 characters.")).toBeInTheDocument();
+    expect(api.post).not.toHaveBeenCalled();
+
+    await user.clear(within(dialog).getByLabelText("Reason"));
+    await user.type(within(dialog).getByLabelText("Reason"), "  Accepted another job offer.  ");
+    await user.click(within(dialog).getByRole("button", { name: "Remove from endorsement" }));
+    expect(api.post).toHaveBeenCalledWith("/admin/endorsement-items/item-ana/remove", { reason: "Accepted another job offer." });
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Only an applicant at the final interview can be removed.");
+    expect(toast.success).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole("button", { name: "Remove from endorsement" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Ana Reyes was removed from the endorsement."));
+    expect(api.post).toHaveBeenCalledTimes(2);
+  });
+});
+
+// ---------------------------------------------------------------- item 85: the card's Details (the List's information)
+
+describe("item 85: the card's Details (rank, batch, final interview, Change time)", () => {
+  it("shows the rank, type, the client's decision, the final interview and instructions, the batch with its Printable page", async () => {
+    const user = userEvent.setup();
+    renderBoard();
+    await screen.findByText("Ana Reyes");
+    await user.click(screen.getByRole("button", { name: "Endorsement details for Ana Reyes" }));
+    const dialog = await screen.findByRole("dialog", { name: "Endorsement details: Ana Reyes" });
+    expect(within(dialog).getByText("Rank #1 · Experienced")).toBeInTheDocument();
+    expect(within(dialog).getByText("Waiting for the client")).toBeInTheDocument();
+    expect(within(dialog).getByText("Final interview Oct 16, 2030, 9:30 AM (Philippine time)")).toBeInTheDocument();
+    expect(within(dialog).getByText("Instructions: Bring two valid IDs.")).toBeInTheDocument();
+    expect(within(dialog).getByText("Endorsement sent Oct 10, 2030, 2:00 PM")).toBeInTheDocument();
+    expect(within(dialog).getByRole("link", { name: "Printable page" })).toHaveAttribute("href", `/admin/endorsements/${VACANCY_ID}/print/e1`);
+    expect(within(dialog).getByRole("button", { name: "Change Ana Reyes's final interview time" })).toHaveTextContent("Change time");
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it("a Deployed card: Deployed and HR's remarks, no final interview action; a first-time applicant's type", async () => {
+    const user = userEvent.setup();
+    renderBoard();
+    await screen.findByText("Jo Lee");
+    await user.click(screen.getByRole("button", { name: "Endorsement details for Jo Lee" }));
+    const jo = await screen.findByRole("dialog", { name: "Endorsement details: Jo Lee" });
+    expect(within(jo).getByText("Deployed")).toBeInTheDocument();
+    expect(within(jo).getByText("Remarks: Started on Dec 1.")).toBeInTheDocument();
+    expect(within(jo).queryByRole("button", { name: /final interview/ })).not.toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "Endorsement details for Hana Uy" }));
+    expect(within(await screen.findByRole("dialog", { name: "Endorsement details: Hana Uy" })).getByText("Rank #2 · First-time")).toBeInTheDocument();
+  });
+
+  it("Schedule final interview (an old endorsed row): date and time required, sent in Philippine time with the details; the toast says notified", async () => {
+    board = boardOf([...ALL, BEA]);
+    api.post.mockResolvedValue({ itemId: "item-bea", status: "final_interview_scheduled" });
+    const user = userEvent.setup();
+    renderBoard();
+    await screen.findByText("Bea Cruz");
+    await user.click(screen.getByRole("button", { name: "Endorsement details for Bea Cruz" }));
+    await user.click(await screen.findByRole("button", { name: "Schedule Bea Cruz's final interview" }));
+    const dialog = await screen.findByRole("dialog", { name: "Schedule Bea Cruz's final interview" });
+    await user.type(within(dialog).getByLabelText("Date"), "2030-10-20");
+    await user.click(within(dialog).getByRole("button", { name: "Schedule and notify" }));
+    expect(within(dialog).getByText("Enter the date and the time.")).toBeInTheDocument();
+    expect(api.post).toHaveBeenCalledTimes(0);
+    await user.type(within(dialog).getByLabelText("Time"), "09:30");
+    await user.type(within(dialog).getByLabelText("Instructions for the applicant (optional, no company name)"), "Bring two valid IDs.");
+    await user.click(within(dialog).getByRole("button", { name: "Schedule and notify" }));
+    expect(api.post).toHaveBeenCalledWith("/admin/endorsement-items/item-bea/final-interview", {
+      scheduledAt: "2030-10-20T09:30:00+08:00",
+      details: "Bring two valid IDs.",
+    });
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Final interview scheduled. Bea Cruz was notified."));
+  });
+
+  it("Change time is prefilled from the stored final interview (Philippine time) and the API's 422 shows in the dialog", async () => {
+    api.post.mockRejectedValue(new ApiError(422, "BUSINESS_RULE", "Remove the company name: applicants never see the client company."));
+    const user = userEvent.setup();
+    renderBoard();
+    await screen.findByText("Ana Reyes");
+    await user.click(screen.getByRole("button", { name: "Endorsement details for Ana Reyes" }));
+    await user.click(await screen.findByRole("button", { name: "Change Ana Reyes's final interview time" }));
+    const dialog = await screen.findByRole("dialog", { name: "Change Ana Reyes's final interview" });
+    expect(within(dialog).getByLabelText("Date")).toHaveValue("2030-10-16");
+    expect(within(dialog).getByLabelText("Time")).toHaveValue("09:30");
+    expect(within(dialog).getByLabelText("Instructions for the applicant (optional, no company name)")).toHaveValue("Bring two valid IDs.");
+    await user.click(within(dialog).getByRole("button", { name: "Save and notify" }));
+    expect(api.post).toHaveBeenCalledWith("/admin/endorsement-items/item-ana/final-interview", {
+      scheduledAt: "2030-10-16T09:30:00+08:00",
+      details: "Bring two valid IDs.",
+    });
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Remove the company name");
   });
 });
 
@@ -572,7 +881,7 @@ function recordLiveRegion() {
 }
 
 describe("keyboard dragging (dnd-kit KeyboardSensor, announcements)", () => {
-  it("Space → ArrowRight → Space moves Ana to For training behind the Undo window; the live region speaks", async () => {
+  it("Space → ArrowRight → Space opens the Move confirm; the targets Ana may not reach look disabled; Escape returns her and the focus", async () => {
     const layout = stubLayout();
     const user = userEvent.setup();
     renderBoard();
@@ -581,18 +890,49 @@ describe("keyboard dragging (dnd-kit KeyboardSensor, announcements)", () => {
     screen.getByRole("button", { name: "Drag Ana Reyes" }).focus();
     await user.keyboard("[Space]");
     await waitFor(() => expect(live.said).toContain("Ana Reyes is over Endorsed / Final interview: the same stage.")); // picked up
+    // item 85: while she is dragged, only For training and her Closed zones are allowed; the rest look disabled
+    for (const label of ["For requirements", "For orientation", "Deployed"]) expect(column(label)).toHaveAttribute("aria-disabled", "true");
+    for (const label of ["Endorsed / Final interview", "For training", "Closed"]) expect(column(label)).not.toHaveAttribute("aria-disabled");
+    const zones = within(column("Closed")).getByRole("list", { name: "Close the application" });
+    expect(within(zones).getAllByRole("listitem").map((z) => [z.textContent, z.getAttribute("aria-disabled")])).toEqual([
+      ["Not hired", null],
+      ["Remove from endorsement", null],
+    ]);
     await user.keyboard("[ArrowRight]");
-    await waitFor(() => expect(live.said).toContain("Ana Reyes is over For training: Proceed, you can undo for 6 seconds."));
+    await waitFor(() => expect(live.said).toContain("Ana Reyes is over For training: Proceed, opens a confirmation."));
     await user.keyboard("[Space]");
-    await waitFor(() => expect(pendingToast()?.[0]).toBe("Ana Reyes → For training. Sending in 6 s."));
-    expect(live.said).toContain("Dropped on For training. Proceed, you can undo for 6 seconds.");
-    expect(within(column("For training")).getByText("Ana Reyes")).toBeInTheDocument();
+    const dialog = await screen.findByRole("dialog", { name: confirmName("Ana Reyes", "Endorsed / Final interview", "For training") });
+    expect(live.said).toContain("Dropped on For training. Proceed, opens a confirmation.");
+    expect(within(behind("For training")).getByText("Ana Reyes")).toBeInTheDocument();
+    for (const label of ENDORSEMENT_LABELS) expect(behind(label)).not.toHaveAttribute("aria-disabled"); // not dragging any more
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus());
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(within(column("Endorsed / Final interview")).getByText("Ana Reyes")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Drag Ana Reyes" })).toHaveFocus());
     expect(api.post).not.toHaveBeenCalled();
     live.stop();
     layout.mockRestore();
   });
 
-  it("a refused drop (backward) stays where it was, shows the reason and sends nothing", async () => {
+  it("…then Move sends the one /advance request", async () => {
+    const layout = stubLayout();
+    const user = userEvent.setup();
+    renderBoard();
+    await screen.findByText("Ana Reyes");
+    screen.getByRole("button", { name: "Drag Ana Reyes" }).focus();
+    await user.keyboard("[Space]");
+    await user.keyboard("[ArrowRight]");
+    await user.keyboard("[Space]");
+    const dialog = await screen.findByRole("dialog", { name: confirmName("Ana Reyes", "Endorsed / Final interview", "For training") });
+    await user.click(within(dialog).getByRole("button", { name: "Move" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Ana Reyes moved to For training. They were notified in VERA."));
+    expect(api.post.mock.calls).toEqual([["/admin/endorsement-items/item-ana/advance", { to: "for_training" }]]);
+    layout.mockRestore();
+  });
+
+  it("a refused drop (backward) stays where it was, shows the reason and sends nothing (the server refuses it too: endorsements.test.js)", async () => {
     const layout = stubLayout();
     const user = userEvent.setup();
     renderBoard();
@@ -601,12 +941,34 @@ describe("keyboard dragging (dnd-kit KeyboardSensor, announcements)", () => {
     screen.getByRole("button", { name: "Drag Hana Uy" }).focus();
     await user.keyboard("[Space]");
     await waitFor(() => expect(live.said).toContain("Hana Uy is over For training: the same stage.")); // picked up
+    expect(column("Endorsed / Final interview")).toHaveAttribute("aria-disabled", "true"); // an earlier stage looks disabled
     await user.keyboard("[ArrowLeft]");
     await waitFor(() => expect(live.said).toContain(`Hana Uy is over Endorsed / Final interview: ${REASONS.backward}.`));
     await user.keyboard("[Space]");
     await waitFor(() => expect(toast.info).toHaveBeenCalledWith(REASONS.backward));
     expect(within(column("For training")).getByText("Hana Uy")).toBeInTheDocument();
-    expect(pendingToast()).toBeUndefined();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(api.post).not.toHaveBeenCalled();
+    live.stop();
+    layout.mockRestore();
+  });
+
+  it("item 85: a later stage that is not allowed (skipping one) is refused with the next step, no confirm, nothing sent", async () => {
+    const layout = stubLayout();
+    const user = userEvent.setup();
+    renderBoard();
+    await screen.findByText("Ana Reyes");
+    const live = recordLiveRegion();
+    screen.getByRole("button", { name: "Drag Ana Reyes" }).focus();
+    await user.keyboard("[Space]");
+    await waitFor(() => expect(live.said).toContain("Ana Reyes is over Endorsed / Final interview: the same stage."));
+    await user.keyboard("[ArrowRight]");
+    await user.keyboard("[ArrowRight]");
+    await waitFor(() => expect(live.said).toContain("Ana Reyes is over For requirements: One stage at a time. Next: Proceed.."));
+    await user.keyboard("[Space]");
+    await waitFor(() => expect(toast.info).toHaveBeenCalledWith("One stage at a time. Next: Proceed."));
+    expect(within(column("Endorsed / Final interview")).getByText("Ana Reyes")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(api.post).not.toHaveBeenCalled();
     live.stop();
     layout.mockRestore();
@@ -625,6 +987,7 @@ describe("keyboard dragging (dnd-kit KeyboardSensor, announcements)", () => {
     await user.keyboard("[Escape]");
     await waitFor(() => expect(live.said).toContain("Move cancelled. Ana Reyes stays in Endorsed / Final interview."));
     expect(toast.info).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(api.post).not.toHaveBeenCalled();
     live.stop();
     layout.mockRestore();
@@ -638,7 +1001,7 @@ describe("phones: stage chips, list, tap a card → Move to…", () => {
     window.matchMedia = vi.fn((query) => ({ matches: true, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
   });
 
-  it("item 81: the six stage chips with counts (Endorsed / Final interview first shown), no drag handles; a tap lists only the valid targets", async () => {
+  it("item 81: the six stage chips with counts (Endorsed / Final interview first shown), no drag handles; a tap lists only the forward targets", async () => {
     const user = userEvent.setup();
     renderBoard();
     const stages = await screen.findByRole("group", { name: "Stages" });
@@ -653,17 +1016,18 @@ describe("phones: stage chips, list, tap a card → Move to…", () => {
     expect(within(stages).getByRole("button", { name: "Endorsed / Final interview 2" })).toHaveAttribute("aria-pressed", "true");
     expect(within(stages).getByRole("button", { name: "For training 1" })).toHaveAttribute("aria-pressed", "false");
     expect(screen.queryByRole("button", { name: /^Drag / })).not.toBeInTheDocument();
+    expect(screen.getByText("Tap a card to move it to a later stage. You confirm first; the applicant is notified.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /^Ana Reyes/ })); // the card (decision 74: its menu is a separate button)
     const sheet = await screen.findByRole("dialog", { name: "Move Ana Reyes to…" });
     const choices = within(sheet).getAllByRole("button").map((b) => b.textContent).filter((t) => t !== "Cancel" && t !== "Close");
     expect(choices).toEqual([
-      "For training · ProceedYou can undo for 6 s before it is sent.",
+      "For training · ProceedOpens a confirmation first.",
       "Closed: Not hiredOpens a confirmation first.",
       "Closed: Remove from endorsementOpens a confirmation first.",
     ]);
   });
 
-  it("a simple move from the sheet waits behind Undo; a locked card is not a button; a card without an item is told why", async () => {
+  it("a move from the sheet asks first: Cancel returns the card and its focus; Move posts once; a locked card is not a button; no item → why", async () => {
     const user = userEvent.setup();
     renderBoard();
     const stages = await screen.findByRole("group", { name: "Stages" });
@@ -671,15 +1035,29 @@ describe("phones: stage chips, list, tap a card → Move to…", () => {
     expect(screen.getByText("Jo Lee")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Jo Lee/ })).not.toBeInTheDocument(); // decision 74: only its menu is a button
     expect(screen.getByRole("button", { name: "Account actions for Jo Lee" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Endorsement details for Jo Lee" })).toHaveClass("size-11"); // item 85: 44 px
     await user.click(within(stages).getByRole("button", { name: "Endorsed / Final interview 2" }));
     await user.click(screen.getByRole("button", { name: /^Lia Go/ }));
     const none = await screen.findByRole("dialog", { name: "Move Lia Go to…" });
     expect(within(none).getByText(REASONS.noItem)).toBeInTheDocument();
     await user.click(within(none).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
     await user.click(screen.getByRole("button", { name: /^Ana Reyes/ }));
-    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: /For training · Proceed/ }));
-    expect(pendingToast()[0]).toBe("Ana Reyes → For training. Sending in 6 s.");
+    await user.click(within(await screen.findByRole("dialog", { name: "Move Ana Reyes to…" })).getByRole("button", { name: /For training · Proceed/ }));
+    let confirm = await onlyDialog(confirmName("Ana Reyes", "Endorsed / Final interview", "For training"));
+    expect(within(stages).getByRole("button", { name: "For training 2", hidden: true })).toBeInTheDocument(); // drawn in its target meanwhile
+    await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Ana Reyes/ })).toHaveFocus());
     expect(api.post).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: /^Ana Reyes/ }));
+    await user.click(within(await screen.findByRole("dialog", { name: "Move Ana Reyes to…" })).getByRole("button", { name: /For training · Proceed/ }));
+    confirm = await onlyDialog(confirmName("Ana Reyes", "Endorsed / Final interview", "For training"));
+    await user.click(within(confirm).getByRole("button", { name: "Move" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Ana Reyes moved to For training. They were notified in VERA."));
+    expect(api.post.mock.calls).toEqual([["/admin/endorsement-items/item-ana/advance", { to: "for_training" }]]);
   });
 });
 

@@ -95,19 +95,19 @@ function OutcomesView() {
 
 /**
  * Where an old address of this page goes (item 81; replace): decision 71's `?view=board&vacancyId=X` → X's endorsement
- * page on its Board view (as BoardRedirect); any other query (`?view=outcomes`, old board filters) → the plain list.
- * Null when the address is already the plain list.
+ * page (as BoardRedirect; item 85: the page is the board, no `?view=board`); any other query (`?view=outcomes`, old
+ * board filters) → the plain list. Null when the address is already the plain list.
  */
 function oldEndorsementsTarget(params) {
   const vacancyId = params.get("vacancyId");
-  if (params.get("view") === "board" && vacancyId) return `/admin/endorsements/${encodeURIComponent(vacancyId)}?view=board`;
+  if (params.get("view") === "board" && vacancyId) return `/admin/endorsements/${encodeURIComponent(vacancyId)}`;
   return params.toString() ? "/admin/endorsements" : null;
 }
 
 /**
  * Endorsement Management, /admin/endorsements (APP_FLOW §4.5): the list of vacancies that reached endorsement → their
- * endorsement pages. Item 81 (adviser revision): no view tabs (decision 71's Board · Outcomes); the board is the Board
- * view of each vacancy's page (/admin/endorsements/:vacancyId?view=board).
+ * endorsement pages. Item 81 (adviser revision): no view tabs (decision 71's Board · Outcomes). Item 85: each
+ * vacancy's page (/admin/endorsements/:vacancyId) is its board.
  */
 export default function Endorsements() {
   const [params] = useSearchParams();

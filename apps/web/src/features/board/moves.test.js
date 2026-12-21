@@ -1,57 +1,50 @@
 // Decision 58 (Q35): the board's move table is an ALLOWLIST of existing HR actions, not a mirror of the status machine.
 // Checked against the real code: every action names a route that exists in apps/api (its router file and mount in
-// routes.js) and a page that exists in app/routes.jsx; every (status → status) it allows is allowed by
-// apps/api/src/domain/statusMachine.js (imported read-only); every status-machine move it does not offer is listed
-// below as system-only, so any change to MOVES fails here and needs a review; plus each refusal reason and guard.
+// routes.js); every (status → status) it allows is allowed by apps/api/src/domain/statusMachine.js (imported
+// read-only); every status-machine move from an endorsement stage that it does not offer is listed below, so any change
+// to MOVES there fails here and needs a review; plus each refusal reason.
+// Item 85 (owner): the board is the endorsement page's only view; FORWARD only (every status × every target: an
+// allowed move always goes to a later column) and every allowed move opens a confirmation (no Undo window).
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-import { APPLICATION_STATUS as A, BOARD_COLUMN as C, BOARD_COLUMNS, boardColumnOf, INTERVIEW_STATUS as I } from "@vera/shared";
+import { APPLICATION_STATUS as A, BOARD_COLUMN as C, BOARD_COLUMNS, boardColumnOf } from "@vera/shared";
 import { describe, expect, it } from "vitest";
 
 import { ALLOWED, canTransition } from "../../../../api/src/domain/statusMachine.js";
 
-import { actionsFor, apiPath, BOARD_ACTIONS, closingActionsFor, lockedReason, moveTargets, pagePath, REASONS, resolveMove, targetOf, UNDO_MS } from "./moves";
+import {
+  actionsFor,
+  allowedTargets,
+  BOARD_ACTIONS,
+  closingActionsFor,
+  confirmQuestion,
+  confirmSentence,
+  lockedReason,
+  moveTargets,
+  NO_MOVE_BACK,
+  REASONS,
+  resolveMove,
+  targetLabel,
+  targetOf,
+} from "./moves";
 
 const API_SRC = path.join(import.meta.dirname, "../../../../api/src");
-const WEB_SRC = path.join(import.meta.dirname, "../..");
 const read = (file) => readFileSync(file, "utf8");
 const ACTIONS = Object.entries(BOARD_ACTIONS).map(([id, action]) => ({ id, ...action }));
-const NOW = new Date("2026-12-06T04:00:00.000Z");
-const PAST = "2026-12-06T01:00:00.000Z";
-const FUTURE = "2026-12-07T01:00:00.000Z";
-const OPEN = { status: "open" };
+const ORDER = BOARD_COLUMNS.map((c) => c.id);
 
-/** Statuses whose card carries an endorsement item (as the API sends them: only after Notify). */
-const HAS_ITEM = [A.ENDORSED, A.FINAL_INTERVIEW_SCHEDULED, A.FOR_TRAINING, A.FOR_REQUIREMENTS, A.FOR_ORIENTATION, A.FOR_HIRING, A.HIRED, A.NOT_HIRED, A.TRAINING_FAILED];
-
-/** A card that passes every guard of its status (verified, interview started, endorsement item only where one exists). */
-function ready(status, extra = {}) {
-  return {
-    applicationId: "a1",
-    status,
-    nextStep: status === A.SHORTLISTED ? "schedule_interview" : null,
-    interview: [A.INTERVIEW_CONFIRMED, A.INTERVIEW_SCHEDULED].includes(status)
-      ? { interviewId: "i1", status: status === A.INTERVIEW_CONFIRMED ? I.CONFIRMED : I.PENDING_CONFIRMATION, scheduledAt: PAST, confirmDueAt: PAST }
-      : null,
-    itemId: HAS_ITEM.includes(status) ? "item1" : null,
-    ...extra,
-  };
-}
-const move = (status, target, extra, vacancy = OPEN) => resolveMove(ready(status, extra), target, { vacancy, now: NOW });
+/** A card as the API sends it on this board: endorsed (it has its endorsement item). */
+const ready = (status, extra = {}) => ({ applicationId: "a1", applicantName: "Ana Reyes", status, itemId: "item1", ...extra });
+const move = (status, target, extra) => resolveMove(ready(status, extra), target);
 const TARGETS = [...BOARD_COLUMNS.map((c) => c.id), ...ACTIONS.filter((a) => a.toColumn === C.CLOSED).map(targetOf)];
+/** The statuses whose cards can move on this board (Endorsed / Final interview … For orientation). */
+const MOVABLE = [A.ENDORSED, A.FINAL_INTERVIEW_SCHEDULED, A.FOR_TRAINING, A.FOR_REQUIREMENTS, A.FOR_ORIENTATION, A.FOR_HIRING];
 
-// The status-machine moves the board never offers (Q35): the automatic shortlist and its refresh, a recompute below
-// the threshold (decision 44), the close-out (not_selected / standby), account deactivation (archived), reschedule
-// approval and the final interview time (their own pages), and the old confirmation rows.
-const SYSTEM_ONLY = [
-  "waiting_pool→shortlisted", "waiting_pool→not_selected", "waiting_pool→archived", "waiting_pool→below_threshold",
-  "shortlisted→waiting_pool", "shortlisted→below_threshold", "shortlisted→not_selected", "shortlisted→archived",
-  "interview_scheduled→interview_confirmed", "interview_scheduled→not_selected", "interview_scheduled→archived",
-  "interview_confirmed→not_selected", "interview_confirmed→archived",
-  "passed→standby", "passed→archived",
-  "passed_awaiting_confirmation→standby", "passed_awaiting_confirmation→archived",
-  "for_endorsement→standby", "for_endorsement→archived",
+// The status-machine moves from an endorsement stage that the board never offers: the final interview time (the card's
+// Details → Schedule final interview), the fill close-out (standby) and account deactivation (archived; Remove at the
+// final interview is the one archived move the board offers).
+const NOT_ON_THE_BOARD = [
   "endorsed→final_interview_scheduled", "endorsed→standby", "endorsed→archived",
   "final_interview_scheduled→standby",
   "for_training→standby", "for_training→archived",
@@ -62,7 +55,6 @@ const SYSTEM_ONLY = [
 
 describe("the allowlist against the real code", () => {
   const routesJs = read(path.join(API_SRC, "routes.js"));
-  const webRoutes = read(path.join(WEB_SRC, "app/routes.jsx"));
 
   it.each(ACTIONS)("$id: its route exists in apps/api and is mounted where `api` says", (action) => {
     const { module, router, mount, method, path: routePath } = action.route;
@@ -73,12 +65,10 @@ describe("the allowlist against the real code", () => {
     expect(action.api).toBe(`${method.toUpperCase()} /admin${mount}${routePath}`);
   });
 
-  it("every page action opens a page that exists in app/routes.jsx", () => {
-    const pages = ACTIONS.filter((a) => a.kind === "page");
-    expect(pages.map((a) => a.id)).toEqual(["scheduleInterview", "reuseRatings", "evaluate"]);
-    for (const action of pages) expect(webRoutes).toContain(`path: "${action.page}"`);
-    expect(webRoutes).toContain('path: "/admin/board"'); // decision 71: now the redirect to the board's page
-    expect(webRoutes).toContain('path: "/admin/endorsements"');
+  it("item 85: only the endorsement-item actions are left (the earlier stages' actions are gone)", () => {
+    expect(ACTIONS.map((a) => a.id)).toEqual(["proceed", "trainingPassed", "forOrientation", "deploy", "notHired", "removeFromEndorsement", "trainingFailed"]);
+    for (const action of ACTIONS) expect(action.route.module).toBe("endorsements");
+    for (const action of ACTIONS) for (const from of action.from) expect(MOVABLE).toContain(from);
   });
 
   it("no allowed pair is forbidden by the status machine", () => {
@@ -87,95 +77,85 @@ describe("the allowlist against the real code", () => {
     }
   });
 
-  it("every status-machine move the allowlist does not offer is system-only (exact list: a change to MOVES fails here)", () => {
+  it("every status-machine move from an endorsement stage the allowlist does not offer is listed (a change to MOVES fails here)", () => {
     const offered = new Set(ACTIONS.flatMap((a) => a.from.flatMap((from) => a.to.map((to) => `${from}→${to}`))));
-    offered.add("passed→endorsed"); // Notify: endorsed then final_interview_scheduled in one transaction
-    const notOffered = Object.entries(ALLOWED)
-      .flatMap(([from, tos]) => tos.map((to) => `${from}→${to}`))
+    const notOffered = MOVABLE.flatMap((from) => ALLOWED[from].map((to) => `${from}→${to}`))
       .filter((pair) => !offered.has(pair))
       .sort();
-    expect(notOffered).toEqual(SYSTEM_ONLY);
+    expect(notOffered).toEqual(NOT_ON_THE_BOARD);
+    // the later stages have no moves at all: Deployed is final, Closed is closed
+    for (const status of [A.HIRED, ...BOARD_COLUMNS.find((c) => c.id === C.CLOSED).statuses]) expect(ALLOWED[status]).toEqual([]);
   });
 
-  it("no drop anywhere produces a system-only move or a move the status machine forbids (every status × every target)", () => {
+  it("item 85: every status × every target: an allowed drop is a confirmation, FORWARD only, and allowed by the status machine", () => {
     for (const status of Object.values(A)) {
       for (const target of TARGETS) {
         const result = move(status, target);
-        expect(["simple", "dialog", "page", "refused", "none"]).toContain(result.type);
-        if (["simple", "dialog", "page"].includes(result.type)) {
-          for (const to of result.action.to) {
-            expect(canTransition(status, to), `${status} → ${target}`).toBe(true);
-            expect(SYSTEM_ONLY).not.toContain(`${status}→${to}`);
-          }
+        expect(["confirm", "refused", "none"]).toContain(result.type);
+        if (result.type !== "confirm") continue;
+        const [toColumn] = target.split(":");
+        expect(ORDER.indexOf(toColumn), `${status} → ${target}`).toBeGreaterThan(ORDER.indexOf(boardColumnOf(status)));
+        for (const to of result.action.to) {
+          expect(canTransition(status, to), `${status} → ${target}`).toBe(true);
+          expect(NOT_ON_THE_BOARD).not.toContain(`${status}→${to}`);
         }
       }
     }
   });
 
-  it("only the three one-step client stages are simple (Undo window); everything else opens a dialog or a page", () => {
-    expect(ACTIONS.filter((a) => a.kind === "simple").map((a) => a.id)).toEqual(["proceed", "trainingPassed", "forOrientation"]);
-    for (const a of ACTIONS.filter((x) => x.kind === "simple")) expect(a.api).toBe("POST /admin/endorsement-items/:id/advance");
-    expect(ACTIONS.filter((a) => a.kind === "dialog").map((a) => a.id).sort()).toEqual(
-      ["deploy", "drop", "noShow", "notHired", "notify", "removeFromEndorsement", "trainingFailed"].sort(),
-    );
-    expect(UNDO_MS).toBe(6000);
+  it("item 85: every drop on an earlier column is refused as backward, even where the status machine would allow it", () => {
+    for (const status of MOVABLE) {
+      const from = ORDER.indexOf(boardColumnOf(status));
+      for (const column of ORDER.slice(0, from)) expect(move(status, column), `${status} → ${column}`).toEqual({ type: "refused", reason: REASONS.backward });
+    }
+    expect(canTransition(A.SHORTLISTED, A.WAITING_POOL)).toBe(true); // the status machine's own backward move (the refresh)
+    expect(move(A.FOR_ORIENTATION, C.ENDORSED)).toEqual({ type: "refused", reason: REASONS.backward });
   });
 });
 
 describe("allowed moves", () => {
   it.each([
-    [A.FINAL_INTERVIEW_SCHEDULED, C.TRAINING, "proceed", "simple"],
-    [A.FOR_TRAINING, C.REQUIREMENTS, "trainingPassed", "simple"],
-    [A.FOR_REQUIREMENTS, C.ORIENTATION, "forOrientation", "simple"],
-    [A.SHORTLISTED, C.INTERVIEW, "scheduleInterview", "page"],
-    [A.INTERVIEW_CONFIRMED, C.EVALUATED, "evaluate", "page"],
-    [A.PASSED, C.ENDORSED, "notify", "dialog"],
-    [A.FOR_ENDORSEMENT, C.ENDORSED, "notify", "dialog"],
-    [A.FOR_ORIENTATION, C.DEPLOYED, "deploy", "dialog"],
-    [A.FOR_HIRING, C.DEPLOYED, "deploy", "dialog"],
-    [A.SHORTLISTED, "closed:drop", "drop", "dialog"],
-    [A.INTERVIEW_CONFIRMED, "closed:noShow", "noShow", "dialog"],
-    [A.INTERVIEW_SCHEDULED, "closed:noShow", "noShow", "dialog"],
-    [A.ENDORSED, "closed:notHired", "notHired", "dialog"],
-    [A.FINAL_INTERVIEW_SCHEDULED, "closed:notHired", "notHired", "dialog"],
-    [A.FINAL_INTERVIEW_SCHEDULED, "closed:removeFromEndorsement", "removeFromEndorsement", "dialog"],
-    [A.FOR_TRAINING, "closed:trainingFailed", "trainingFailed", "dialog"],
-    [A.FOR_TRAINING, "closed:notHired", "notHired", "dialog"],
-    [A.FOR_REQUIREMENTS, "closed:notHired", "notHired", "dialog"],
-    [A.FOR_ORIENTATION, "closed:notHired", "notHired", "dialog"],
-  ])("%s → %s = %s (%s)", (status, target, id, type) => {
-    const result = move(status, target);
-    expect(result).toEqual({ type, action: expect.objectContaining({ id }) });
-  });
-
-  it("reused ratings: Shortlisted → Evaluated opens the review sheet only when ratings are on file", () => {
-    expect(move(A.SHORTLISTED, C.EVALUATED, { nextStep: "reuse_ratings" })).toEqual({ type: "page", action: expect.objectContaining({ id: "reuseRatings" }) });
+    [A.FINAL_INTERVIEW_SCHEDULED, C.TRAINING, "proceed"],
+    [A.FOR_TRAINING, C.REQUIREMENTS, "trainingPassed"],
+    [A.FOR_REQUIREMENTS, C.ORIENTATION, "forOrientation"],
+    [A.FOR_ORIENTATION, C.DEPLOYED, "deploy"],
+    [A.FOR_HIRING, C.DEPLOYED, "deploy"],
+    [A.ENDORSED, "closed:notHired", "notHired"],
+    [A.FINAL_INTERVIEW_SCHEDULED, "closed:notHired", "notHired"],
+    [A.FINAL_INTERVIEW_SCHEDULED, "closed:removeFromEndorsement", "removeFromEndorsement"],
+    [A.FOR_TRAINING, "closed:trainingFailed", "trainingFailed"],
+    [A.FOR_TRAINING, "closed:notHired", "notHired"],
+    [A.FOR_REQUIREMENTS, "closed:notHired", "notHired"],
+    [A.FOR_ORIENTATION, "closed:notHired", "notHired"],
+    [A.FOR_HIRING, "closed:notHired", "notHired"],
+  ])("%s → %s = %s (a confirmation)", (status, target, id) => {
+    expect(move(status, target)).toEqual({ type: "confirm", action: expect.objectContaining({ id }) });
   });
 
   it("a Closed column drop with one closing action uses it; with two it asks for a zone", () => {
-    expect(move(A.SHORTLISTED, C.CLOSED).action.id).toBe("drop");
+    expect(move(A.FOR_REQUIREMENTS, C.CLOSED).action.id).toBe("notHired");
     expect(move(A.FINAL_INTERVIEW_SCHEDULED, C.CLOSED)).toEqual({ type: "refused", reason: REASONS.chooseZone });
   });
 
   it("closing actions per card (the drop zones shown while it is dragged)", () => {
     const ids = (status) => closingActionsFor(ready(status)).map((a) => a.id);
-    expect(ids(A.SHORTLISTED)).toEqual(["drop"]);
-    expect(ids(A.INTERVIEW_CONFIRMED)).toEqual(["noShow"]);
+    expect(ids(A.ENDORSED)).toEqual(["notHired"]);
     expect(ids(A.FINAL_INTERVIEW_SCHEDULED)).toEqual(["notHired", "removeFromEndorsement"]);
     expect(ids(A.FOR_TRAINING)).toEqual(["notHired", "trainingFailed"]);
-    expect(ids(A.PASSED)).toEqual([]);
-    expect(ids(A.WAITING_POOL)).toEqual([]);
+    expect(ids(A.FOR_ORIENTATION)).toEqual(["notHired"]);
+    expect(ids(A.HIRED)).toEqual([]);
   });
 
-  it("the API path and page path of a card", () => {
-    const card = ready(A.FINAL_INTERVIEW_SCHEDULED, { applicationId: "app9", itemId: "item9", interview: { interviewId: "int9" } });
-    expect(apiPath(BOARD_ACTIONS.proceed, card, "vac9")).toBe("/admin/endorsement-items/item9/advance");
-    expect(apiPath(BOARD_ACTIONS.noShow, card, "vac9")).toBe("/admin/interviews/int9/no-show");
-    expect(apiPath(BOARD_ACTIONS.drop, card, "vac9")).toBe("/admin/applications/app9/drop");
-    expect(apiPath(BOARD_ACTIONS.notify, card, "vac9")).toBe("/admin/vacancies/vac9/notify");
-    expect(pagePath(BOARD_ACTIONS.scheduleInterview, card, "vac9")).toBe("/admin/screening/vac9/app9/schedule");
-    expect(pagePath(BOARD_ACTIONS.reuseRatings, card, "vac9")).toBe("/admin/screening/vac9/app9");
-    expect(pagePath(BOARD_ACTIONS.evaluate, card, "vac9")).toBe("/admin/interviews/vac9/app9");
+  it("item 85: the confirmation sentence names the applicant, both stages and that it cannot go back", () => {
+    const ana = ready(A.FINAL_INTERVIEW_SCHEDULED);
+    expect(NO_MOVE_BACK).toBe("This can't be moved back on the board.");
+    expect(confirmQuestion(ana, C.TRAINING)).toBe("Move Ana Reyes from Endorsed / Final interview to For training?");
+    expect(confirmSentence(ana, C.TRAINING)).toBe("Move Ana Reyes from Endorsed / Final interview to For training? This can't be moved back on the board.");
+    expect(confirmSentence(ready(A.FOR_TRAINING), "closed:trainingFailed")).toBe(
+      "Move Ana Reyes from For training to Closed: Training failed? This can't be moved back on the board.",
+    );
+    expect(confirmSentence(ready(A.FOR_HIRING), C.DEPLOYED)).toBe("Move Ana Reyes from For orientation to Deployed? This can't be moved back on the board.");
+    expect(targetLabel("closed:removeFromEndorsement")).toBe("Closed: Remove from endorsement");
   });
 });
 
@@ -183,123 +163,74 @@ describe("refused moves and their reasons", () => {
   const refused = (reason) => ({ type: "refused", reason });
 
   it("the same column does nothing", () => {
-    expect(move(A.SHORTLISTED, C.SHORTLISTED)).toEqual({ type: "none" });
+    expect(move(A.FOR_TRAINING, C.TRAINING)).toEqual({ type: "none" });
     expect(move(A.ENDORSED, C.ENDORSED)).toEqual({ type: "none" });
   });
 
-  it("locked cards: Deployed, not shortlisted, Closed (no handle, no Move to)", () => {
+  it("locked cards: Deployed, Closed (no handle, no Move to)", () => {
     expect(move(A.HIRED, C.CLOSED)).toEqual(refused(REASONS.deployed));
-    expect(move(A.BELOW_THRESHOLD, C.SHORTLISTED)).toEqual(refused(REASONS.notShortlisted));
-    expect(move(A.PRESCREEN_FAILED, C.SHORTLISTED)).toEqual(refused(REASONS.notShortlisted));
+    expect(lockedReason(ready(A.HIRED))).toBe(REASONS.deployed);
     for (const status of BOARD_COLUMNS.find((c) => c.id === C.CLOSED).statuses) {
-      expect(move(status, C.SHORTLISTED)).toEqual(refused(REASONS.closed));
+      expect(move(status, C.DEPLOYED)).toEqual(refused(REASONS.closed));
       expect(lockedReason(ready(status))).toBe(REASONS.closed);
     }
-    for (const status of [A.WAITING_POOL, A.SHORTLISTED, A.PASSED, A.FOR_ORIENTATION]) expect(lockedReason(ready(status))).toBeNull();
+    expect(lockedReason(ready("nonsense"))).toBe(REASONS.closed);
+    for (const status of MOVABLE) expect(lockedReason(ready(status))).toBeNull();
   });
 
-  it("the automatic shortlist: nothing goes to Applied, Applied → Shortlisted / later / Closed refused", () => {
-    expect(move(A.WAITING_POOL, C.SHORTLISTED)).toEqual(refused(REASONS.shortlistAutomatic));
-    expect(REASONS.shortlistAutomatic).toBe("The shortlist is automatic: VERA shortlists the top 2 × slots by matching score.");
-    expect(move(A.WAITING_POOL, C.INTERVIEW)).toEqual(refused(REASONS.onlyShortlisted));
-    expect(move(A.WAITING_POOL, "closed:drop")).toEqual(refused(REASONS.appliedToClosed));
-    for (const status of [A.SHORTLISTED, A.INTERVIEW_CONFIRMED, A.PASSED, A.FOR_TRAINING]) expect(move(status, C.APPLIED)).toEqual(refused(REASONS.toApplied));
-  });
-
-  it("backward and skipping ahead", () => {
-    expect(move(A.FOR_TRAINING, C.ENDORSED)).toEqual(refused(REASONS.backward));
-    expect(move(A.PASSED, C.INTERVIEW)).toEqual(refused(REASONS.backward));
-    expect(move(A.SHORTLISTED, C.ENDORSED)).toEqual(refused("One stage at a time. Next: Schedule interview or Compute final score (reused ratings)."));
+  it("not allowed forward: skipping a stage, Deployed before For orientation", () => {
     expect(move(A.FINAL_INTERVIEW_SCHEDULED, C.REQUIREMENTS)).toEqual(refused("One stage at a time. Next: Proceed."));
+    expect(move(A.FINAL_INTERVIEW_SCHEDULED, C.DEPLOYED)).toEqual(refused("One stage at a time. Next: Proceed."));
     expect(move(A.FOR_TRAINING, C.DEPLOYED)).toEqual(refused("One stage at a time. Next: Training passed."));
-    expect(move(A.PASSED, C.DEPLOYED)).toEqual(refused("One stage at a time. Next: Notify and endorse."));
+    expect(move(A.FOR_REQUIREMENTS, C.DEPLOYED)).toEqual(refused("One stage at a time. Next: For orientation."));
   });
 
-  it("Evaluated → Closed, and the old rows", () => {
-    expect(move(A.PASSED, "closed:notHired")).toEqual(refused(REASONS.passedToClosed));
-    expect(move(A.FOR_ENDORSEMENT, C.CLOSED)).toEqual(refused(REASONS.passedToClosed));
-    expect(move(A.PASSED_AWAITING_CONFIRMATION, C.ENDORSED)).toEqual(refused(REASONS.oldAwaiting));
-    expect(move(A.INTERVIEW_SCHEDULED, C.EVALUATED)).toEqual(refused(REASONS.oldInterview));
+  it("the old endorsed row: the final interview first (Details on the card)", () => {
+    expect(REASONS.scheduleFinalFirst).toBe("Schedule the final interview first (Details on the card).");
     expect(move(A.ENDORSED, C.TRAINING)).toEqual(refused(REASONS.scheduleFinalFirst));
     expect(move(A.ENDORSED, C.ORIENTATION)).toEqual(refused(REASONS.scheduleFinalFirst));
   });
 
   it("a zone of another card's action is refused", () => {
-    expect(move(A.SHORTLISTED, "closed:notHired")).toEqual(refused(REASONS.chooseZone));
+    expect(move(A.FOR_REQUIREMENTS, "closed:trainingFailed")).toEqual(refused(REASONS.chooseZone));
+    expect(move(A.ENDORSED, "closed:removeFromEndorsement")).toEqual(refused(REASONS.chooseZone));
   });
 
-  it("guards: verification and ratings on file (Shortlisted)", () => {
-    expect(move(A.SHORTLISTED, C.INTERVIEW, { nextStep: null })).toEqual(refused(REASONS.verifyFirst));
-    expect(move(A.SHORTLISTED, C.INTERVIEW, { nextStep: "reuse_ratings" })).toEqual(refused(REASONS.ratingsOnFile));
-    expect(move(A.SHORTLISTED, C.EVALUATED, { nextStep: null })).toEqual(refused(REASONS.verifyFirst));
-    expect(move(A.SHORTLISTED, C.EVALUATED, { nextStep: "schedule_interview" })).toEqual(refused(REASONS.interviewFirst));
-  });
-
-  it("guards: the interview time (Evaluate, Mark no-show) and a closed attempt", () => {
-    const future = { interview: { interviewId: "i1", status: I.CONFIRMED, scheduledAt: FUTURE, confirmDueAt: FUTURE } };
-    expect(move(A.INTERVIEW_CONFIRMED, C.EVALUATED, future)).toEqual(refused("Available after the interview time"));
-    expect(move(A.INTERVIEW_CONFIRMED, "closed:noShow", future)).toEqual(refused("Available after the interview time"));
-    const requested = { interview: { interviewId: "i1", status: I.RESCHEDULE_REQUESTED, scheduledAt: PAST, confirmDueAt: PAST } };
-    expect(move(A.INTERVIEW_CONFIRMED, C.EVALUATED, requested)).toEqual(refused("Answer the reschedule request first"));
-    expect(move(A.INTERVIEW_CONFIRMED, C.EVALUATED, { interview: null })).toEqual(refused(REASONS.noInterview));
-  });
-
-  it("guards: Notify only while the vacancy is open, closed or endorsing (the server's text)", () => {
-    for (const status of ["open", "closed", "endorsing"]) expect(move(A.PASSED, C.ENDORSED, {}, { status }).type).toBe("dialog");
-    expect(move(A.PASSED, C.ENDORSED, {}, { status: "filled" })).toEqual(refused("This vacancy is filled; its applicants can no longer be notified."));
-  });
-
-  it("guards: the endorsement-item actions need the item; Drop, No-show, Notify and the pages never do", () => {
-    expect(move(A.FINAL_INTERVIEW_SCHEDULED, C.TRAINING, { itemId: null })).toEqual(refused(REASONS.noItem));
-    expect(move(A.FOR_ORIENTATION, C.DEPLOYED, { itemId: null })).toEqual(refused(REASONS.noItem));
-    expect(move(A.FOR_TRAINING, "closed:trainingFailed", { itemId: null })).toEqual(refused(REASONS.noItem));
-    expect(move(A.FINAL_INTERVIEW_SCHEDULED, "closed:removeFromEndorsement", { itemId: null })).toEqual(refused(REASONS.noItem));
-    // the bug the batch-2 run found: a shortlisted card has no item, and Drop must still be allowed
-    expect(move(A.SHORTLISTED, "closed:drop", { itemId: null })).toEqual({ type: "dialog", action: expect.objectContaining({ id: "drop" }) });
-    expect(move(A.INTERVIEW_CONFIRMED, "closed:noShow", { itemId: null }).type).toBe("dialog");
-    expect(move(A.PASSED, C.ENDORSED, { itemId: null }).type).toBe("dialog");
-    expect(move(A.SHORTLISTED, C.INTERVIEW, { itemId: null }).type).toBe("page");
+  it("every action needs the card's endorsement item", () => {
     for (const action of ACTIONS) {
-      const needsItem = action.route.module === "endorsements";
-      for (const status of action.from) {
-        const result = move(status, targetOf(action), { itemId: null });
-        expect(result.type === "refused" && result.reason === REASONS.noItem, `${action.id} from ${status}`).toBe(needsItem);
-      }
+      for (const status of action.from) expect(move(status, targetOf(action), { itemId: null }), `${action.id} from ${status}`).toEqual(refused(REASONS.noItem));
     }
   });
 });
 
-describe("Move to… choices (phones, and the card button)", () => {
-  const ids = (status, extra, vacancy = OPEN) => moveTargets(ready(status, extra), { vacancy, now: NOW });
-
-  it("lists only the moves allowed now, with their targets", () => {
-    expect(ids(A.FINAL_INTERVIEW_SCHEDULED).targets.map((t) => [t.action.id, t.target, t.result.type])).toEqual([
-      ["proceed", C.TRAINING, "simple"],
-      ["notHired", "closed:notHired", "dialog"],
-      ["removeFromEndorsement", "closed:removeFromEndorsement", "dialog"],
+describe("Move to… choices and the allowed targets (phones, the card button, the dimmed columns)", () => {
+  it("lists only the moves allowed now, with their targets (all forward)", () => {
+    expect(moveTargets(ready(A.FINAL_INTERVIEW_SCHEDULED)).targets.map((t) => [t.action.id, t.target, t.result.type])).toEqual([
+      ["proceed", C.TRAINING, "confirm"],
+      ["notHired", "closed:notHired", "confirm"],
+      ["removeFromEndorsement", "closed:removeFromEndorsement", "confirm"],
     ]);
-    expect(ids(A.SHORTLISTED).targets.map((t) => t.action.id)).toEqual(["scheduleInterview", "drop"]);
-    expect(ids(A.SHORTLISTED, { nextStep: "reuse_ratings" }).targets.map((t) => t.action.id)).toEqual(["reuseRatings", "drop"]);
+    expect(moveTargets(ready(A.FOR_ORIENTATION)).targets.map((t) => t.action.id)).toEqual(["deploy", "notHired"]);
+    expect(moveTargets(ready(A.ENDORSED)).targets.map((t) => t.action.id)).toEqual(["notHired"]);
   });
 
   it("no choice → the reason", () => {
-    expect(ids(A.WAITING_POOL)).toEqual({ targets: [], reason: REASONS.shortlistAutomatic });
-    expect(ids(A.PASSED_AWAITING_CONFIRMATION)).toEqual({ targets: [], reason: REASONS.oldAwaiting });
-    expect(ids(A.PASSED, {}, { status: "filled" })).toEqual({ targets: [], reason: "This vacancy is filled; its applicants can no longer be notified." });
-    expect(ids(A.HIRED)).toEqual({ targets: [], reason: REASONS.deployed });
-    expect(ids(A.BELOW_THRESHOLD)).toEqual({ targets: [], reason: REASONS.notShortlisted });
-    const future = { interview: { interviewId: "i1", status: I.CONFIRMED, scheduledAt: FUTURE, confirmDueAt: FUTURE } };
-    expect(ids(A.INTERVIEW_CONFIRMED, future)).toEqual({ targets: [], reason: "Available after the interview time" });
+    expect(moveTargets(ready(A.HIRED))).toEqual({ targets: [], reason: REASONS.deployed });
+    expect(moveTargets(ready(A.NOT_HIRED))).toEqual({ targets: [], reason: REASONS.closed });
+    expect(moveTargets(ready(A.FINAL_INTERVIEW_SCHEDULED, { itemId: null }))).toEqual({ targets: [], reason: REASONS.noItem });
   });
 
-  it("every status's choices are a subset of its actions; every target is in the board", () => {
+  it("item 85: allowedTargets = the Move to targets; every one is a later column", () => {
+    expect([...allowedTargets(ready(A.FINAL_INTERVIEW_SCHEDULED))]).toEqual([C.TRAINING, "closed:notHired", "closed:removeFromEndorsement"]);
+    expect([...allowedTargets(ready(A.FOR_TRAINING))]).toEqual([C.REQUIREMENTS, "closed:notHired", "closed:trainingFailed"]);
+    expect([...allowedTargets(ready(A.HIRED))]).toEqual([]);
     for (const status of Object.values(A)) {
-      const { targets } = ids(status);
+      const { targets } = moveTargets(ready(status));
       const own = actionsFor(ready(status)).map((a) => a.id);
       for (const t of targets) {
         expect(own).toContain(t.action.id);
         expect(TARGETS).toContain(t.target);
-        expect(boardColumnOf(status)).not.toBe(t.target);
+        expect(ORDER.indexOf(t.target.split(":")[0])).toBeGreaterThan(ORDER.indexOf(boardColumnOf(status)));
       }
     }
   });

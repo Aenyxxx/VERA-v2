@@ -17,7 +17,8 @@
 #   - roles (HR 200, applicant 403), the 10 columns in stage order, the 400 / 404 answers, the Client and City filters;
 #   - one card through Shortlisted -> Initial interview -> Evaluated -> Endorsed / Final interview, with its badges and
 #     only the board's card fields (no contact, address, reason or company field on a card);
-#   - one simple move (Proceed: /endorsement-items/:id/advance to For training) and the moves the server refuses.
+#   - one forward move (Proceed: /endorsement-items/:id/advance to For training; item 85: the web asks HR to confirm
+#     first) and the moves the server refuses, a backward one included (For training -> Endorsed / Final interview).
 # What it creates (never Cashier, Store Crew, or juan@vera.test): company "ZZ Check V2B <ts> Company 1", the
 # published vacancy VB and the draft VD (Cashier copies). The applicant ends at For training at VB (ongoing, BR-17).
 # Nothing here starts the automatic rematch (no not-hired outcome). No SQL is run by this script.
@@ -492,11 +493,11 @@ $itemId = $f.Card.itemId
 $items = @((Req Get "/api/admin/endorsements/$($vb.vacancyId)" $hrTok).Json.data.endorsements[0].items)
 Check "The card's item = the Outcomes item of this application" (@($items | Where-Object { $_.itemId -eq $itemId -and $_.applicationId -eq $appId }).Count -eq 1) ""
 
-# ---------------------------------------------------------------- 7. one simple move (Proceed) and the refused moves
+# ---------------------------------------------------------------- 7. one forward move (Proceed) and the refused moves
 $r = Req Post "/api/admin/endorsement-items/$itemId/advance" $aTok @{ to = "for_training" }
 Check "Applicant token on advance -> 403" ($r.Status -eq 403) "got $($r.Status)"
 $r = Req Post "/api/admin/endorsement-items/$itemId/advance" $hrTok @{ to = "for_training" }
-Step "Proceed (the board's simple move): advance to For training -> 200" ($r.Status -eq 200 -and $r.Json.data.status -eq "for_training") "got $($r.Status): $($r.Raw)"
+Step "Proceed (the board's forward move): advance to For training -> 200" ($r.Status -eq 200 -and $r.Json.data.status -eq "for_training") "got $($r.Status): $($r.Raw)"
 $f = Card-Now $appId
 Step "Card in For training" ($f.Column -eq "training") "column $($f.Column)"
 Check "Card: still Awaiting client (the outcome stays pending)" ($f.Card.badges.awaitingClient -eq $true) ""
@@ -512,6 +513,8 @@ $r = Req Patch "/api/admin/endorsement-items/$itemId/outcome" $hrTok @{ outcome 
 Check "Deployed at For training -> 409 (stages first)" ($r.Status -eq 409) "got $($r.Status): $($r.Raw)"
 $r = Req Post "/api/admin/endorsement-items/$itemId/advance" $hrTok @{ to = "for_training" }
 Check "Advance to For training again -> 409 (not at the step before)" ($r.Status -eq 409) "got $($r.Status): $($r.Raw)"
+$r = Req Post "/api/admin/endorsement-items/$itemId/final-interview" $hrTok @{ scheduledAt = $finalAt }
+Check "Backward drop (For training -> Endorsed / Final interview: final-interview) -> 409 (item 85)" ($r.Status -eq 409) "got $($r.Status): $($r.Raw)"
 $f = Card-Now $appId
 Check "After the refused moves the card is still in For training" ($f.Column -eq "training" -and $f.Card.status -eq "for_training") "column $($f.Column), status $($f.Card.status)"
 

@@ -4,29 +4,25 @@
 // the same render).
 import { BOARD_COLUMN_LABELS, boardColumnOf } from "@vera/shared";
 
-import { resolveMove, targetLabel, UNDO_MS } from "./moves";
+import { resolveMove, targetLabel } from "./moves";
 
-/** What a drop on the target would do, in words. */
+/** What a drop on the target would do, in words (item 85: every allowed move opens a confirmation). */
 export function describeResult(result) {
   if (!result || result.type === "none") return "the same stage";
   if (result.type === "refused") return result.reason;
-  if (result.type === "simple") return `${result.action.label}, you can undo for ${UNDO_MS / 1000} seconds`;
-  return `${result.action.label}, ${result.type === "dialog" ? "opens a confirmation" : "opens its page"}`;
+  return `${result.action.label}, opens a confirmation`;
 }
 
 export const SCREEN_READER_INSTRUCTIONS = {
   draggable:
-    "To move a card, press Space or Enter. Use the arrow keys to choose a stage, then press Space or Enter to drop it, or Escape to cancel. The Move to button lists the same choices.",
+    "To move a card, press Space or Enter. Use the arrow keys to choose a later stage, then press Space or Enter to drop it, or Escape to cancel. The Move to button lists the same choices.",
 };
 
-/**
- * The announcements for DndContext. `getContext` gives the move context ({ vacancy, now }) at the time of each event.
- * @param {() => { vacancy?: object, now?: Date }} getContext
- */
-export function boardAnnouncements(getContext) {
+/** The announcements for DndContext. */
+export function boardAnnouncements() {
   const cardOf = (active) => active.data.current?.card;
   const stageOf = (card) => BOARD_COLUMN_LABELS[boardColumnOf(card.status)];
-  const about = (card, over) => describeResult(resolveMove(card, String(over.id), getContext()));
+  const about = (card, over) => describeResult(resolveMove(card, String(over.id)));
   return {
     onDragStart: ({ active }) => `Picked up ${cardOf(active).applicantName} from ${stageOf(cardOf(active))}.`,
     onDragOver: ({ active, over }) => {

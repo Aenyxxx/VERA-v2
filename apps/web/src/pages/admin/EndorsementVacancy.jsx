@@ -1,35 +1,31 @@
 import { VACANCY_STATUS } from "@vera/shared";
 import { AlertCircle, ArrowLeft } from "lucide-react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useLocation, useParams } from "react-router-dom";
 
 import { EmptyState } from "@/components/shared/EmptyState";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { BoardView } from "@/features/board/BoardView";
 import { CompanyAvatar } from "@/features/companies/CompanyAvatar";
 import { useEndorsementVacancy } from "@/features/endorsements/api";
-import { OutcomesTab } from "@/features/endorsements/OutcomesTab";
-
-// Item 81: the two views of a vacancy's endorsement tracking (List first, the default).
-const VIEWS = [
-  { value: "list", label: "List" },
-  { value: "board", label: "Board" },
-];
+import { OutcomesHistory } from "@/features/endorsements/OutcomesHistory";
 
 /**
  * Endorsement Management for one vacancy (APP_FLOW §4.5, S16). Decision 39-3: Outcomes only (no Candidates tab, no
  * Create endorsement): each Notify batch from the Ranking tab is one endorsement with its printable page.
- * Item 81 (adviser revision): a **List | Board** switch under the header card, in the address as `?view=board` (absent
- * = List; replace). List = the batches with their steppers (unchanged); Board = the Kanban of this vacancy's endorsed
- * applications (BoardView). Switching to List unmounts the board, which sends a waiting move. An archived vacancy has
- * no switch (the board lists published vacancies only): `?view=board` there shows the List. Back opens the list.
+ * Item 85 (owner; replaces item 81's List | Board switch): the page IS the board (BoardView: the Kanban of this
+ * vacancy's endorsed applications, forward moves with a confirmation); its header menu holds each batch's Printable
+ * page and each card's Details the List's per-applicant information. Any query in the address (item 81's `?view=board`,
+ * `?view=list`, …) replaces itself with the bare address. An archived vacancy (the board lists published vacancies
+ * only, and nobody is left with the client) shows its endorsements read-only (OutcomesHistory). Back opens the list.
  */
 export default function EndorsementVacancy() {
   const { vacancyId } = useParams();
-  const [params, setParams] = useSearchParams();
+  const { pathname, search } = useLocation();
   const view = useEndorsementVacancy(vacancyId);
+  if (search) return <Navigate to={pathname} replace />;
+
   const back = (
     <Link
       to="/admin/endorsements"
@@ -64,8 +60,7 @@ export default function EndorsementVacancy() {
 
   const data = view.data;
   const { vacancy } = data;
-  const canBoard = vacancy.status !== VACANCY_STATUS.ARCHIVED;
-  const shown = canBoard && params.get("view") === "board" ? "board" : "list";
+  const archived = vacancy.status === VACANCY_STATUS.ARCHIVED;
   return (
     <>
       {back}
@@ -80,20 +75,10 @@ export default function EndorsementVacancy() {
           <p className="text-body text-muted-foreground">
             {vacancy.companyName} · {vacancy.hiredCount} of {vacancy.slotsNeeded} slots filled
           </p>
+          <p className="text-body-sm text-muted-foreground">The vacancy fills, and closes out, when the last slot is deployed.</p>
         </div>
       </div>
-      {canBoard && (
-        <Tabs value={shown} onValueChange={(value) => setParams(value === "board" ? { view: "board" } : {}, { replace: true })} className="mb-6">
-          <TabsList aria-label="View">
-            {VIEWS.map((v) => (
-              <TabsTrigger key={v.value} value={v.value}>
-                {v.label}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
-      )}
-      {shown === "board" ? <BoardView vacancyId={vacancy.vacancyId} /> : <OutcomesTab data={data} />}
+      {archived ? <OutcomesHistory data={data} /> : <BoardView vacancyId={vacancy.vacancyId} endorsements={data.endorsements} />}
     </>
   );
 }

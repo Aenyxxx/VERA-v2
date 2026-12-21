@@ -123,7 +123,7 @@ describe("route guards", () => {
     }
   }
 
-  describe("decision 71 / item 81: /admin/board redirects to the vacancy's endorsement page (Board view) or the list", () => {
+  describe("decision 71 / item 81: /admin/board redirects to the vacancy's endorsement page (item 85: the board) or the list", () => {
     const VACANCY = { vacancyId: "v1", jobTitle: "Cashier", companyId: "c1", companyName: "Kabayan Mart", status: "endorsing", slotsNeeded: 2, hiredCount: 0 };
     const BOARD = { vacancy: VACANCY, vacancies: [], clients: [], cities: [], applicantCount: 0, columns: [] };
     const ENDORSEMENT_VIEW = { vacancy: { ...VACANCY, endorsementCount: 4, passedCount: 0 }, endorsements: [] };
@@ -139,11 +139,11 @@ describe("route guards", () => {
     };
     const boardGets = () => api.get.mock.calls.map(([p]) => p).filter((p) => p.startsWith("/admin/board"));
 
-    it("HR: ?vacancyId=v1 → /admin/endorsements/v1?view=board (the other params dropped); the board asks for that vacancy only", async () => {
+    it("HR: ?vacancyId=v1 → /admin/endorsements/v1, the board (item 85: no ?view; the other params dropped); the board asks for that vacancy only", async () => {
       staff("hr");
       const router = renderAt("/admin/board?vacancyId=v1&companyId=c1&cityCode=0301402000");
       await waitFor(() => expect(router.state.location.pathname).toBe("/admin/endorsements/v1"));
-      expect(router.state.location.search).toBe("?view=board");
+      expect(router.state.location.search).toBe("");
       expect(router.state.historyAction).toBe("REPLACE");
       expect(await screen.findByRole("heading", { name: "Cashier", level: 1 })).toBeInTheDocument();
       expect(await screen.findByRole("region", { name: "Endorsed / Final interview, 0" })).toBeInTheDocument();
@@ -161,7 +161,7 @@ describe("route guards", () => {
       staff("admin");
       const again = renderAt("/admin/board?view=outcomes&vacancyId=v1");
       await waitFor(() => expect(again.state.location.pathname).toBe("/admin/endorsements/v1"));
-      expect(again.state.location.search).toBe("?view=board");
+      expect(again.state.location.search).toBe("");
     });
 
     it("Back after the redirect goes to the page before the old address (replace)", async () => {

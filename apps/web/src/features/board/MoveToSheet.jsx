@@ -5,21 +5,16 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { SheetContent } from "@/components/ui/sheet";
 import { PHONE_QUERY, useMediaQuery } from "@/lib/useMediaQuery";
 
-import { moveTargets, targetLabel, UNDO_MS } from "./moves";
-
-const HINT = {
-  simple: `You can undo for ${UNDO_MS / 1000} s before it is sent.`,
-  dialog: "Opens a confirmation first.",
-  page: "Opens its page.",
-};
+import { moveTargets, targetLabel } from "./moves";
 
 /**
  * "Move to…" (decision 58; p15 on phones, also a button on every desktop card): only the moves this card may make now
- * (moves.js), each with what happens next. With none, the reason. A bottom sheet on phones, a dialog otherwise.
+ * (moves.js: later stages only, item 85), each one opening a confirmation first. With none, the reason. A bottom sheet
+ * on phones, a dialog otherwise.
  */
-export function MoveToSheet({ card, vacancy, onClose, onChoose }) {
+export function MoveToSheet({ card, onClose, onChoose }) {
   const phone = useMediaQuery(PHONE_QUERY);
-  const { targets, reason } = moveTargets(card, { vacancy, now: new Date() });
+  const { targets, reason } = moveTargets(card);
   const content = (
     <div className="flex flex-col gap-4">
       <DialogHeader>
@@ -40,7 +35,7 @@ export function MoveToSheet({ card, vacancy, onClose, onChoose }) {
                     {/* "For training · Proceed"; a Closed zone already names its action ("Closed: Not hired") */}
                     {target.includes(":") ? targetLabel(target) : `${targetLabel(target)} · ${action.label}`}
                   </span>
-                  <span className="text-body-sm text-muted-foreground">{HINT[result.type]}</span>
+                  <span className="text-body-sm text-muted-foreground">Opens a confirmation first.</span>
                 </span>
                 <ArrowRight className="size-4 shrink-0 text-primary" aria-hidden="true" />
               </button>

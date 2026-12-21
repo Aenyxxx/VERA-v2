@@ -3,10 +3,9 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/apiClient";
 
 // Decision 58: the Application board (HR and admin, read-only). Moves use the existing routes (moves.js).
+// Item 85: every move runs through an endorsement mutation (features/endorsements/api.js refreshes the other views);
+// the board refetches itself when the move's dialog closes (BoardView).
 export const boardKey = ["board"];
-
-/** Every view a board move can change: the board itself and the pages of the existing actions. */
-export const BOARD_MOVE_KEYS = [boardKey, ["endorsements"], ["ranking"], ["vacancies"], ["screening"], ["interviews"]];
 
 /**
  * GET /api/admin/board?vacancyId → { vacancy, vacancies, clients, cities, applicantCount, columns }.

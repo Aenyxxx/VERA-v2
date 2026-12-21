@@ -410,7 +410,8 @@ describe("POST /api/admin/endorsement-items/:id/final-interview and /advance (de
     expect(withTransaction).not.toHaveBeenCalled();
   });
 
-  it.each([["for_endorsement"], ["for_hiring"], ["hired"], ["not_hired"], ["standby"]])("from %s → 409, nothing written", async (status) => {
+  // item 85: for_training / for_requirements / for_orientation = a backward board drop onto Endorsed / Final interview
+  it.each([["for_endorsement"], ["for_hiring"], ["hired"], ["not_hired"], ["standby"], ["for_training"], ["for_requirements"], ["for_orientation"]])("from %s → 409, nothing written", async (status) => {
     apps[id(1)].status = status;
     expect((await schedule(1, { scheduledAt: "2026-10-20T09:30:00+08:00" })).status).toBe(409);
     expect(writes()).toEqual([]);
@@ -455,6 +456,8 @@ describe("POST /api/admin/endorsement-items/:id/final-interview and /advance (de
       ["final_interview_scheduled", "for_orientation"],
       ["for_training", "for_orientation"],
       ["for_orientation", "for_training"], // no going back
+      ["for_requirements", "for_training"], // item 85: every backward board drop is refused by the server too
+      ["for_orientation", "for_requirements"],
       ["for_hiring", "for_training"], // an old row
       ["hired", "for_orientation"],
     ]) {
