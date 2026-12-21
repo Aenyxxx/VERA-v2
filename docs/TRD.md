@@ -445,10 +445,10 @@ All endpoints except `/health` require header `X-Internal-Key: <SVC_INTERNAL_KEY
   },
   "workHistory": [{ "title": "Cashier", "employer": "Kabayan Mart", "start": "2022-03", "end": null, "duties": "..." }],
   "warnings": ["no dates found in experience (years counted as 0)"],
-  "extractorVersion": "1.4.0"
+  "extractorVersion": "1.5.0"
 }
 ```
-*(Item 83, Dec 16, 2026: `profile` gains `barangay` and `zipCode` (`""` when not found); `extractorVersion` 1.2.0 → 1.3.0. Nothing else in the response changed shape.)* *(Item 83 Part B: `extractorVersion` 1.3.0 → **1.4.0**; same response shape and keys. The API adds `barangayCode` to the parse `profile` (§6.2). Text PDFs and DOCX files give byte-identical text, sections, work history and warnings; scans and photos may read differently, see `/extract` Reading.)*
+*(Item 83, Dec 16, 2026: `profile` gains `barangay` and `zipCode` (`""` when not found); `extractorVersion` 1.2.0 → 1.3.0. Nothing else in the response changed shape.)* *(Item 83 Part B: `extractorVersion` 1.3.0 → **1.4.0**; same response shape and keys. The API adds `barangayCode` to the parse `profile` (§6.2). Text PDFs and DOCX files give byte-identical text, sections, work history and warnings; scans and photos may read differently, see `/extract` Reading.)* *(Item 83 Part C, Phase 1, Dec 21, 2026: `extractorVersion` 1.4.0 → **1.5.0**; same response shape and keys. Only the personal fields of `profile` may read better (NORMALIZE, the canonical text, never returned or stored); every other key, and `rawText`, is byte-identical, pinned by SHA-256 in `apps/svc/tests/test_part_c_matching_unchanged.py`.)*
 `workHistory` (v2, decision 45; EXT-07): the jobs of the experience section, in the order written.
 - `end` null = "Present".
 - At most 20 jobs; `[]` without an experience section.
