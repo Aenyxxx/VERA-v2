@@ -15,7 +15,7 @@ from app.extractors.layout import profile_text
 from app.extractors.regex import extract_regex_entities
 
 # VERA-ALGO[EXT-04] BEGIN Profile normalization and education level for the auto-filled card
-# Raw entities (read from the layout name + label pairs + the cleaned lines) -> profile: birthdate -> YYYY-MM-DD (numeric = MM/DD; day first only when the first number > 12), height -> cm, M / F -> male / female, education keywords -> highest education_level.   Ref: docs/ALGORITHM.md §4 EXT-04
+# Raw entities (read from the layout name + label pairs + the cleaned lines; Part C: the canonical text's lines when there is one) -> profile: birthdate -> YYYY-MM-DD (numeric = MM/DD; day first only when the first number > 12), height -> cm, M / F -> male / female, education keywords -> highest education_level.   Ref: docs/ALGORITHM.md §4 EXT-04
 
 # Lowest -> highest, same order as the SQL enum education_level.
 EDUCATION_LEVELS = [
@@ -130,11 +130,13 @@ def height_to_cm(raw: str) -> float | None:
     return round(cm, 1) if 100 <= cm <= 250 else None
 
 
-def build_profile(text: str, sections: dict, hints: dict | None = None) -> dict:
+def build_profile(text: str, sections: dict, hints: dict | None = None, personal_text: str | None = None) -> dict:
     """The auto-filled profile card (TRD §8). Missing values are "" (or None for height).
     Item 83 Part B: the personal fields read the text through layout.profile_text (the layout hints of the file, icons
-    removed, letter-spacing joined, contact items one per line); the education level reads the text and sections."""
-    raw = extract_regex_entities(profile_text(text, hints))
+    removed, letter-spacing joined, contact items one per line); the education level reads the text and sections.
+    Item 83 Part C: when NORMALIZE built the canonical text (personal_text), the personal fields read it instead of the
+    text; without it (empty or None) they read the text, as in Part B. The education level is unchanged."""
+    raw = extract_regex_entities(profile_text(personal_text or text, hints))
     gender = {"m": "male", "f": "female"}.get(raw["gender"].lower(), raw["gender"].lower())  # "Sex: M" -> male
     return {
         "firstName": raw["first_name"],

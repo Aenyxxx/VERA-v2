@@ -9,6 +9,10 @@
    (tests/fixtures/extraction_part_a.json). The OCR'd ones are pinned (flagged): F7 identical; F3 and G8 only a header /
    personal line; G5 (a phone photo Part A could not read) now has its experience section.
 5. Rule 9: reading the resumes logs and prints nothing personal; the layout hints are never returned.
+6. Part C (NORMALIZE, the canonical text for the personal fields): the owner-reported patterns H1–H10 are read in full;
+   labels are rewritten only in the applicant's own details and only when the whole label is known; a NORMALIZE error
+   gives the Part B profile and one log line with the class name only; NORMALIZE is skipped when the hints fail. (The
+   matching input of every fixture is pinned by hash in tests/test_part_c_matching_unchanged.py.)
 """
 import json
 import logging
@@ -16,9 +20,13 @@ import logging
 import pytest
 from fastapi.testclient import TestClient
 
+import app.api.extract as extract_api
+from app.cleaners.text import normalize_whitespace
+from app.extractors.profile import build_profile
 from app.main import app
 from tests.resume_fixtures import (
-    ALL_FIXTURES, BEFORE, FIXTURES, G_FIXTURES, KNOWN_MISSES, MATCH_INPUT, PART_A, PROFILE_KEYS, extract, report, scores,
+    ALL_FIXTURES, BEFORE, EVERY_FIXTURE, FIXED_TODAY, FIXTURES, G_FIXTURES, H_PART_B, KNOWN_MISSES, MATCH_INPUT,
+    OWNER_FIXTURES, PART_A, PROFILE_KEYS, extract, fixed_today, report, scores,
 )
 from tests.test_ocr import needs_tesseract
 from tests.test_text_pdf_identity import word_overlap_similarity  # noqa: F401 (a pytest fixture)
@@ -163,14 +171,14 @@ def test_the_layout_hints_are_never_returned(auth_headers):
     body = extract(client, auth_headers, "G3")
     assert set(body) == {"pageCount", "source", "ocr", "rawText", "standardizedText", "sections", "skillsText",
                          "experienceText", "yearsExperience", "profile", "workHistory", "warnings", "extractorVersion"}
-    assert body["extractorVersion"] == "1.4.0"
+    assert body["extractorVersion"] == "1.5.0"
     assert "Date of Birth: August 9, 1999" not in json.dumps(body)  # a paired hint line is not in the response
 
 
 # ------------------------------------------------------------------ rule 9
 def personal_values(key: str) -> list[str]:
     """The fixture's personal values that must never reach a log line (generic words like 'male' are left out)."""
-    expected = ALL_FIXTURES[key][4]
+    expected = EVERY_FIXTURE[key][4]
     fields = ("firstName", "middleName", "lastName", "email", "contactNumber", "birthdate", "addressLine", "barangay", "zipCode")
     return [str(expected[field]) for field in fields if len(str(expected[field])) > 2]
 
@@ -193,3 +201,112 @@ def test_rule_9_the_accuracy_report_prints_no_extracted_value(auth_headers, caps
     for key in keys:
         for value in personal_values(key):
             assert value not in printed
+
+
+# ------------------------------------------------------------------ Part C: the owner-reported patterns H1–H10
+def owner_param(key: str):
+    return pytest.param(key, marks=needs_tesseract) if OWNER_FIXTURES[key][3] else key
+
+
+OWNER_KEYS = [owner_param(key) for key in OWNER_FIXTURES]
+
+
+def test_the_owner_patterns_are_h1_to_h10_and_their_part_b_profiles_are_kept():
+    assert list(OWNER_FIXTURES) == list(H_PART_B) == [f"H{n}" for n in range(1, 11)]
+    assert set(EVERY_FIXTURE) == set(ALL_FIXTURES) | set(OWNER_FIXTURES)
+    # Part C changes at least one personal field of every H fixture except H8 (JobStreet), which Part B already read
+    assert [key for key in OWNER_FIXTURES if H_PART_B[key] == OWNER_FIXTURES[key][4]] == ["H8"]
+
+
+@pytest.mark.parametrize("key", OWNER_KEYS)
+def test_every_personal_field_of_the_owner_patterns_is_read(key, auth_headers):
+    with fixed_today(FIXED_TODAY):
+        profile = extract(client, auth_headers, key)["profile"]
+    assert set(profile) == set(PROFILE_KEYS)
+    assert profile == OWNER_FIXTURES[key][4]
+
+
+def canonical_lines(key: str) -> list[str]:
+    _, filename, build, _, _ = EVERY_FIXTURE[key]
+    return extract_api._read_text(filename, build())[5].split("\n")
+
+
+def section_lines(lines: list[str], heading: str) -> list[str]:
+    """The lines under a canonical heading, up to the next canonical heading."""
+    from app.extractors.normalize import HEADINGS
+    start = lines.index(heading) + 1
+    end = next((i for i in range(start, len(lines)) if lines[i] in {name for name, _ in HEADINGS}), len(lines))
+    return lines[start:end]
+
+
+def test_h3_a_contact_person_and_an_emergency_number_are_never_the_applicants_phone(auth_headers):
+    """A label is rewritten only when its WHOLE text is a known label: "Contact Person No." is not "Contact"."""
+    profile = extract(client, auth_headers, "H3")["profile"]
+    assert profile["contactNumber"] == "0919 555 7788"
+    assert profile["contactNumber"] not in ("0918 111 2222", "0918 333 4444")
+    personal = section_lines(canonical_lines("H3"), "PERSONAL INFORMATION")
+    for line in ("Contact Person: Maria Santos", "Contact Person No.: 0918 111 2222", "Emergency Contact No.: 0918 333 4444"):
+        assert line in personal                                                   # kept exactly as written
+    assert [line for line in personal if line.startswith("Mobile No.:")] == ["Mobile No.: 0919 555 7788"]  # only hers
+
+
+def test_h4_job_lines_stay_as_written_and_never_become_the_applicants_details(auth_headers):
+    profile = extract(client, auth_headers, "H4")["profile"]
+    assert (profile["addressLine"], profile["barangay"], profile["city"], profile["province"], profile["zipCode"]) == (
+        "9 Kalayaan St", "Pinagsama", "Taguig City", "Metro Manila", "1630")
+    assert profile["city"] != "Makati City"
+    assert profile["contactNumber"] == "0920 777 1234" != "0917 000 0000"
+    work = section_lines(canonical_lines("H4"), "WORK EXPERIENCE")
+    for line in ("Location: Makati City", "Contact No.: 0917 000 0000", "Status: Contractual"):
+        assert line in work                                                       # byte for byte, under WORK EXPERIENCE
+    assert not [line for line in work if line.startswith(("Address:", "Mobile No.:", "Civil Status:"))]
+
+
+@pytest.mark.parametrize("key", OWNER_KEYS)
+def test_rule_9_the_owner_patterns_log_nothing_personal(key, auth_headers, caplog, capsys):
+    caplog.set_level(logging.DEBUG)
+    extract(client, auth_headers, key)
+    captured = capsys.readouterr()
+    logged = caplog.text + captured.out + captured.err
+    for value in personal_values(key):
+        assert value not in logged
+
+
+@pytest.mark.parametrize(
+    "key, step",
+    [("G3", "normalize_pages"), ("G4", "normalize_docx"), ("H1", "normalize_pages"), ("H9", "normalize_docx"),
+     pytest.param("H10", "normalize_pages", marks=needs_tesseract)],
+)
+def test_a_failing_normalize_step_gives_the_part_b_profile(key, step, monkeypatch, auth_headers, caplog):
+    normal = extract(client, auth_headers, key)
+    secret = EVERY_FIXTURE[key][4]["lastName"]
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError(f"could not read {secret} in resume.pdf")              # a message with personal text
+
+    monkeypatch.setattr(extract_api, step, broken)
+    caplog.set_level(logging.DEBUG)
+    body = extract(client, auth_headers, key)                                      # still 200 (extract asserts it)
+    assert {k: v for k, v in body.items() if k != "profile"} == {k: v for k, v in normal.items() if k != "profile"}
+    assert body["profile"] == H_PART_B.get(key, EVERY_FIXTURE[key][4])            # exactly the Part B profile
+    ours = [record.getMessage() for record in caplog.records if record.name == "app.api.extract"]
+    assert ours == ["canonical text skipped: RuntimeError"]                       # once, the class name only
+    for value in [*personal_values(key), "resume.pdf", "resume.docx"]:
+        assert value not in caplog.text
+
+
+@pytest.mark.parametrize("key, hints, step", [("H1", "page_hints", "normalize_pages"),
+                                              ("H9", "docx_hints", "normalize_docx")])
+def test_normalize_is_skipped_when_the_hints_fail(key, hints, step, monkeypatch, auth_headers, caplog):
+    calls = []
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("hints")
+
+    monkeypatch.setattr(extract_api, hints, broken)
+    monkeypatch.setattr(extract_api, step, lambda *args: calls.append(args) or "NAME: NEVER READ")
+    caplog.set_level(logging.DEBUG)
+    body = extract(client, auth_headers, key)
+    assert calls == []
+    assert body["profile"] == build_profile(normalize_whitespace(body["rawText"]), body["sections"])
+    assert [r.getMessage() for r in caplog.records if r.name == "app.api.extract"] == ["layout hints skipped: RuntimeError"]

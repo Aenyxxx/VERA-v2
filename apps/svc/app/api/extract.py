@@ -6,6 +6,9 @@ text, so identical sections and scores: tests/test_text_pdf_identity.py).
 Item 83 Part B: each reader also gives layout hints (font sizes, positions, OCR word boxes) for the personal fields of
 the profile only. They are never returned, stored or logged, and the matching never reads them. Building them can never
 break an upload: any error gives no hints (the Part A profile) and a log line naming the error class only (rule 9).
+Item 83 Part C: from the same layout, NORMALIZE (app/extractors/normalize.py) rebuilds the resume into a canonical text
+that only the personal fields of the profile read. It runs only when the hints were built; any error gives the Part B
+profile and a log line naming the error class only. Everything else this endpoint returns is computed apart from it.
 """
 import logging
 
@@ -15,6 +18,7 @@ from app.api.deps import require_internal_key
 from app.cleaners.text import normalize_whitespace
 from app.extractors.docx_text import UnreadableDocx, docx_layout, docx_page_count, extract_docx_text
 from app.extractors.layout import docx_hints, ocr_page_layout, page_hints, pdf_page_layout
+from app.extractors.normalize import normalize_docx, normalize_pages
 from app.extractors.ocr import (MAX_RETRY_PAGES, OcrUnavailable, UnreadableImage, ocr_page, open_image, render_pdf_page,
                                 summarize_confidence)
 from app.extractors.pdf_text import extract_page_text
@@ -26,11 +30,13 @@ from app.standardizers.resume import standardize_text
 from app.validators.file_validator import validate_file
 from app.validators.pdf import validate_pdf
 
-EXTRACTOR_VERSION = "1.4.0"  # 1.1.0: decision 43 (DOCX, JPG, PNG, OCR); 1.2.0: decision 45 workHistory (EXT-07); text PDFs unchanged
+EXTRACTOR_VERSION = "1.5.0"  # 1.1.0: decision 43 (DOCX, JPG, PNG, OCR); 1.2.0: decision 45 workHistory (EXT-07); text PDFs unchanged
 # 1.3.0: item 83: personal details (names, PH phones, dates, heights, addresses + barangay and ZIP) and DOCX text boxes
 # 1.4.0: item 83 Part B: layout hints for the personal fields; OCR cleanup and a second reading (scans and photos only)
+# 1.5.0: item 83 Part C: the canonical text (NORMALIZE) for the personal fields only; everything else byte-identical
 
 UNREADABLE = "We could not read text from this file. Upload a clearer scan, a text-based PDF or a Word (DOCX) file."
+CANONICAL = "canonical text"  # the step name in the log line of a NORMALIZE error
 
 router = APIRouter(dependencies=[Depends(require_internal_key)])
 logger = logging.getLogger(__name__)
@@ -40,13 +46,14 @@ def _has_text(text: str) -> bool:
     return any(character.isalnum() for character in text)
 
 
-def _guarded(build, *args):
-    """A layout-hint step (item 83 Part B) that can never break an upload: any error -> None (no hints, the Part A
-    profile). The log line names the error class only: never its message, the text, a value or the file name (rule 9)."""
+def _guarded(build, *args, step: str = "layout hints"):
+    """A step for the personal fields only (item 83 Part B: the layout hints; Part C: the canonical text) that can
+    never break an upload: any error -> None (the profile is read without it). The log line names the step and the
+    error class only: never its message, the text, a value or the file name (rule 9)."""
     try:
         return build(*args)
-    except Exception as error:  # noqa: BLE001 (hints are optional; the upload goes on without them)
-        logger.warning("layout hints skipped: %s", type(error).__name__)
+    except Exception as error:  # noqa: BLE001 (the step is optional; the upload goes on without it)
+        logger.warning("%s skipped: %s", step, type(error).__name__)
         return None
 
 
@@ -58,10 +65,11 @@ def _docx_hints(data: bytes) -> dict:
     return docx_hints(docx_layout(data))
 
 
-def _read_pdf(data: bytes) -> tuple[str, int, str, dict | None, dict]:
+def _read_pdf(data: bytes) -> tuple[str, int, str, dict | None, dict, str | None]:
     """EXT-01, per page: the text layer as before; a page with no text layer but an image is OCR'd (EXT-05).
     Any OCR'd page makes the source 'ocr' (a mixed PDF), and the confidence summary covers only the OCR'd pages.
-    Only the first MAX_RETRY_PAGES OCR'd pages may get OCR's second reading (time bound)."""
+    Only the first MAX_RETRY_PAGES OCR'd pages may get OCR's second reading (time bound).
+    Part C: the canonical text is built from the same page layouts (no page is OCR'd twice), only when the hints were."""
     try:
         pdf = validate_pdf(data)
     except ValueError as error:
@@ -89,13 +97,14 @@ def _read_pdf(data: bytes) -> tuple[str, int, str, dict | None, dict]:
     if not _has_text(raw_text):
         detail = UNREADABLE if ocr_pages else "This PDF has no selectable text. Upload a text-based PDF, a DOCX, or a clear scan."
         raise HTTPException(status_code=400, detail=detail)
-    hints = (_guarded(page_hints, layouts) if layouts is not None else None) or {}
+    hints = _guarded(page_hints, layouts) if layouts is not None else None
+    canonical = _guarded(normalize_pages, layouts, step=CANONICAL) if hints is not None else None
     if ocr_pages:
-        return raw_text, len(pages), "ocr", summarize_confidence(ocr_words), hints
-    return raw_text, len(pages), "pdf_text", None, hints
+        return raw_text, len(pages), "ocr", summarize_confidence(ocr_words), hints or {}, canonical
+    return raw_text, len(pages), "pdf_text", None, hints or {}, canonical
 
 
-def _read_docx(data: bytes) -> tuple[str, int | None, str, None, dict]:
+def _read_docx(data: bytes) -> tuple[str, int | None, str, None, dict, str | None]:
     """EXT-06."""
     try:
         text = extract_docx_text(data)
@@ -103,10 +112,12 @@ def _read_docx(data: bytes) -> tuple[str, int | None, str, None, dict]:
         raise HTTPException(status_code=400, detail=f"{error} Save it again as .docx or PDF and try again.")
     if not _has_text(text):
         raise HTTPException(status_code=400, detail="This Word file has no text we can read.")
-    return text, docx_page_count(data), "docx", None, _guarded(_docx_hints, data) or {}
+    hints = _guarded(_docx_hints, data)
+    canonical = _guarded(normalize_docx, data, step=CANONICAL) if hints is not None else None
+    return text, docx_page_count(data), "docx", None, hints or {}, canonical
 
 
-def _read_image(data: bytes) -> tuple[str, int, str, dict, dict]:
+def _read_image(data: bytes) -> tuple[str, int, str, dict, dict, str | None]:
     """EXT-05 on a JPG / PNG (one page)."""
     try:
         image = open_image(data)
@@ -116,13 +127,14 @@ def _read_image(data: bytes) -> tuple[str, int, str, dict, dict]:
     if not _has_text(text):
         raise HTTPException(status_code=400, detail=UNREADABLE)
     page_layout = _guarded(_ocr_layout, layout)
-    hints = (_guarded(page_hints, [page_layout]) if page_layout is not None else None) or {}
-    return text, 1, "ocr", summarize_confidence(words), hints
+    hints = _guarded(page_hints, [page_layout]) if page_layout is not None else None
+    canonical = _guarded(normalize_pages, [page_layout], step=CANONICAL) if hints is not None else None
+    return text, 1, "ocr", summarize_confidence(words), hints or {}, canonical
 
 
-def _read_text(filename: str, data: bytes) -> tuple[str, int | None, str, dict | None, dict]:
+def _read_text(filename: str, data: bytes) -> tuple[str, int | None, str, dict | None, dict, str | None]:
     """Validate the upload (EXT-01), then read its text by type: (raw text, page count, source, OCR summary, layout
-    hints for the personal fields)."""
+    hints for the personal fields, the canonical text for the personal fields or None)."""
     is_valid, result = validate_file(filename, data)
     if not is_valid:
         raise HTTPException(status_code=400, detail=result)
@@ -138,7 +150,7 @@ def _read_text(filename: str, data: bytes) -> tuple[str, int | None, str, dict |
 
 @router.post("/extract")
 async def extract(file: UploadFile = File(...)):
-    raw_text, page_count, source, ocr, hints = _read_text(file.filename, await file.read())
+    raw_text, page_count, source, ocr, hints, canonical = _read_text(file.filename, await file.read())
 
     cleaned = normalize_whitespace(raw_text)                         # EXT-02
     standardized = standardize_text(cleaned)                         # EXT-02
@@ -155,7 +167,7 @@ async def extract(file: UploadFile = File(...)):
         "skillsText": sections.get("skills", ""),
         "experienceText": sections.get("experience", ""),
         "yearsExperience": prep["years"],
-        "profile": build_profile(cleaned, sections, hints),         # EXT-04 (+ layout hints, personal fields only)
+        "profile": build_profile(cleaned, sections, hints, canonical),  # EXT-04 (+ hints and canonical text: personal fields only)
         "workHistory": extract_work_history(sections.get("experience", "")),  # EXT-07 (decision 45; never scored)
         "warnings": prep["warnings"],
         "extractorVersion": EXTRACTOR_VERSION,

@@ -233,3 +233,63 @@ def test_extract_endpoint_refuses_a_damaged_or_empty_docx(auth_headers):
     response = client.post("/extract", files={"file": ("resume.docx", empty, "application/octet-stream")}, headers=auth_headers)
     assert response.status_code == 400
     assert response.json()["detail"] == "This Word file has no text we can read."
+
+
+# ------------------------------------------------------------------ item 83 Part C: rows for NORMALIZE (personal fields)
+from app.extractors.docx_text import docx_rows  # noqa: E402
+
+
+def test_docx_rows_keep_each_table_row_with_its_cells_and_the_header_first():
+    rows = [row for row in docx_rows(make_docx()) if any(line.strip() for cell in row for line in cell)]
+    assert rows == [
+        [["JUAN DELA CRUZ"]], [["Email: juan@example.com"]],
+        [["EXPERIENCE"]], [["Cashier - Kabayan Mart"]], [["March 2022 June 2025"]],
+        [["Processed payments"]], [["Issued receipts"]],
+        [["EDUCATION"]],
+        [["Baliuag National High School"], ["2016 - 2020"]],
+        [[""], ["High School Graduate"]],
+        [["SKILLS"]], [["Cash handling, POS system"]],
+    ]
+
+
+def test_docx_rows_keep_a_colon_cell_and_a_value_cell_of_several_paragraphs():
+    table = ("<w:tbl><w:tr>" + cell(p("Birthday")) + cell(p(":")) + cell(p("June 3, 1996")) + "</w:tr><w:tr>"
+             + cell(p("Present Address")) + cell(p("Lot 8, Brgy. Malanday") + p("Valenzuela City")) + "</w:tr></w:tbl>")
+    assert docx_rows(make_docx(body=table, header="")) == [
+        [["Birthday"], [":"], ["June 3, 1996"]],
+        [["Present Address"], ["Lot 8, Brgy. Malanday", "Valenzuela City"]],
+    ]
+
+
+def test_docx_rows_read_a_text_box_once_after_its_anchor():
+    body = p("TOP") + text_box("Kristine Joy M. Mendoza-Ramos", "kristine@example.com") + p("EXPERIENCE")
+    rows = [row for row in docx_rows(make_docx(body=body, header="")) if row != [[""]]]
+    assert rows == [[["TOP"]], [["Kristine Joy M. Mendoza-Ramos"]], [["kristine@example.com"]], [["EXPERIENCE"]]]
+
+
+def test_docx_rows_hold_the_same_lines_as_the_text_and_leave_it_unchanged():
+    data = make_docx()
+    lines = [line.strip() for row in docx_rows(data) for cell in row for line in cell if line.strip()]
+    assert "\n".join(lines) == extract_docx_text(data) == EXPECTED
+
+
+NESTED = ("<w:tbl><w:tr>" + cell(p("Outer 1") + "<w:tbl><w:tr>" + cell(p("Inner A")) + cell(p("Inner B"))
+                                  + "</w:tr></w:tbl>") + cell(p("Outer 2")) + "</w:tr></w:tbl>" + p("AFTER"))
+
+
+def test_docx_rows_read_a_table_nested_in_a_cell_once_inside_its_cell():
+    rows = docx_rows(make_docx(body=NESTED, header=""))
+    assert rows == [[["Outer 1", "Inner A", "Inner B"], ["Outer 2"]], [["AFTER"]]]
+    lines = [line for row in rows for cell in row for line in cell]
+    assert lines.count("Inner A") == lines.count("Inner B") == 1
+
+
+def test_docx_rows_lines_equal_the_text_lines_except_ext_06s_second_copy_of_a_nested_table():
+    """EXT-06 (extract_docx_text, the matching text) reads a nested table twice: inside its cell and again as rows of
+    the outer table. That text is left as it is in Part C (matching byte-identical); docx_rows reads it once. Without a
+    nested table the two hold the same lines (test above)."""
+    data = make_docx(body=NESTED, header="")
+    text_lines = extract_docx_text(data).split("\n")
+    assert text_lines == ["Outer 1", "Inner A", "Inner B", "Outer 2", "Inner A", "Inner B", "AFTER"]
+    lines = [line for row in docx_rows(data) for cell in row for line in cell if line.strip()]
+    assert lines == text_lines[:4] + text_lines[6:]                       # all of the text, minus the second copy

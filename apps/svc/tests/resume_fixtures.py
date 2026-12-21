@@ -5,20 +5,24 @@ and values in two text boxes, a Word template with the name in a header table, a
 JobStreet-style PDF, a header photo with a one-line contact strip, a scanned biodata in two columns).
 Every file is built in memory from the code below; nothing is written to disk and no resume file is committed. The
 expected profile of each fixture is written next to it. tests/test_extraction_accuracy.py asserts them.
-Owner-reported patterns (made-up values, never a real resume) go in OWNER_FIXTURES as H1, H2, ...
+Owner-reported patterns (made-up values, never a real resume) go in OWNER_FIXTURES as H1, H2, ... (Part C: H1–H10).
+ALL_FIXTURES = F + G (what the Part A snapshot covers); EVERY_FIXTURE = F + G + H.
 
 Run this file (from apps/svc, with the venv) to print the per-field accuracy over the fixtures and the matching score of
 each fixture against two fake vacancies (real SBERT when the model is cached; nothing is downloaded):
-    python tests/resume_fixtures.py [F1 G3 ...]
-    python tests/resume_fixtures.py --time            # OCR time per OCR fixture and for a 10-page scan
+    python tests/resume_fixtures.py [F1 G3 H1 ...]
+    python tests/resume_fixtures.py --time            # OCR time per OCR fixture, a 10-page scan, NORMALIZE alone
     python tests/resume_fixtures.py --snapshot        # writes tests/fixtures/extraction_before.json (F1–F7)
     python tests/resume_fixtures.py --snapshot-part-a # writes tests/fixtures/extraction_part_a.json (every fixture)
 The report prints field names, counts, scores and times only, never an extracted value (rule 9).
 """
+import contextlib
+import datetime as dt
 import io
 import json
 import re
 import time
+import types
 import zipfile
 from pathlib import Path
 from xml.sax.saxutils import escape
@@ -43,6 +47,25 @@ JOBS = {
                    "experience": "Store crew\nArrange items on shelves\nAssist customers"},
 }
 WEIGHTS = {"skills": 0.5, "experience": 0.5}
+
+# Item 83 Part C: one fixed "today" for every check that hashes or compares /extract output. The only place on the
+# /extract path that reads today's date is rules.total_years (a "Present" range), reached through prepare_resume.
+FIXED_TODAY = dt.date(2026, 12, 21)
+
+
+@contextlib.contextmanager
+def fixed_today(day: dt.date):
+    """While inside, app.matchers.rules sees `day` as today (its `dt` swapped for a copy whose date.today() is `day`)."""
+    from app.matchers import rules
+
+    fake = types.SimpleNamespace(**{name: getattr(dt, name) for name in dir(dt) if not name.startswith("__")})
+    fake.date = type("FixedDate", (dt.date,), {"today": classmethod(lambda cls: day)})
+    original = rules.dt
+    rules.dt = fake
+    try:
+        yield
+    finally:
+        rules.dt = original
 
 
 # ------------------------------------------------------------------ builders
@@ -168,6 +191,18 @@ def biodata_png(name: str, rows: list[tuple[str, str]], after: list[str]) -> byt
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")
     return buffer.getvalue()
+
+
+def dense_text_pdf(pages: int = 10) -> bytes:
+    """A dense text PDF (timing only, made-up lines): on every page a narrow contact sidebar and a main column of about
+    60 lines."""
+    sidebar = "\n".join(["CONTACT", "0917 000 1111", "sample.person@example.com", "Address", "Blk 1 Lot 2, Brgy. Uno,",
+                         "Angeles City, Pampanga", "Birthday", "Jan. 5, 1998", "Sex", "Female", "SKILLS", "Inventory",
+                         "Cash handling", "Customer service"])
+    main = "\n".join(["WORK EXPERIENCE"] + [line for job in range(1, 16) for line in (
+        f"Store Crew - Branch {job}", f"January 20{10 + job % 10} - December 20{11 + job % 10}",
+        "- Arranged items on shelves and counted stock every week", "- Assisted customers at the counter and the aisles")])
+    return placed_pdf(*[[(30, 60, sidebar, 8), (200, 60, main, 9)] for _ in range(pages)])
 
 
 def long_scan_pdf(pages: int = 10, photographed: bool = False) -> bytes:
@@ -568,14 +603,301 @@ G_FIXTURES = {
                    "Bulaon", "City of San Fernando", "Pampanga", "", "college_graduate")),
 }
 
-# Owner-reported patterns (H1, H2, ...): the layout described by the owner, rebuilt with made-up values.
-OWNER_FIXTURES: dict = {}
+def sidebar_scan_png() -> bytes:
+    """A small scan (1000 × 1300 px) of a two-column resume: a narrow contact sidebar on the left, the name and the
+    work history on the right (H10)."""
+    image = Image.new("RGB", (1000, 1300), "white")
+    draw = ImageDraw.Draw(image)
+    big, small, side = (ImageFont.load_default(size=30), ImageFont.load_default(size=20),
+                        ImageFont.load_default(size=24))
+    draw.text((420, 60), "DANICA M. FLORES", fill="black", font=big)
+    draw.text((420, 100), "Barista", fill="black", font=small)
+    for y, line in ((150, "CONTACT"), (185, "0918 765 1100"), (215, "danica.flores@example.com"), (265, "ADDRESS"),
+                    (295, "21 Luna Street, Brgy. Tabun,"), (325, "Angeles City, Pampanga"), (375, "BIRTHDAY"),
+                    (405, "March 3, 1996"), (455, "SEX"), (485, "Female")):
+        draw.text((40, y), line, fill="black", font=side)
+    for y, line in ((150, "WORK EXPERIENCE"), (185, "Barista - Kape Tayo"), (215, "June 2020 - May 2024"),
+                    (245, "- Prepared drinks and kept the counter clean"), (275, "- Handled cash payments"),
+                    (330, "EDUCATION"), (365, "Holy Angel University"), (395, "Bachelor of Science in Tourism"),
+                    (450, "SKILLS"), (485, "Drink preparation, Cash handling")):
+        draw.text((420, y), line, fill="black", font=small)
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
 
-ALL_FIXTURES = {**FIXTURES, **G_FIXTURES, **OWNER_FIXTURES}
+
+_H1_SUMMARY = ("Reliable warehouse associate with six years of experience in\nreceiving, storing and dispatching goods. "
+               "Known for careful\nstock counts, safe forklift handling and a clean, orderly work\narea. Ready to work "
+               "on rotating shifts and to train new\nteam members on the warehouse system and safety rules.")
+_H2_SUMMARY = ("Friendly cashier with five years at busy supermarket counters.\nCounts the cash drawer to the "
+               "centavo, keeps the line moving\nand treats every customer with patience and respect. Can\nopen and "
+               "close the store and train new cashiers on the POS.")
+
+# Owner-reported patterns (H1, H2, ...): the layout described by the owner, rebuilt with made-up values (Part C).
+OWNER_FIXTURES: dict = {
+    "H1": ("text PDF, narrow left sidebar (under 20% of the text, so EXT-01 reads the stored order): contacts, a "
+           "wrapped address, stacked labels", "resume.pdf", lambda: placed_pdf([
+               (200, 60, "NATHANIEL B. ORTEGA", 22),
+               (30, 110, "CONTACT", 10),
+               (200, 82, "Warehouse Associate", 12),
+               (30, 126, "0917 222 3141", 8.5),
+               (200, 115, "PROFESSIONAL SUMMARY", 11),
+               (30, 139, "nathaniel.ortega@example.com", 8.5),
+               (200, 131, _H1_SUMMARY, 9.5),
+               (30, 158, "Address", 8.5),
+               (200, 205, "WORK EXPERIENCE", 11),
+               (30, 171, "Blk 2 Lot 14, Brgy. Bancal,\nMeycauayan City, Bulacan 3020", 8.5),
+               (200, 221, "Warehouse Associate - Kabayan Mart Distribution\nApril 2020 - March 2024\n"
+                          "- Received deliveries and checked them against the orders\n"
+                          "- Stored pallets with the forklift and kept the bin cards\n"
+                          "- Counted stock every week and reported the variances", 9.5),
+               (30, 210, "Date of Birth", 8.5),
+               (200, 300, "Warehouse Helper - Northline Logistics\nJune 2017 - March 2020\n"
+                          "- Loaded and unloaded trucks and sorted parcels by route\n"
+                          "- Kept the loading bay clean and the aisles clear", 9.5),
+               (30, 223, "Jan. 5, 1998", 8.5),
+               (30, 242, "Sex", 8.5),
+               (200, 370, "EDUCATION", 11),
+               (30, 255, "Male", 8.5),
+               (30, 274, "Height", 8.5),
+               (200, 386, "Bulacan State University\nBachelor of Science in Industrial Engineering", 9.5),
+               (30, 287, "5'8\"", 8.5),
+               (30, 320, "SKILLS", 10),
+               (30, 336, "Inventory\nForklift\nPacking", 8.5),
+           ]), False,
+           profile("Nathaniel", "B.", "Ortega", "", "nathaniel.ortega@example.com", "0917 222 3141", "1998-01-05",
+                   "male", 172.7, "Blk 2 Lot 14", "Bancal", "Meycauayan City", "Bulacan", "3020", "college_graduate")),
+    "H2": ("text PDF, narrow right sidebar under a CONTACT heading (stacked labels, 05-Mar-1999)", "resume.pdf",
+           lambda: placed_pdf([
+               (40, 60, "PATRICIA ANNE L. CRUZ", 22),
+               (410, 110, "CONTACT", 10),
+               (40, 82, "Cashier", 12),
+               (410, 126, "Mobile", 8.5),
+               (40, 115, "SUMMARY", 11),
+               (410, 139, "0918 404 5566", 8.5),
+               (40, 131, _H2_SUMMARY, 9.5),
+               (410, 158, "Email", 8.5),
+               (40, 200, "WORK EXPERIENCE", 11),
+               (410, 171, "patricia.cruz@example.com", 8.5),
+               (40, 216, "Cashier - Kabayan Mart\nMay 2019 - April 2024\n"
+                         "- Processed cash and card payments and issued receipts\n"
+                         "- Balanced the cash drawer at the end of every shift\n"
+                         "- Helped customers find items and answered questions", 9.5),
+               (410, 190, "Address", 8.5),
+               (40, 290, "Bagger - Kabayan Mart\nJune 2017 - April 2019\n"
+                         "- Packed groceries and carried them to the parking area", 9.5),
+               (410, 203, "88 Rizal St., Brgy. Wawa,\nTaguig City, Metro Manila 1630", 8.5),
+               (410, 240, "Birthday", 8.5),
+               (40, 345, "EDUCATION", 11),
+               (410, 253, "05-Mar-1999", 8.5),
+               (410, 272, "Sex", 8.5),
+               (40, 361, "Taguig National High School\nSenior High School - ABM Strand", 9.5),
+               (410, 285, "Female", 8.5),
+               (40, 400, "SKILLS", 11),
+               (40, 416, "Cash handling, POS system, Customer service", 9.5),
+           ]), False,
+           profile("Patricia Anne", "L.", "Cruz", "", "patricia.cruz@example.com", "0918 404 5566", "1999-03-05",
+                   "female", None, "88 Rizal St", "Wawa", "Taguig City", "Metro Manila", "1630", "senior_high")),
+    "H3": ("PDF personal-data table: labels, a ':' column and values in three text boxes; a contact person and an "
+           "emergency contact number; a Present Address wrapped over two rows", "resume.pdf", lambda: placed_pdf([
+               (40, 60, "JOANNA MARIE C. VILLAR", 20),
+               (40, 80, "Sales Associate", 11),
+               (40, 112, "PERSONAL DATA", 11),
+               (40, 130, "Date of Birth\nSex\nHeight\nCivil Status\nMobile No.\nContact Person\nContact Person No.\n"
+                         "Emergency Contact No.\nEmail\nPresent Address", 9.5),
+               (165, 130, "\n".join([":"] * 10), 9.5),
+               (205, 130, "5th of January 1998\nFemale\n5'4\"\nSingle\n0919 555 7788\nMaria Santos\n0918 111 2222\n"
+                          "0918 333 4444\njoanna.villar@example.com\nPurok 4, Brgy. Sindalan, City of San\n"
+                          "Fernando, Pampanga 2000", 9.5),
+               (40, 300, "\n".join([
+                   "WORK EXPERIENCE",
+                   "Sales Associate - Robinsons Department Store",
+                   "August 2020 - July 2024",
+                   "- Assisted customers on the sales floor and handled cash",
+                   "EDUCATION",
+                   "Holy Angel University",
+                   "Bachelor of Science in Business Administration",
+                   "SKILLS",
+                   "Customer service, Cash handling, Inventory",
+               ]), 9.5),
+           ]), False,
+           profile("Joanna Marie", "C.", "Villar", "", "joanna.villar@example.com", "0919 555 7788", "1998-01-05",
+                   "female", 162.6, "Purok 4", "Sindalan", "City of San Fernando", "Pampanga", "2000",
+                   "college_graduate")),
+    "H4": ("text PDF: Career History and Key Skills headings, the personal data under Personal Particulars at the end; a "
+           "job entry with Location, a supervisor's Contact No. and Status lines", "resume.pdf", lambda: text_pdf([
+               "ROMEO S. VALDEZ",
+               "Forklift Operator",
+               "PROFILE",
+               "Hardworking forklift operator with five years in warehouses.",
+               "Career History",
+               "Forklift Operator - Northline Logistics",
+               "Location: Makati City",
+               "March 2019 - February 2024",
+               "- Moved pallets and loaded trucks",
+               "Supervisor: Engr. Paolo Reyes",
+               "Contact No.: 0917 000 0000",
+               "Status: Contractual",
+               "Key Skills",
+               "Forklift operation, Inventory, Loading",
+               "Education",
+               "Don Bosco Technical Institute",
+               "TESDA NC II - Forklift Operation",
+               "Personal Particulars",
+               "Mobile No.: 0920 777 1234",
+               "Email: romeo.valdez@example.com",
+               "Address: 9 Kalayaan St., Brgy. Pinagsama, Taguig City, Metro Manila 1630",
+               "Birthday: April 2, 1994",
+               "Sex: Male",
+               "Height: 170 cm",
+           ]), False,
+           profile("Romeo", "S.", "Valdez", "", "romeo.valdez@example.com", "0920 777 1234", "1994-04-02", "male",
+                   170.0, "9 Kalayaan St", "Pinagsama", "Taguig City", "Metro Manila", "1630", "vocational")),
+    "H5": ("text PDF: an address wrapped in the middle of the barangay with no comma at the break; a wrapped birthday",
+           "resume.pdf", lambda: text_pdf([
+               "CHRISTIAN P. NAVARRO",
+               "Mobile: 0915 246 8100",
+               "Email: christian.navarro@example.com",
+               "Address: Unit 4B Sampaguita Residences, 12 Mabini St., Brgy. San",
+               "Antonio, Pasig City, Metro Manila 1600",
+               "Date of Birth: September 21,",
+               "1996",
+               "Sex: Male",
+               "WORK EXPERIENCE",
+               "Service Crew - Burger Hub",
+               "July 2019 - June 2023",
+               "- Took orders and handled cash payments",
+               "EDUCATION",
+               "Rizal High School",
+               "Senior High School - STEM Strand",
+               "SKILLS",
+               "Customer service, Cash handling",
+           ]), False,
+           profile("Christian", "P.", "Navarro", "", "christian.navarro@example.com", "0915 246 8100", "1996-09-21",
+                   "male", None, "Unit 4B Sampaguita Residences, 12 Mabini St", "San Antonio", "Pasig City",
+                   "Metro Manila", "1600", "senior_high")),
+    "H6": ("text PDF: 'Age: 27' before 'DOB: Jan-05-1998' (month-day-year with hyphens)", "resume.pdf",
+           lambda: text_pdf([
+               "ELAINE R. MENDOZA",
+               "0927 555 1212 | elaine.mendoza@example.com",
+               "Malolos City, Bulacan",
+               "Age: 27",
+               "DOB: Jan-05-1998",
+               "Gender: Female",
+               "WORK EXPERIENCE",
+               "Promodiser - Kabayan Mart",
+               "January 2021 - December 2024",
+               "- Promoted products and kept the display stocked",
+               "EDUCATION",
+               "Malolos National High School",
+               "Senior High School - HUMSS Strand",
+               "SKILLS",
+               "Product promotion, Customer service",
+           ]), False,
+           profile("Elaine", "R.", "Mendoza", "", "elaine.mendoza@example.com", "0927 555 1212", "1998-01-05",
+                   "female", None, "", "", "Malolos City", "Bulacan", "", "senior_high")),
+    "H7": ("text PDF: 'Address (Permanent):' first, then 'Present Add.:' (the present address wins)", "resume.pdf",
+           lambda: text_pdf([
+               "MARK ANTHONY G. SORIANO",
+               "Mobile: 0939 812 3456",
+               "Email: mark.soriano@example.com",
+               "Address (Permanent): Purok 1, Brgy. Poblacion, Tagbilaran City, Bohol 6300",
+               "Present Add.: 15 Maginhawa St., Brgy. Teachers Village East, Quezon City, Metro Manila 1101",
+               "Birthday: 07/14/1995",
+               "Sex: Male",
+               "WORK EXPERIENCE",
+               "Messenger - Quickline Couriers",
+               "March 2018 - February 2023",
+               "- Delivered documents and parcels around Metro Manila",
+               "EDUCATION",
+               "Bohol Island State University",
+               "Bachelor of Science in Office Administration",
+               "SKILLS",
+               "Driving, Customer service, Record keeping",
+           ]), False,
+           profile("Mark Anthony", "G.", "Soriano", "", "mark.soriano@example.com", "0939 812 3456", "1995-07-14",
+                   "male", None, "15 Maginhawa St", "Teachers Village East", "Quezon City", "Metro Manila", "1101",
+                   "college_graduate")),
+    "H8": ("JobStreet-style 2-page PDF: a '·' contact line, Career history with right-aligned dates, Personal details "
+           "on page 2 as two-item rows", "resume.pdf", lambda: placed_pdf([
+               (50, 70, "Janine S. Velasco", 20),
+               (50, 92, "0917 864 2201 · janine.velasco@example.com · Mandaluyong City, Metro Manila", 9.5),
+               (50, 125, "Personal summary", 12),
+               (50, 141, "Friendly store crew member with five years in retail.", 10),
+               (50, 170, "Career history", 12),
+               (50, 188, "Store Crew", 10.5), (430, 188, "Mar 2021 - Feb 2024", 9.5),
+               (50, 202, "ClayGo", 10),
+               (50, 216, "Arranged items on shelves and counted stock.", 10),
+               (50, 240, "Sales Clerk", 10.5), (430, 240, "Jun 2018 - Feb 2021", 9.5),
+               (50, 254, "Metro Hypermarket", 10),
+               (50, 268, "Assisted customers and kept the shelves full.", 10),
+               (50, 300, "Education", 12),
+               (50, 316, "Mandaluyong High School", 10),
+               (50, 330, "Senior High School, finished 2018", 10),
+               (50, 360, "Skills", 12),
+               (50, 376, "Stock counting · Customer service · Inventory", 10),
+           ], [
+               (50, 70, "Languages", 12),
+               (50, 86, "English · Filipino", 10),
+               (50, 120, "Personal details", 12),
+               (50, 138, "Date of birth", 10), (200, 138, "12 March 1997", 10),
+               (50, 154, "Gender", 10), (200, 154, "Female", 10),
+               (50, 170, "Height", 10), (200, 170, "158 cm", 10),
+           ]), False,
+           profile("Janine", "S.", "Velasco", "", "janine.velasco@example.com", "0917 864 2201", "1997-03-12", "female",
+                   158.0, "", "", "Mandaluyong City", "Metro Manila", "", "senior_high")),
+    "H9": ("DOCX personal-information table: two label | value pairs in one row, a Present Address cell of two "
+           "paragraphs", "resume.docx", lambda: docx(
+               p("BEATRIZ L. RAMOS", 20) + p("0921 456 7890 | bea.ramos@example.com") + p("PERSONAL INFORMATION")
+               + "<w:tbl>"
+               + cells(p("Date of Birth"), p("Feb. 14, 1999"), p("Sex"), p("Female"))
+               + cells(p("Height"), p("157 cm"), p("Civil Status"), p("Single"))
+               + cells(p("Present Address"), p("Lot 8 Blk 3, Brgy. Malanday") + p("Valenzuela City, Metro Manila 1444"))
+               + "</w:tbl>"
+               + "".join(p(line) for line in [
+                   "WORK EXPERIENCE", "Office Clerk - Valenzuela Hardware", "June 2020 - May 2024",
+                   "- Encoded orders and filed delivery receipts", "EDUCATION", "Pamantasan ng Lungsod ng Valenzuela",
+                   "Bachelor of Science in Office Administration", "SKILLS", "Data entry, Filing, MS Excel",
+               ])), False,
+           profile("Beatriz", "L.", "Ramos", "", "bea.ramos@example.com", "0921 456 7890", "1999-02-14", "female", 157.0,
+                   "Lot 8 Blk 3", "Malanday", "Valenzuela City", "Metro Manila", "1444", "college_graduate")),
+    "H10": ("scanned PDF (OCR), two columns: a narrow contact sidebar on the left, stacked labels", "resume.pdf",
+            lambda: image_pdf([sidebar_scan_png()]), True,
+            profile("Danica", "M.", "Flores", "", "danica.flores@example.com", "0918 765 1100", "1996-03-03", "female",
+                    None, "21 Luna Street", "Tabun", "Angeles City", "Pampanga", "", "college_graduate")),
+}
+
+# What each H fixture's profile was BEFORE Part C (Part B, extractorVersion 1.4.0, captured at 9353775 + b0a5d03 on
+# Dec 21, 2026). A NORMALIZE error must give exactly this profile (tests/test_extraction_accuracy.py).
+H_PART_B = {
+    "H1": profile("Nathaniel", "B.", "Ortega", "", "nathaniel.ortega@example.com", "0917 222 3141", "", "", None, "", "",
+                  "", "", "", "college_graduate"),
+    "H2": profile("Patricia Anne", "L.", "Cruz", "", "patricia.cruz@example.com", "0918 404 5566", "1999-03-05",
+                  "female", None, "", "", "", "", "", "senior_high"),
+    "H3": profile("Joanna Marie", "C.", "Villar", "", "joanna.villar@example.com", "0919 555 7788", "", "", None,
+                  "Purok 4", "Sindalan", "City of San", "", "", "college_graduate"),
+    "H4": profile("Romeo", "S.", "Valdez", "", "romeo.valdez@example.com", "0917 000 0000", "1994-04-02", "male", 170.0,
+                  "", "", "Makati City", "", "", "vocational"),
+    "H5": profile("Christian", "P.", "Navarro", "", "christian.navarro@example.com", "0915 246 8100", "1996-09-21",
+                  "male", None, "Antonio", "", "Pasig City", "Metro Manila", "1600", "senior_high"),
+    "H6": profile("Elaine", "R.", "Mendoza", "", "elaine.mendoza@example.com", "0927 555 1212", "", "female", None, "",
+                  "", "Malolos City", "Bulacan", "", "senior_high"),
+    "H7": profile("Mark Anthony", "G.", "Soriano", "", "mark.soriano@example.com", "0939 812 3456", "1995-07-14", "male",
+                  None, "", "", "", "", "", "college_graduate"),
+    "H8": profile("Janine", "S.", "Velasco", "", "janine.velasco@example.com", "0917 864 2201", "1997-03-12", "female",
+                  158.0, "", "", "Mandaluyong City", "Metro Manila", "", "senior_high"),
+    "H9": profile("Beatriz", "L.", "Ramos", "", "bea.ramos@example.com", "0921 456 7890", "1999-02-14", "female", 157.0,
+                  "", "", "Valenzuela City", "Metro Manila", "1444", "college_graduate"),
+    "H10": profile("", "", "", "", "danica.flores@example.com", "0918 765 1100", "1996-03-03", "female", None,
+                   "21 Luna Street", "Tabun", "Angeles City", "Pampanga", "", "college_graduate"),
+}
+
+ALL_FIXTURES = {**FIXTURES, **G_FIXTURES}                # what the Part A snapshot covers (F + G)
+EVERY_FIXTURE = {**ALL_FIXTURES, **OWNER_FIXTURES}        # F + G + H (Part C)
 
 
 def extract(client, headers, key: str) -> dict:
-    _, filename, build, _, _ = ALL_FIXTURES[key]
+    _, filename, build, _, _ = EVERY_FIXTURE[key]
     response = client.post("/extract", files={"file": (filename, build(), "application/octet-stream")}, headers=headers)
     assert response.status_code == 200, response.status_code
     return response.json()
@@ -598,7 +920,7 @@ def report(client, headers, keys, with_scores: bool = True) -> None:
     right = dict.fromkeys(PROFILE_KEYS, 0)
     bodies = {key: extract(client, headers, key) for key in keys}
     for key, body in bodies.items():
-        expected = ALL_FIXTURES[key][4]
+        expected = EVERY_FIXTURE[key][4]
         missed = [field for field in PROFILE_KEYS if body["profile"].get(field, "") != expected[field]]
         for field in PROFILE_KEYS:
             right[field] += field not in missed
@@ -634,7 +956,7 @@ def time_report(client, headers) -> None:
     second reading forced on the pages that may get it: the worst case). Times and statuses only."""
     from app.extractors import ocr
 
-    for key, (_, filename, build, needs_ocr, _) in ALL_FIXTURES.items():
+    for key, (_, filename, build, needs_ocr, _) in EVERY_FIXTURE.items():
         if needs_ocr:
             data = build()
             seconds, status = min(timed(client, headers, filename, data) for _ in range(2))
@@ -653,6 +975,41 @@ def time_report(client, headers) -> None:
             elif forced:
                 del ocr.RETRY_BELOW  # code without a second reading (before Part B)
         print(f"{label:28s} {seconds:6.2f} s   HTTP {status}   ({len(data) / 1e6:.1f} MB)")
+    normalize_report()
+
+
+def normalize_seconds(pages: list[dict]) -> float:
+    """Best of 3: the time NORMALIZE alone takes on layout pages that are already built (no reading, no OCR)."""
+    from app.extractors.normalize import normalize_pages
+
+    best = float("inf")
+    for _ in range(3):
+        start = time.perf_counter()
+        normalize_pages(pages)
+        best = min(best, time.perf_counter() - start)
+    return best
+
+
+def normalize_report() -> None:
+    """Item 83 Part C: NORMALIZE's own time on the 10-page scan (its OCR layouts, built first and not timed) and on a
+    dense 10-page text PDF. The two together must stay under 1 s."""
+    from app.extractors.layout import ocr_page_layout, pdf_page_layout
+    from app.extractors.ocr import ocr_page, render_pdf_page
+
+    scan = fitz.open(stream=long_scan_pdf(10), filetype="pdf")
+    scan_pages = []
+    for number, page in enumerate(scan, start=1):
+        _, _, layout = ocr_page(render_pdf_page(page), page=number, retry=False)
+        scan_pages.append(ocr_page_layout(layout["width"], layout["height"], layout["words"]))
+    scan.close()
+    dense = fitz.open(stream=dense_text_pdf(10), filetype="pdf")
+    dense_pages = [pdf_page_layout(page) for page in dense]
+    dense.close()
+    scan_s, dense_s = normalize_seconds(scan_pages), normalize_seconds(dense_pages)
+    print(f"{'NORMALIZE alone, 10-page scan':34s} {scan_s:6.3f} s")
+    print(f"{'NORMALIZE alone, dense 10-page PDF':34s} {dense_s:6.3f} s")
+    total = scan_s + dense_s
+    print(f"{'NORMALIZE alone, total':34s} {total:6.3f} s   {'OK (< 1 s)' if total < 1 else 'OVER 1 s'}")
 
 
 if __name__ == "__main__":
@@ -678,4 +1035,4 @@ if __name__ == "__main__":
     elif "--time" in sys.argv:
         time_report(client, headers)
     else:
-        report(client, headers, [key for key in sys.argv[1:] if key in ALL_FIXTURES] or list(ALL_FIXTURES))
+        report(client, headers, [key for key in sys.argv[1:] if key in EVERY_FIXTURE] or list(EVERY_FIXTURE))

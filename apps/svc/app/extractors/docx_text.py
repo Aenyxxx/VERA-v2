@@ -221,6 +221,49 @@ def docx_layout(data: bytes) -> list[tuple[str, float]]:
                 if line.strip()]
 
 
+# ------------------------------------------------------------------ item 83 Part C: table rows for NORMALIZE
+def _block_rows(container: ET.Element) -> list[list[list[str]]]:
+    """Rows of a body, cell, header, content control or text box, in the order _block_entries reads them: a paragraph
+    line is a row of one cell; a table row is a row of its cells (each cell = its lines, nested tables included).
+    Only the table's own rows (findall): a table nested in a cell is read once, inside its cell. (EXT-06's
+    _block_entries walks every row with iter, so extract_docx_text reads a nested table twice; the matching text is
+    left as it is, item 83 Part C.)"""
+    rows: list[list[list[str]]] = []
+    for child in container:
+        if child.tag == f"{W}p":
+            text, boxes = _paragraph_parts(child)
+            rows.extend([[line]] for line in text.split("\n"))
+            for box in boxes:
+                rows.extend(_block_rows(box))
+        elif child.tag == f"{W}tbl":
+            for row in child.findall(f"{W}tr"):
+                rows.append([[line for line, _ in _block_entries(cell)] for cell in row.findall(f"{W}tc")])
+        elif child.tag == f"{W}sdt":
+            content = child.find(f"{W}sdtContent")
+            if content is not None:
+                rows.extend(_block_rows(content))
+    return rows
+
+
+def docx_rows(data: bytes) -> list[list[list[str]]]:
+    """The first section's header, then the body, as rows -> cells -> lines (the same lines EXT-06 reads). Used only by
+    NORMALIZE (app/extractors/normalize.py) for the personal fields; the text of the resume is extract_docx_text."""
+    with _open(data) as archive:
+        body_xml = _read_part(archive, "word/document.xml")
+        if body_xml is None:
+            raise UnreadableDocx("Unable to read the Word file.")
+        document = _parse(body_xml)
+        rows: list[list[list[str]]] = []
+        header_name = _first_header_part(archive, document)
+        header_xml = _read_part(archive, header_name) if header_name else None
+        if header_xml is not None:
+            rows.extend(_block_rows(_parse(header_xml)))
+        body = document.find(f"{W}body")
+        if body is not None:
+            rows.extend(_block_rows(body))
+    return rows
+
+
 def docx_page_count(data: bytes) -> int | None:
     """The page count Word saved in docProps/app.xml, or None (a DOCX has no fixed pages)."""
     try:
