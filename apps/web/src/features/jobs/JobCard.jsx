@@ -1,14 +1,12 @@
-import { BriefcaseBusiness, CalendarDays, ChevronRight, CircleCheck, Clock, Globe, MapPin, Users } from "lucide-react";
+import { BriefcaseBusiness, CalendarDays, ChevronRight, Clock, Globe, MapPin, Users } from "lucide-react";
 import { Link } from "react-router-dom";
-
-import { skillMatchLine } from "./text";
 
 /**
  * Applicant job card (from the legacy JobVacancies card; design 34: icon tile, title, summary, detail affordance).
  * The "View details" link stretches over the whole card, so the card is one click target. Decision 47 (p5): slots, the
  * posted date and an "Any location" tag (no deployment cities); never the company (A2, rule 4).
- * Item 79: a recommended job (matchedSkillCount > 0) says "Matches N of M required skills" (a count only, no
- * percentage or score). `headingLevel` 3 when the cards sit under a group heading (Recommended for you / Other jobs).
+ * `headingLevel` 3 when the cards sit under a group heading (Recommended for you / Other jobs). Item 88: no card says
+ * "Matches N of M required skills" any more (item 79's line); the grouping and its order stay.
  */
 const postedDate = new Intl.DateTimeFormat("en-PH", { month: "short", day: "numeric", year: "numeric", timeZone: "Asia/Manila" });
 const TAG = "inline-flex min-w-0 items-center gap-1.5 rounded-md bg-surface-blue px-2 py-1";
@@ -23,13 +21,6 @@ export function JobCard({ job, headingLevel = 2 }) {
 
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         <Heading className="font-heading text-card-title font-bold break-words text-heading">{job.jobTitle}</Heading>
-
-        {job.matchedSkillCount > 0 && (
-          <p className="flex items-center gap-1.5 text-body-sm font-semibold text-success">
-            <CircleCheck className="size-4 shrink-0" aria-hidden="true" />
-            {skillMatchLine(job.matchedSkillCount, job.requiredSkillCount)}
-          </p>
-        )}
 
         <p className="line-clamp-3 text-body text-muted-foreground">{job.summary}</p>
 

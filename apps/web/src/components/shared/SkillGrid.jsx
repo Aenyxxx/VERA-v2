@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 
 import { cn } from "@/lib/utils";
+
+import { ScrollBox } from "./ScrollBox";
 
 // Item 77: how many columns a skill list gets. "wide" for a full page or a large dialog, "narrow" for a card, a half
 // column or a small dialog.
@@ -18,48 +20,11 @@ const COLUMNS = {
  * changes size (window, columns, wrapped names) and on scroll.
  */
 export function SkillScrollBox({ label = "Skills list", children }) {
-  const boxRef = useRef(null);
-  const contentRef = useRef(null);
-  const [overflows, setOverflows] = useState(false);
-  const [atEnd, setAtEnd] = useState(true);
-
-  const measure = useCallback(() => {
-    const box = boxRef.current;
-    if (!box) return;
-    setOverflows(box.scrollHeight > box.clientHeight + 1);
-    setAtEnd(box.scrollTop + box.clientHeight >= box.scrollHeight - 1);
-  }, []);
-
-  useLayoutEffect(() => measure()); // every render; React skips the update when nothing changed
-
-  useEffect(() => {
-    if (typeof ResizeObserver === "undefined") return undefined;
-    const observer = new ResizeObserver(() => measure());
-    observer.observe(boxRef.current);
-    observer.observe(contentRef.current);
-    return () => observer.disconnect();
-  }, [measure]);
-
+  // item 89: the box itself is the shared ScrollBox (the board's columns use it too)
   return (
-    // the focus ring sits on this wrapper: the fade's mask would hide a ring drawn on the box itself
-    <div className="-m-1 rounded-md has-[>:focus-visible]:ring-3 has-[>:focus-visible]:ring-ring/40">
-      <div
-        ref={boxRef}
-        role="group"
-        aria-label={label}
-        tabIndex={overflows ? 0 : undefined}
-        data-slot="skill-scroll"
-        onScroll={measure}
-        className={cn(
-          // p-1 (undone by the wrapper's -m-1) keeps the chips' own focus rings inside the box
-          "max-h-64 overflow-x-hidden overflow-y-auto p-1 outline-none",
-          "print:max-h-none print:overflow-visible print:mask-none",
-          overflows && !atEnd && "[mask-image:linear-gradient(to_bottom,#000_calc(100%_-_2rem),transparent)]",
-        )}
-      >
-        <div ref={contentRef}>{children}</div>
-      </div>
-    </div>
+    <ScrollBox label={label} slot="skill-scroll" className="max-h-64">
+      {children}
+    </ScrollBox>
   );
 }
 

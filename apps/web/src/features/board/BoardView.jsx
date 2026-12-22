@@ -1,8 +1,9 @@
 import { BOARD_COLUMN as C, BOARD_COLUMN_LABELS, BOARD_COLUMNS, boardColumnOf } from "@vera/shared";
-import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors } from "@dnd-kit/core";
+import { closestCenter, DndContext, DragOverlay, KeyboardSensor, PointerSensor, useSensor, useSensors } from "@dnd-kit/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, ChevronDown, Printer, Search } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
 
@@ -14,7 +15,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { AccountDialog } from "@/features/applicants/AccountDialog";
 import { boardAnnouncements, SCREEN_READER_INSTRUCTIONS } from "@/features/board/announcements";
 import { boardKey, useBoard } from "@/features/board/api";
-import { PhoneCard } from "@/features/board/BoardCard";
+import { CardPreview, PhoneCard } from "@/features/board/BoardCard";
 import { BoardColumn } from "@/features/board/BoardColumn";
 import { BoardMoveDialog } from "@/features/board/BoardMoveDialogs";
 import { EndorsementDetailsDialog } from "@/features/board/EndorsementDetailsDialog";
@@ -50,6 +51,25 @@ const accountRowOf = (card) => ({
   status: card.currentApplication?.status ?? null,
   jobTitle: card.currentApplication?.jobTitle ?? null,
 });
+
+/**
+ * Item 89: the desktop board is as tall as the window below its top (at least 24rem for short windows), so the page
+ * does not grow with the cards; 36px = the page's bottom padding (24) + the row's own (12, under the scrollbar). The
+ * row's real horizontal scrollbar (about 15px on Windows, 0 with overlay scrollbars) is measured and taken off too.
+ */
+export const BOARD_MIN_PX = 384;
+const BOARD_GAP_PX = 36;
+
+/**
+ * Item 89: brings a card into view inside its column's box by scrolling that box only (never the page, never another
+ * column). Item 86's scrollIntoView would also scroll the page, so the box's scrollTop moves by the rect difference.
+ */
+function revealInBox(box, element) {
+  const boxRect = box.getBoundingClientRect();
+  const rect = element.getBoundingClientRect();
+  if (rect.top < boxRect.top) box.scrollTop -= boxRect.top - rect.top;
+  else if (rect.bottom > boxRect.bottom) box.scrollTop += Math.min(rect.bottom - boxRect.bottom, rect.top - boxRect.top);
+}
 
 /** Item 85: the endorsement rows (GET /admin/endorsements/:vacancyId) by item id, each with its batch. */
 function itemsById(endorsements) {
@@ -94,6 +114,12 @@ function PrintableMenu({ vacancyId, endorsements }) {
  * 6 s Undo. While the confirmation is open the card is drawn in its target column; Cancel, Escape or an error puts it
  * back and focus returns to it. While a card is dragged, the targets it may not reach look disabled. `endorsements` =
  * the page's batches: the Printable pages menu and each card's Details (rank, final interview, Change time, …).
+ * Item 89 (desktop): the board fits the window (`--board-h`, measured on load, on a window resize and whenever the page
+ * above changes height) and each column scrolls its own cards (BoardColumn). The dragged card is drawn in a DragOverlay
+ * above the page, so no column clips it. Only the column row auto-scrolls during a drag (sideways, to reach a stage off
+ * screen): never the page, and never a column, since a drop needs only the column and the whole visible column is the
+ * target. After a move's confirmation closes, the card is brought into view inside its own column only. Phones keep
+ * one stage at a time in the page flow (no box, so no nested scrolling).
  */
 export function BoardView({ vacancyId, endorsements }) {
   const board = useBoard(vacancyId);
@@ -110,6 +136,7 @@ export function BoardView({ vacancyId, endorsements }) {
   const [dragging, setDragging] = useState(null); // card
   const [overTarget, setOverTarget] = useState(null);
   const [phoneColumn, setPhoneColumn] = useState(C.ENDORSED);
+  const rowRef = useRef(null); // item 89: the desktop column row
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(KeyboardSensor, { coordinateGetter: stageCoordinates }),
@@ -133,12 +160,48 @@ export function BoardView({ vacancyId, endorsements }) {
   }, [data, search, pending]);
 
   // item 85: after a cancelled (or failed) move the card is back in its column; its handle (desktop) or the card
-  // itself (phones) gets the focus again
+  // itself (phones) gets the focus again. Item 89: on desktop the card (moved or returned) is brought into view inside
+  // its own column only, and the focus moves without scrolling anything else.
   useEffect(() => {
     if (!refocus.current || pending) return;
-    document.querySelector(`[data-board-focus="${refocus.current}"]`)?.focus();
+    const id = refocus.current;
     refocus.current = null;
+    const handle = document.querySelector(`[data-board-focus="${id}"]`);
+    const card = document.querySelector(`[data-board-card="${id}"]`);
+    const box = card?.closest('[data-slot="board-scroll"]');
+    if (!box) {
+      handle?.focus(); // phones: the card in the page's list
+      return;
+    }
+    revealInBox(box, card);
+    handle?.focus({ preventScroll: true });
   }, [pending, columns]);
+
+  // item 89: the desktop board's height = the window below the row's top, less the row's own scrollbar; again on a
+  // window resize and whenever the row's parent or any element above it up to <body> changes size (a notice above
+  // appearing or going, a wrapped title, late data; the body alone may not resize when it is held at window height).
+  // Written as a CSS variable: no re-render.
+  const loaded = Boolean(data?.vacancy);
+  useLayoutEffect(() => {
+    const row = rowRef.current;
+    if (!row) return undefined;
+    const fit = () => {
+      const top = row.getBoundingClientRect().top + window.scrollY;
+      const scrollbar = row.offsetHeight - row.clientHeight; // the horizontal scrollbar under the columns
+      row.style.setProperty("--board-h", `${Math.max(BOARD_MIN_PX, Math.floor(window.innerHeight - top - BOARD_GAP_PX - scrollbar))}px`);
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fit);
+    for (let element = row.parentElement; observer && element; element = element.parentElement) {
+      observer.observe(element);
+      if (element === document.body) break;
+    }
+    return () => {
+      window.removeEventListener("resize", fit);
+      observer?.disconnect();
+    };
+  }, [phone, loaded]);
 
   /** Runs what resolveMove decided (a drop or a "Move to…" choice). */
   function run(card, result) {
@@ -265,6 +328,9 @@ export function BoardView({ vacancyId, endorsements }) {
           sensors={sensors}
           collisionDetection={closestCenter}
           accessibility={{ announcements, screenReaderInstructions: SCREEN_READER_INSTRUCTIONS }}
+          // item 89: only the column row auto-scrolls (sideways); not the page, not a column (nor, with the pointer over
+          // no column, the dragged card's own column, which dnd-kit would otherwise fall back to)
+          autoScroll={{ canScroll: (element) => element === rowRef.current }}
           onDragStart={(event) => setDragging(cardOf(event))}
           onDragOver={(event) => setOverTarget(event.over ? String(event.over.id) : null)}
           onDragCancel={() => {
@@ -278,7 +344,7 @@ export function BoardView({ vacancyId, endorsements }) {
             if (card && event.over) run(card, resolveMove(card, String(event.over.id)));
           }}
         >
-          <div className="flex gap-4 overflow-x-auto pb-3">
+          <div ref={rowRef} data-board-row="" className="flex gap-4 overflow-x-auto pb-3 print:flex-wrap print:overflow-visible">
             {columns.map((column) => (
               <BoardColumn
                 key={column.id}
@@ -299,6 +365,13 @@ export function BoardView({ vacancyId, endorsements }) {
               />
             ))}
           </div>
+          {/* item 89: the dragged card is drawn above the page, so a scrolling column never clips it */}
+          {createPortal(
+            <DragOverlay dropAnimation={null}>
+              {dragging ? <CardPreview card={dragging} jobTitle={vacancy.jobTitle} item={itemOf(dragging)} /> : null}
+            </DragOverlay>,
+            document.body,
+          )}
         </DndContext>
       )}
 

@@ -19,13 +19,7 @@ export function vacancyCountLine(total, placeNames = []) {
   return more > 0 ? `${count} in ${shown} and ${more} more` : `${count} in ${shown}`;
 }
 
-/**
- * Item 79: a recommended card's line, e.g. "Matches 2 of 3 required skills": `required` = the job's bank skills. A count
- * only (no percentage, no score).
- */
-export function skillMatchLine(matched, required) {
-  return `Matches ${matched} of ${required} required ${required === 1 ? "skill" : "skills"}`;
-}
+// Item 88: skillMatchLine ("Matches N of M required skills") went with the job cards' line.
 
 /** Item 79: whether a required-skills line names one of the skills the applicant has (`skillsYouHave`, ignoring case). */
 export function hasSkillLine(line, skillsYouHave = []) {

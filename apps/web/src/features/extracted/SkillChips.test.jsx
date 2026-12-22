@@ -1,8 +1,10 @@
 // Decision 44 (p2) chips: add / remove one at a time with the MAT-01 one-phrase rules, the words OCR was unsure of
-// marked; decision 50 Part B: the skills bank labels. Moved from ReviewExtracted.test.jsx when decision 66 removed that
-// page (the chips stay on Setup, the Replace resume review and, read-only, My Profile).
+// marked. Moved from ReviewExtracted.test.jsx when decision 66 removed that page (the chips stay on Setup, the Replace
+// resume review and, read-only, My Profile). Item 88: a chip is the skill name only (decision 50 Part B's bank labels
+// and the lookup are gone); an uncertain one is amber (+ icon, + "Check this skill" for screen readers) with one line
+// above the chips.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/apiClient", async (importOriginal) => ({ ...(await importOriginal()), api: { post: vi.fn() } }));
 
 const { api } = await import("@/lib/apiClient");
-const { SkillChips } = await import("./SkillChips");
+const { AMBER_NOTE, SkillChips } = await import("./SkillChips");
 
 function Harness({ initial, readOnly = false, lowConfidenceWords = [], columns }) {
   const [skills, setSkills] = useState(initial);
@@ -28,9 +30,11 @@ function renderChips(props) {
 }
 const chips = () => within(screen.getByRole("list", { name: "Skills" })).getAllByRole("listitem").map((li) => li.textContent);
 
+const chipOf = (name) => within(screen.getByRole("list", { name: "Skills" })).getAllByRole("listitem").find((li) => li.textContent.startsWith(name)).firstElementChild;
+
 beforeEach(() => {
   vi.clearAllMocks();
-  api.post.mockRejectedValue(new Error("offline")); // no bank labels unless a test answers the lookup
+  api.post.mockRejectedValue(new Error("offline")); // item 88: nothing should ask the API (no bank lookup any more)
 });
 
 describe("SkillChips", () => {
@@ -52,7 +56,12 @@ describe("SkillChips", () => {
 
   it("marks a chip with a word OCR was unsure of; the count line", async () => {
     renderChips({ initial: ["Cash handling", "POS system", "Kabayam inventory"], lowConfidenceWords: ["Kabayam"] });
-    expect(chips()).toEqual(["Cash handling", "POS system", "Kabayam inventory · Check this"]);
+    // item 88: the name only on screen; "Check this skill" for screen readers; amber (not the other chips)
+    expect(chips()).toEqual(["Cash handling", "POS system", "Kabayam inventory Check this skill"]);
+    expect(screen.getByText("Check this skill")).toHaveClass("sr-only");
+    expect(chipOf("Kabayam inventory")).toHaveClass("bg-warning-soft", "text-warning");
+    expect(chipOf("Cash handling")).not.toHaveClass("bg-warning-soft");
+    expect(screen.queryByText(/· Check this/)).not.toBeInTheDocument();
     expect(screen.getByText("3 of 50 skills · one skill per chip, as it should be matched to jobs.")).toBeInTheDocument();
   });
 
@@ -83,27 +92,45 @@ describe("SkillChips", () => {
     expect(screen.getByText("No skills yet. Add the skills you have, one at a time.")).toBeInTheDocument();
   });
 
-  it("decision 50 Part B: 'Skills bank' for a name hit, '→ Cash handling' for an alias, 'Not in the bank' otherwise", async () => {
-    api.post.mockImplementation(async (path, body) => {
-      expect(path).toBe("/applicant/skills/lookup");
-      const bank = { "Cash handling": ["Cash handling", "name"], Cashiering: ["Cash handling", "alias"] };
-      return body.skills.map((text) => ({ text, skillName: bank[text]?.[0] ?? null, via: bank[text]?.[1] ?? null }));
-    });
+  it("item 88: each chip is the skill name as written (no bank label, alias arrow, book icon or grey tint); no lookup request", async () => {
+    // the API would map "Cashiering" to the bank's "Cash handling"; the chip still says what the applicant wrote
+    api.post.mockImplementation(async (_path, body) => body.skills.map((text) => ({ text, skillName: "Cash handling", via: "alias" })));
     renderChips({ initial: ["Cash handling", "Cashiering", "Barista art"] });
-    await waitFor(() => expect(chips()).toEqual(["Cash handling · Skills bank", "Cashiering → Cash handling", "Barista art · Not in the bank"]));
-    expect(api.post).toHaveBeenCalledWith("/applicant/skills/lookup", { skills: ["Cash handling", "Cashiering", "Barista art"] });
+    await new Promise((resolve) => setTimeout(resolve, 50)); // a lookup, if any, would have answered by now
+    expect(chips()).toEqual(["Cash handling", "Cashiering", "Barista art"]);
+    const list = screen.getByRole("list", { name: "Skills" });
+    expect(list.textContent).not.toMatch(/Skills bank|Not in the bank|→|Check this/);
+    expect(list.querySelector(".lucide-book-check")).toBeNull();
+    for (const li of within(list).getAllByRole("listitem")) {
+      expect(li.firstElementChild).not.toHaveClass("bg-surface-subtle");
+      expect(li.querySelectorAll("svg")).toHaveLength(1); // the × only
+    }
+    expect(api.post).not.toHaveBeenCalled();
+    expect(screen.queryByText(AMBER_NOTE)).not.toBeInTheDocument();
   });
 
-  it("without an answer from the lookup the chips show no bank label", async () => {
-    renderChips({ initial: ["Cash handling", "POS system"] });
-    await waitFor(() => expect(api.post).toHaveBeenCalled());
-    expect(chips()).toEqual(["Cash handling", "POS system"]);
+  it("item 88: the amber line shows only while a chip is amber, above the chips; the amber chip keeps its warning icon", async () => {
+    const user = renderChips({ initial: ["Cash handling", "Kabayam inventory"], lowConfidenceWords: ["Kabayam"] });
+    const line = screen.getByText(AMBER_NOTE);
+    expect(line.compareDocumentPosition(screen.getByRole("list", { name: "Skills" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(chipOf("Kabayam inventory").querySelector(".lucide-triangle-alert")).toHaveAttribute("aria-hidden", "true");
+    expect(chipOf("Cash handling").querySelector(".lucide-triangle-alert")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Remove Kabayam inventory" }));
+    expect(screen.queryByText(AMBER_NOTE)).not.toBeInTheDocument();
+    expect(screen.queryByText("Check this skill")).not.toBeInTheDocument();
   });
 
-  it("decision 66: readOnly (My Profile) shows the chips with their labels, no ×, no Add, no count; an empty list says so", async () => {
-    api.post.mockImplementation(async (_path, body) => body.skills.map((text) => ({ text, skillName: text, via: "name" })));
+  it("item 88: readOnly (My Profile) shows the same amber line and screen-reader text for an uncertain skill", () => {
+    renderChips({ initial: ["Kabayam inventory"], lowConfidenceWords: ["Kabayam"], readOnly: true });
+    expect(screen.getByText(AMBER_NOTE)).toBeInTheDocument();
+    expect(chips()).toEqual(["Kabayam inventory Check this skill"]);
+    expect(screen.getByText("Check this skill")).toHaveClass("sr-only");
+  });
+
+  it("decision 66: readOnly (My Profile) shows the chips (item 88: names only), no ×, no Add, no count; an empty list says so", async () => {
     renderChips({ initial: ["Cash handling"], readOnly: true });
-    await waitFor(() => expect(chips()).toEqual(["Cash handling · Skills bank"]));
+    expect(chips()).toEqual(["Cash handling"]);
+    expect(api.post).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Remove Cash handling" })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Add a skill")).not.toBeInTheDocument();
     expect(screen.queryByText(/of 50 skills/)).not.toBeInTheDocument();

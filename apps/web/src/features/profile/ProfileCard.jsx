@@ -116,6 +116,7 @@ export function ProfileCard() {
         submitting={update.isPending}
         submitLabel="Save changes"
         serverError={update.error?.message}
+        serverIssues={update.error?.status === 400 ? update.error.details : undefined}
         secondaryAction={
           <Button type="button" variant="secondary" onClick={cancel} disabled={update.isPending}>
             Cancel

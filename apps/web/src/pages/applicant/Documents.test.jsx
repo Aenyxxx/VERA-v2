@@ -474,9 +474,8 @@ describe("decision 66: Replace resume reviews the new file's skills and jobs", (
       if (path === "/applicant/employment") return { jobs: savedJobs, gapNotes: [], summary: {} };
       throw new Error(`unexpected ${path}`);
     });
-    api.post.mockImplementation(async (path, body) => {
-      if (path === "/applicant/resume/parse") return PARSED;
-      if (path === "/applicant/skills/lookup") return body.skills.map((text) => ({ text, skillName: null, via: null }));
+    api.post.mockImplementation(async (path) => {
+      if (path === "/applicant/resume/parse") return PARSED; // item 88: no /applicant/skills/lookup any more
       if (path === "/applicant/resume/replace") return { ...RESUME, resumeId: "r2", fileName: "Juan_2026.pdf" };
       throw new Error(`unexpected ${path}`);
     });
@@ -502,24 +501,35 @@ describe("decision 66: Replace resume reviews the new file's skills and jobs", (
     const user = userEvent.setup();
     const dialog = await openReview(user);
     expect(within(dialog).queryByRole("heading", { name: "Check your file" })).not.toBeInTheDocument();
+    // item 88: the names only (no bank label), and the "matched to each job" sentence is gone
     expect(within(within(dialog).getByRole("list", { name: "Skills" })).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
-      "Cash handling · Not in the bank",
-      "POS system · Not in the bank",
+      "Cash handling",
+      "POS system",
     ]);
+    expect(within(dialog).queryByText(/These are matched to each job/)).not.toBeInTheDocument();
+    expect(within(dialog).getByText("Remove what is wrong and add what is missing.")).toBeInTheDocument();
     // item 77: tidy columns, 2 at most in the dialog
     expect(within(dialog).getByRole("list", { name: "Skills" })).toHaveClass("grid", "grid-cols-1", "sm:grid-cols-2");
     expect(within(dialog).getByRole("list", { name: "Skills" })).not.toHaveClass("lg:grid-cols-3");
     const jobs = within(dialog).getByRole("list", { name: "Jobs" });
     expect(within(jobs).getAllByRole("listitem").map((li) => li.getAttribute("aria-label"))).toEqual([
-      "Current job: Barista · Kape Co.",
-      "Previous job: Cashier · Kabayan Mart",
+      "Barista · Kape Co.",
+      "Cashier · Kabayan Mart",
     ]);
+    // item 88: no Current / Previous title; the current job reads Present + Still employed here, the previous one its end
+    const [barista, cashier] = within(jobs).getAllByRole("listitem");
+    expect(within(barista).getByText(/^Mar 2024 – Present \(/)).toBeInTheDocument(); // the length depends on today's date
+    expect(within(barista).getByText("Still employed here")).toBeInTheDocument();
+    expect(within(cashier).queryByText(/Present/)).not.toBeInTheDocument();
+    expect(within(cashier).getByText("Jan 2020 – Dec 2023 (4 yrs)")).toBeInTheDocument();
+    expect(within(jobs).queryByText(/Current job|Previous job/)).not.toBeInTheDocument();
     expect(within(jobs).getByText("End of contract")).toBeInTheDocument(); // the reason carried over by the API
     expect(within(dialog).getByRole("note")).toHaveTextContent("This list replaces your Employment history.");
 
     await useThisResume(user, dialog);
     expect(replaceCalls()[0][1]).toEqual({ skills: ["Cash handling", "POS system"], jobs: [BARISTA, CASHIER] });
     expect(replaceCalls()[0][1].jobs[0]).toBe(BARISTA); // an unchanged job goes back as it came (byte identity)
+    expect(api.post.mock.calls.map(([path]) => path)).toEqual(["/applicant/resume/parse", "/applicant/resume/replace"]); // no lookup
   });
 
   it("chips and jobs corrected in the review go with Use this resume; Back to the check keeps them", async () => {
@@ -587,9 +597,8 @@ describe("decision 66: Replace resume reviews the new file's skills and jobs", (
   });
 
   it("a 409 from the replace stays in the dialog", async () => {
-    api.post.mockImplementation(async (path, body) => {
+    api.post.mockImplementation(async (path) => {
       if (path === "/applicant/resume/parse") return PARSED;
-      if (path === "/applicant/skills/lookup") return body.skills.map((text) => ({ text, skillName: null, via: null }));
       throw new ApiError(409, "CONFLICT", "Answer your pending job offer or invitation first.");
     });
     const user = userEvent.setup();

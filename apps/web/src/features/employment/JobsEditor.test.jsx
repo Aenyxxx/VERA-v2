@@ -3,7 +3,7 @@
 // optional), Remove (asks first), at most 30 jobs, and an unchanged job handed back exactly as it came.
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { JobsEditor } from "./JobsEditor";
@@ -34,12 +34,16 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe("JobsEditor (decision 66)", () => {
-  it("one card per job: Current / Previous, the period, the reason or 'Not given yet'; Edit and Remove for each", () => {
+  it("one card per job: the period, the reason or 'Not given yet'; Edit and Remove for each (item 88: no Current / Previous title)", () => {
     renderEditor();
-    expect(items().map((li) => li.getAttribute("aria-label"))).toEqual(["Current job: Barista · Kape Co.", "Previous job: Cashier"]);
+    expect(items().map((li) => li.getAttribute("aria-label"))).toEqual(["Barista · Kape Co.", "Cashier"]);
+    // the current job still reads as current (Present, Still employed here); the previous one has its end month
     expect(within(items()[0]).getByText("Mar 2024 – Present (2 yrs 10 mos)")).toBeInTheDocument();
     expect(within(items()[0]).getByText("Still employed here")).toBeInTheDocument();
+    expect(within(items()[1]).getByText("Jan 2020 – Dec 2023 (4 yrs)")).toBeInTheDocument();
+    expect(within(items()[1]).queryByText(/Present/)).not.toBeInTheDocument();
     expect(within(items()[1]).getByText("Not given yet")).toBeInTheDocument();
+    expect(screen.queryByText(/Current job|Previous job/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Edit Cashier" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Remove Cashier" })).toBeInTheDocument();
   });
@@ -136,5 +140,122 @@ describe("JobsEditor (decision 66)", () => {
   it("at 30 jobs Add a job is off", () => {
     renderEditor(Array.from({ length: 30 }, (_, i) => ({ ...CASHIER, jobTitle: `Job ${i}` })));
     expect(screen.getByRole("button", { name: "Add a job" })).toBeDisabled();
+  });
+});
+
+// Item 88: the names ("Work history N" as in the invalid-fields list), the "(Required)" marks against reviewJobSchema,
+// and Setup's ref.edit(index, field) with its focus return.
+describe("item 88: JobsEditor names, required marks and edit(index, field)", () => {
+  const markOf = (dialog, id) => dialog.querySelector(`label[for="${id}"]`).parentElement.querySelector('[data-slot="required-mark"]');
+
+  it("a job without a title or employer is 'Work history N'; two jobs with the same name get their number; every button differs", () => {
+    renderEditor([BARISTA, { ...CASHIER, jobTitle: "" }, { ...CASHIER, employer: "Kabayan Mart" }, { ...CASHIER, employer: "Kabayan Mart", startMonth: "2018-01" }]);
+    expect(items().map((li) => li.getAttribute("aria-label"))).toEqual([
+      "Barista · Kape Co.",
+      "Work history 2",
+      "Cashier · Kabayan Mart (work history 3)",
+      "Cashier · Kabayan Mart (work history 4)",
+    ]);
+    for (const name of ["Edit work history 2", "Remove work history 2", "Edit Cashier · Kabayan Mart (work history 3)", "Remove Cashier · Kabayan Mart (work history 4)"]) {
+      expect(screen.getByRole("button", { name })).toBeInTheDocument();
+    }
+    const names = screen.getAllByRole("button", { name: /^(Edit|Remove) / }).map((b) => b.getAttribute("aria-label"));
+    expect(new Set(names).size).toBe(names.length);
+  });
+
+  it("the dialog's '(Required)' marks and aria-required agree with reviewJobSchema; End month only while 'I still work here' is unticked", async () => {
+    const { reviewJobSchema, toReviewForm } = await import("./schemas");
+    const requiredIn = (values) =>
+      Object.keys(values).filter((name) => typeof values[name] === "string" && (reviewJobSchema.safeParse({ ...values, [name]: "" }).error?.issues ?? []).some((i) => i.path[0] === name));
+    const previous = toReviewForm(CASHIER);
+    expect(requiredIn(previous)).toEqual(["jobTitle", "startMonth", "endMonth"]); // the schema itself, as the marks must follow
+    expect(requiredIn({ ...previous, current: true, endMonth: "" })).toEqual(["jobTitle", "startMonth"]);
+
+    const user = renderEditor();
+    await user.click(screen.getByRole("button", { name: "Edit Cashier" }));
+    const edit = await screen.findByRole("dialog", { name: "Edit job" });
+    const check = (required) => {
+      for (const name of ["jobTitle", "employer", "startMonth", "endMonth", "reasonForLeaving", "reasonDetail", "duties"]) {
+        const control = edit.querySelector(`#job-${name}`);
+        if (!control) continue; // the reason fields are hidden for a current job
+        expect([name, Boolean(markOf(edit, `job-${name}`))]).toEqual([name, required.includes(name)]);
+        expect([name, control.getAttribute("aria-required")]).toEqual([name, required.includes(name) ? "true" : null]);
+      }
+    };
+    check(requiredIn(previous));
+    expect(markOf(edit, "job-jobTitle")).toHaveTextContent("(Required)");
+    expect(markOf(edit, "job-jobTitle")).toHaveAttribute("aria-hidden", "true");
+    expect(within(edit).getByLabelText("Job title")).toBeInTheDocument(); // the name is the label alone
+    await user.click(within(edit).getByRole("checkbox", { name: "I still work here" }));
+    check(requiredIn({ ...previous, current: true, endMonth: "" }));
+    expect(markOf(edit, "job-endMonth")).toBeNull();
+  });
+
+  /** Setup's list in small: a button that opens a job at a field, gone once the jobs change (the entry is fixed). */
+  function ListHarness({ initial }) {
+    const [jobs, setJobs] = useState(initial);
+    const [changed, setChanged] = useState(false);
+    const editor = useRef(null);
+    return (
+      <>
+        {!changed && (
+          <button type="button" onClick={() => editor.current.edit(1, "startMonth")}>
+            Work history 2: Start month
+          </button>
+        )}
+        <JobsEditor
+          ref={editor}
+          jobs={jobs}
+          onChange={(next) => {
+            latest = next;
+            setJobs(next);
+            setChanged(true);
+          }}
+        />
+      </>
+    );
+  }
+
+  it("edit(index, field) opens that job with the field focused and its message shown; after Save the focus goes to the job's Edit button (the list button is gone)", async () => {
+    const broken = { ...CASHIER, startMonth: "" };
+    latest = [BARISTA, broken];
+    render(<ListHarness initial={[BARISTA, broken]} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Work history 2: Start month" }));
+    const edit = await screen.findByRole("dialog", { name: "Edit job" });
+    await waitFor(() => expect(within(edit).getByLabelText("Start month")).toHaveFocus());
+    expect(await within(edit).findByText("Enter the start month")).toBeInTheDocument();
+    fireEvent.change(within(edit).getByLabelText("Start month"), { target: { value: "2020-01" } });
+    await user.click(within(edit).getByRole("button", { name: "Save job" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.queryByRole("button", { name: "Work history 2: Start month" })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Edit Cashier" })).toHaveFocus());
+    expect(document.activeElement).not.toBe(document.body);
+    expect(latest[1]).toEqual({ ...CASHIER, startMonth: "2020-01" });
+  });
+
+  it("Cancel after edit(index, field): the list button is still there, so the focus goes back to it", async () => {
+    render(<ListHarness initial={[BARISTA, { ...CASHIER, startMonth: "" }]} />);
+    const user = userEvent.setup();
+    const trigger = screen.getByRole("button", { name: "Work history 2: Start month" });
+    await user.click(trigger);
+    const edit = await screen.findByRole("dialog", { name: "Edit job" });
+    await user.click(within(edit).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
+  it("Safari (a click does not focus the list button, the focus is on <body>): on close the focus goes to the job's Edit button, never the body", async () => {
+    render(<ListHarness initial={[BARISTA, { ...CASHIER, startMonth: "" }]} />);
+    const user = userEvent.setup();
+    document.activeElement?.blur();
+    expect(document.activeElement).toBe(document.body);
+    fireEvent.click(screen.getByRole("button", { name: "Work history 2: Start month" })); // a click without focus, as in Safari
+    const edit = await screen.findByRole("dialog", { name: "Edit job" });
+    await user.click(within(edit).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Work history 2: Start month" })).toBeInTheDocument(); // still there, but never focused
+    await waitFor(() => expect(screen.getByRole("button", { name: "Edit Cashier" })).toHaveFocus());
+    expect(document.activeElement).not.toBe(document.body);
   });
 });

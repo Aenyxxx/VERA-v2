@@ -9,7 +9,7 @@ import { geoResponse } from "@/test/geo";
 
 vi.mock("@/lib/apiClient", async (importOriginal) => ({
   ...(await importOriginal()),
-  api: { get: vi.fn(), patch: vi.fn(), post: vi.fn(async () => []) }, // post: the chips' bank labels (decision 50 Part B)
+  api: { get: vi.fn(), patch: vi.fn(), post: vi.fn(async () => []) }, // post: never called since item 88 (no bank lookup)
 }));
 
 const { api } = await import("@/lib/apiClient");
@@ -282,6 +282,28 @@ describe("ProfileCard", () => {
     expect(within(screen.getByRole("status")).queryByRole("button", { name: "Edit profile" })).not.toBeInTheDocument();
   });
 
+  it("item 88: edit mode shows '(Required)' (view mode none); a save's 400 lists its fields at the bottom and beside them", async () => {
+    const { ApiError } = await import("@/lib/apiClient");
+    api.patch.mockRejectedValue(new ApiError(400, "VALIDATION_ERROR", "Some fields are invalid", [{ path: "zipCode", message: "Enter your 4-digit ZIP code" }]));
+    const user = userEvent.setup();
+    renderCard();
+    await screen.findByRole("heading", { name: "Juan Dela Cruz" });
+    expect(document.querySelectorAll('[data-slot="required-mark"]')).toHaveLength(0);
+    expect(screen.getByLabelText("ZIP code")).not.toHaveAttribute("aria-required");
+    await user.click(screen.getByRole("button", { name: "Edit profile" }));
+    expect(screen.getByText("ZIP code", { selector: "label" }).parentElement).toHaveTextContent("ZIP code(Required)");
+    expect(screen.getByLabelText("ZIP code")).toHaveAttribute("aria-required", "true");
+    expect(document.querySelectorAll('[data-slot="required-mark"]')).toHaveLength(11);
+
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await confirmDeclaration(user);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/^Some fields are invalid: ZIP code$/);
+    expect(within(alert).getByRole("button", { name: "ZIP code" })).toBeInTheDocument();
+    expect(alert).not.toHaveTextContent("3006"); // never the value
+    expect(screen.getByLabelText("ZIP code")).toHaveAccessibleDescription("Enter your 4-digit ZIP code");
+  });
+
   it("shows an error with retry when the profile cannot load", async () => {
     api.get.mockRejectedValue(new Error("Network down"));
     renderCard();
@@ -294,19 +316,17 @@ describe("decision 66: the skills are read-only on My Profile", () => {
   const EXTRACTED = { skills: ["Cash handling", "Cashiering"], skillsFromResume: [], educationLevel: "senior_high", contactNumber: "0917-123-4567", email: "juan@vera.test", lowConfidenceWords: [] };
   const withSkills = (extracted) => async (path) => (path === "/applicant/extracted" ? extracted : routes()(path));
 
-  it("no 'Edit extracted data'; the skills as chips without × or Add, with their bank labels; the link to upload a new resume", async () => {
+  it("no 'Edit extracted data'; the skills as chips without × or Add (item 88: the names only, no lookup); the link to upload a new resume", async () => {
     api.get.mockImplementation(withSkills(EXTRACTED));
-    api.post.mockImplementation(async (_path, body) =>
-      body.skills.map((text) => ({ text, skillName: text === "Cashiering" ? "Cash handling" : text, via: text === "Cashiering" ? "alias" : "name" })),
-    );
     renderCard();
     const skills = await screen.findByRole("region", { name: "Skills" });
     await waitFor(() =>
       expect(within(within(skills).getByRole("list", { name: "Skills" })).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
-        "Cash handling · Skills bank",
-        "Cashiering → Cash handling",
+        "Cash handling",
+        "Cashiering",
       ]),
     );
+    expect(api.post).not.toHaveBeenCalled(); // no POST /applicant/skills/lookup
     // item 77: tidy columns, 2 at most (the card is the wider of two columns)
     expect(within(skills).getByRole("list", { name: "Skills" })).toHaveClass("grid", "grid-cols-1", "sm:grid-cols-2");
     expect(within(skills).getByRole("list", { name: "Skills" })).not.toHaveClass("lg:grid-cols-3");

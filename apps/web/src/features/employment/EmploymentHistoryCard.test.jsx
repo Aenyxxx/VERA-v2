@@ -1,7 +1,8 @@
 // Decision 45 (p4): Employment history on My Profile — the job cards, the reason select (A11; owner: required for
 // previous jobs, a current job is "Still employed here"), the summary, the gap card, "Why we ask", and Save →
 // declaration (49) → one PUT. Decision 66: the jobs are read-only (no Add / Remove, no job fields; a job changes only
-// with a new resume); the API's 409 message is shown.
+// with a new resume); the API's 409 message is shown. Item 88: no Current job / Previous job title (cards are named by
+// the job, or "Work history N"); the reason for leaving shows "(Required)".
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -53,15 +54,19 @@ describe("EmploymentHistoryCard (decision 45)", () => {
     renderCard();
     const jobs = await screen.findByRole("list", { name: "Jobs" });
     expect(within(jobs).getAllByRole("listitem").map((li) => li.getAttribute("aria-label"))).toEqual([
-      "Current job: Barista · Kape Co.",
-      "Previous job: Cashier · Kabayan Mart",
+      "Barista · Kape Co.",
+      "Cashier · Kabayan Mart",
     ]);
     expect(api.get).toHaveBeenCalledWith("/applicant/employment");
-    expect(within(card("Current job: Barista · Kape Co.")).getByText("From your resume")).toBeInTheDocument();
-    expect(within(card("Current job: Barista · Kape Co.")).getByText("Mar 2024 – Present (2 yrs 10 mos)")).toBeInTheDocument();
-    expect(within(card("Current job: Barista · Kape Co.")).getByText("Still employed here")).toBeInTheDocument();
-    expect(within(card("Previous job: Cashier · Kabayan Mart")).getByText("Jan 2020 – Dec 2023 (4 yrs)")).toBeInTheDocument();
-    expect(within(card("Previous job: Cashier · Kabayan Mart")).getByText("Missing")).toBeInTheDocument();
+    // item 88: no Current / Previous title; the current job still reads Present + Still employed here, the previous
+    // one has its end month and no Present
+    expect(within(jobs).queryByText(/Current job|Previous job/)).not.toBeInTheDocument();
+    expect(within(card("Barista · Kape Co.")).getByText("From your resume")).toBeInTheDocument();
+    expect(within(card("Barista · Kape Co.")).getByText("Mar 2024 – Present (2 yrs 10 mos)")).toBeInTheDocument();
+    expect(within(card("Barista · Kape Co.")).getByText("Still employed here")).toBeInTheDocument();
+    expect(within(card("Cashier · Kabayan Mart")).getByText("Jan 2020 – Dec 2023 (4 yrs)")).toBeInTheDocument();
+    expect(within(card("Cashier · Kabayan Mart")).queryByText(/Present|Still employed here/)).not.toBeInTheDocument();
+    expect(within(card("Cashier · Kabayan Mart")).getByText("Missing")).toBeInTheDocument();
 
     // 48 + 34 months; overlaps would count once (shared employmentSummary)
     expect(tile("Total experience")).toHaveTextContent("6 yrs 10 mos");
@@ -90,7 +95,7 @@ describe("EmploymentHistoryCard (decision 45)", () => {
   it("decision 66: Edit (previous jobs only) opens just the 7 leaving reasons and 'Tell us more'; no job fields", async () => {
     const user = renderCard();
     await user.click(await screen.findByRole("button", { name: "Edit Cashier · Kabayan Mart" }));
-    const previous = card("Previous job: Cashier · Kabayan Mart");
+    const previous = card("Cashier · Kabayan Mart");
     const select = within(previous).getByLabelText("Reason for leaving");
     expect(within(select).getAllByRole("option").map((o) => o.textContent)).toEqual([
       "Choose a reason", "End of contract", "Better opportunity", "Resigned (personal reasons)", "Relocation",
@@ -103,7 +108,7 @@ describe("EmploymentHistoryCard (decision 45)", () => {
     }
     expect(within(previous).queryByRole("checkbox", { name: "I still work here" })).not.toBeInTheDocument();
     // a current job is always "Still employed here": nothing to edit
-    expect(within(card("Current job: Barista · Kape Co.")).queryByRole("button", { name: /^Edit / })).not.toBeInTheDocument();
+    expect(within(card("Barista · Kape Co.")).queryByRole("button", { name: /^Edit / })).not.toBeInTheDocument();
   });
 
   it("decision 66: no Add a job and no Remove; the note says a new resume changes the jobs (link to My Documents)", async () => {
@@ -122,7 +127,7 @@ describe("EmploymentHistoryCard (decision 45)", () => {
     api.put.mockRejectedValue(new ApiError(409, "CONFLICT", "Upload a new resume to change your work history."));
     const user = renderCard();
     await user.click(await screen.findByRole("button", { name: "Edit Cashier · Kabayan Mart" }));
-    await user.selectOptions(within(card("Previous job: Cashier · Kabayan Mart")).getByLabelText("Reason for leaving"), "other");
+    await user.selectOptions(within(card("Cashier · Kabayan Mart")).getByLabelText("Reason for leaving"), "other");
     await user.click(screen.getByRole("button", { name: "Save employment history" }));
     const declaration = await screen.findByRole("dialog", { name: "Declaration" });
     await user.click(within(declaration).getByRole("checkbox", { name: DECLARATION_AGREE }));
@@ -136,7 +141,7 @@ describe("EmploymentHistoryCard (decision 45)", () => {
     api.put.mockResolvedValue(saved([{ ...PREVIOUS, employer: "", reasonForLeaving: "other" }]));
     const user = renderCard();
     await user.click(await screen.findByRole("button", { name: "Edit Cashier" }));
-    await user.selectOptions(within(card("Previous job: Cashier")).getByLabelText("Reason for leaving"), "other");
+    await user.selectOptions(within(card("Cashier")).getByLabelText("Reason for leaving"), "other");
     await user.click(screen.getByRole("button", { name: "Save employment history" }));
     const declaration = await screen.findByRole("dialog", { name: "Declaration" });
     await user.click(within(declaration).getByRole("checkbox", { name: DECLARATION_AGREE }));
@@ -152,7 +157,7 @@ describe("EmploymentHistoryCard (decision 45)", () => {
     const gap = await screen.findByRole("region", { name: "Gap in your history" });
     await user.type(within(gap).getByRole("textbox"), "Studied"); // makes the form changed
     await user.click(screen.getByRole("button", { name: "Save employment history" }));
-    const previous = card("Previous job: Cashier · Kabayan Mart");
+    const previous = card("Cashier · Kabayan Mart");
     expect(await within(previous).findByText("Choose why you left this job")).toBeInTheDocument();
     expect(screen.queryByRole("dialog", { name: "Declaration" })).not.toBeInTheDocument();
     expect(api.put).not.toHaveBeenCalled();
@@ -162,7 +167,7 @@ describe("EmploymentHistoryCard (decision 45)", () => {
     api.put.mockResolvedValue(saved([{ ...PREVIOUS, reasonForLeaving: "end_of_contract" }, CURRENT], [{ gapStart: "2024-01", gapEnd: "2024-02", note: "Studied" }]));
     const user = renderCard();
     await user.click(await screen.findByRole("button", { name: "Edit Cashier · Kabayan Mart" }));
-    const previous = card("Previous job: Cashier · Kabayan Mart");
+    const previous = card("Cashier · Kabayan Mart");
     await user.selectOptions(within(previous).getByLabelText("Reason for leaving"), "end_of_contract");
     await user.type(within(previous).getByLabelText("Tell us more (optional)"), "Contract ended");
     await user.type(within(screen.getByRole("region", { name: "Gap in your history" })).getByRole("textbox"), "Studied");
@@ -195,13 +200,53 @@ describe("EmploymentHistoryCard (decision 45)", () => {
     api.put.mockRejectedValue(new ApiError(400, "VALIDATION_ERROR", "Some fields are invalid", [{ path: "jobs.1.reasonDetail", message: "Use at most 500 characters" }]));
     const user = renderCard();
     await user.click(await screen.findByRole("button", { name: "Edit Cashier · Kabayan Mart" }));
-    const previous = card("Previous job: Cashier · Kabayan Mart");
+    const previous = card("Cashier · Kabayan Mart");
     await user.selectOptions(within(previous).getByLabelText("Reason for leaving"), "other");
     await user.click(screen.getByRole("button", { name: "Save employment history" }));
     const declaration = await screen.findByRole("dialog", { name: "Declaration" });
     await user.click(within(declaration).getByRole("checkbox", { name: DECLARATION_AGREE }));
     await user.click(within(declaration).getByRole("button", { name: "Confirm and save" }));
     expect(await within(previous).findByText("Use at most 500 characters")).toBeInTheDocument();
+  });
+
+  it("item 88: the reason for leaving (required here, per employmentSchema) shows '(Required)' and aria-required; Tell us more does not", async () => {
+    const { employmentSchema, toFormJobs } = await import("./schemas");
+    const [previousForm] = toFormJobs([PREVIOUS]);
+    const issuesWhenEmpty = (name) => (employmentSchema.safeParse({ jobs: [{ ...previousForm, [name]: "" }] }).error?.issues ?? []).some((i) => i.path.join(".") === `jobs.0.${name}`);
+    expect(issuesWhenEmpty("reasonForLeaving")).toBe(true);
+    expect(issuesWhenEmpty("reasonDetail")).toBe(false);
+
+    const user = renderCard();
+    await user.click(await screen.findByRole("button", { name: "Edit Cashier · Kabayan Mart" }));
+    const previous = card("Cashier · Kabayan Mart");
+    const markOf = (label) => within(previous).getByText(label, { selector: "label" }).parentElement.querySelector('[data-slot="required-mark"]');
+    expect(markOf("Reason for leaving")).toHaveTextContent("(Required)");
+    expect(markOf("Reason for leaving")).toHaveAttribute("aria-hidden", "true");
+    expect(within(previous).getByLabelText("Reason for leaving")).toHaveAttribute("aria-required", "true");
+    expect(markOf("Tell us more (optional)")).toBeNull();
+    expect(within(previous).getByLabelText("Tell us more (optional)")).not.toHaveAttribute("aria-required");
+  });
+
+  it("item 88: a job without a title or employer is 'Work history N' (Edit work history 2); two same jobs get their numbers", async () => {
+    api.get.mockResolvedValue(
+      saved([
+        PREVIOUS,
+        { ...PREVIOUS, employmentId: "e3", jobTitle: "", employer: "", startMonth: "2016-01", endMonth: "2017-06" },
+        { ...PREVIOUS, employmentId: "e4", startMonth: "2018-01", endMonth: "2019-06" },
+        CURRENT,
+      ]),
+    );
+    renderCard();
+    const jobs = await screen.findByRole("list", { name: "Jobs" });
+    expect(within(jobs).getAllByRole("listitem").map((li) => li.getAttribute("aria-label"))).toEqual([
+      "Barista · Kape Co.",
+      "Cashier · Kabayan Mart (work history 2)",
+      "Cashier · Kabayan Mart (work history 3)",
+      "Work history 4",
+    ]);
+    for (const name of ["Edit Cashier · Kabayan Mart (work history 2)", "Edit Cashier · Kabayan Mart (work history 3)", "Edit work history 4"]) {
+      expect(screen.getByRole("button", { name })).toBeInTheDocument();
+    }
   });
 
   it("empty: no jobs, 0 mos, 0 jobs (decision 66: a new resume adds them)", async () => {

@@ -535,6 +535,10 @@ describe("Setup page", () => {
     expect(screen.getByText("Choose your barangay")).toBeInTheDocument();
     expect(screen.getByText("Enter your 4-digit ZIP code")).toBeInTheDocument();
     expect(screen.getByText("Select your highest education level")).toBeInTheDocument();
+    // item 88: the bottom message names them all, in form order
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      /^Some fields are invalid: Province, City \/ municipality, Barangay, ZIP code, Highest education level$/,
+    );
     expect(api.post).toHaveBeenCalledTimes(1); // only the parse
   });
 
@@ -653,8 +657,15 @@ describe("decisions 45 / 66: the resume's jobs on the review step", () => {
 
       expect(await screen.findByRole("heading", { name: "Work history" })).toBeInTheDocument();
       const jobs = screen.getByRole("list", { name: "Jobs" });
-      expect(within(jobs).getAllByRole("listitem").map((li) => li.getAttribute("aria-label"))).toEqual(["Current job: Barista · Kape Co.", "Previous job: Cashier"]);
-      expect(within(jobs).getByText("Mar 2024 – Present (2 yrs 10 mos)")).toBeInTheDocument();
+      expect(within(jobs).getAllByRole("listitem").map((li) => li.getAttribute("aria-label"))).toEqual(["Barista · Kape Co.", "Cashier"]);
+      // item 88: no Current / Previous title; the current job reads Present + Still employed here, the previous one
+      // its end month
+      const [barista, cashier] = within(jobs).getAllByRole("listitem");
+      expect(within(barista).getByText("Mar 2024 – Present (2 yrs 10 mos)")).toBeInTheDocument();
+      expect(within(barista).getByText("Still employed here")).toBeInTheDocument();
+      expect(within(cashier).getByText("Jan 2020 – Dec 2023 (4 yrs)")).toBeInTheDocument();
+      expect(within(cashier).queryByText(/Present/)).not.toBeInTheDocument();
+      expect(within(jobs).queryByText(/Current job|Previous job/)).not.toBeInTheDocument();
       expect(within(jobs).getByText("Not given yet")).toBeInTheDocument(); // the reason is optional here
       expect(screen.queryByText(/We found 2 jobs in your resume/)).not.toBeInTheDocument(); // the old note is gone
 
@@ -733,6 +744,96 @@ describe("decisions 45 / 66: the resume's jobs on the review step", () => {
     const body = await confirmAndGetBody(user);
     expect(body).not.toHaveProperty("jobs");
   });
+
+  // ---- item 88
+  async function review(parsed) {
+    api.post.mockResolvedValueOnce({ ...PARSED, capture: capture(2), ...parsed });
+    const user = userEvent.setup();
+    renderSetup();
+    await user.upload(screen.getByLabelText("Choose your resume file"), resumePdf());
+    await user.click(await screen.findByRole("button", { name: "Review extracted details" }));
+    await screen.findByLabelText("First name");
+    return user;
+  }
+  const alertText = () => screen.getByRole("alert").textContent;
+
+  it("item 88: the two matching sentences are gone (nothing described by them); '(Required)' beside the required fields only", async () => {
+    await review({ skills: ["Cash handling"], jobs: [BARISTA, CASHIER] });
+    expect(screen.queryByText(/These are matched to each job/)).not.toBeInTheDocument();
+    expect(screen.getByText("Remove what is wrong and add what is missing.")).toBeInTheDocument();
+    expect(screen.getByText(/^Fix what we read wrong, add a missing job or remove one\. After you confirm/)).toBeInTheDocument();
+    for (const element of document.querySelectorAll("[aria-describedby]")) {
+      for (const id of element.getAttribute("aria-describedby").split(" ")) expect(document.getElementById(id)?.textContent ?? "").not.toMatch(/matched to each job/);
+    }
+    const markOf = (id) => document.querySelector(`label[for="${id}"]`).parentElement.querySelector('[data-slot="required-mark"]');
+    expect(markOf("zipCode")).toHaveTextContent("(Required)");
+    expect(markOf("birthdate")).toHaveTextContent("(Required)");
+    expect(markOf("middleName")).toBeNull();
+    expect(markOf("heightCm")).toBeNull();
+    expect(screen.getByLabelText("ZIP code")).toHaveAttribute("aria-required", "true");
+  });
+
+  it("item 88 (addition 1): one Confirm lists an invalid ZIP code and a job without a start month together; nothing is sent; each entry leads to its field", async () => {
+    const user = await review({ jobs: [BARISTA, { ...CASHIER, startMonth: "" }] });
+    await screen.findByRole("option", { name: "Sabang" });
+    await user.selectOptions(screen.getByLabelText("Barangay"), "0301402002");
+    await user.type(screen.getByLabelText("ZIP code"), "30");
+    await user.click(screen.getByRole("button", { name: "Confirm profile" }));
+    await waitFor(() => expect(alertText()).toBe("Some fields are invalid: Work history 2: Start month, ZIP code"));
+    expect(screen.queryByRole("dialog", { name: "Declaration" })).not.toBeInTheDocument();
+    expect(api.post).toHaveBeenCalledTimes(1); // only the parse
+
+    // the job entry opens that job with Start month focused and its message; saved → the entry goes, the focus on its Edit
+    await user.click(within(screen.getByRole("alert")).getByRole("button", { name: "Work history 2: Start month" }));
+    const edit = await screen.findByRole("dialog", { name: "Edit job" });
+    await waitFor(() => expect(within(edit).getByLabelText("Start month")).toHaveFocus());
+    expect(within(edit).getByText("Enter the start month")).toBeInTheDocument();
+    fireEvent.change(within(edit).getByLabelText("Start month"), { target: { value: "2020-01" } });
+    await user.click(within(edit).getByRole("button", { name: "Save job" }));
+    await waitFor(() => expect(alertText()).toBe("Some fields are invalid: ZIP code"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Edit Cashier" })).toHaveFocus());
+
+    await user.type(screen.getByLabelText("ZIP code"), "06");
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    api.post.mockResolvedValueOnce({ applicantId: "a1" });
+    await user.click(screen.getByRole("button", { name: "Confirm profile" }));
+    const declaration = await screen.findByRole("dialog", { name: "Declaration" });
+    await user.click(within(declaration).getByRole("checkbox", { name: DECLARATION_AGREE }));
+    await user.click(within(declaration).getByRole("button", { name: "Confirm and save" }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(2));
+    const [path, body] = api.post.mock.calls[1];
+    expect(path).toBe("/applicant/profile/confirm");
+    expect(body.zipCode).toBe("3006");
+    expect(body.jobs[1]).toEqual({ ...CASHIER, startMonth: "2020-01" });
+  });
+
+  it("item 88: a 400's fields join the list (labels only) and stand beside their fields; a job entry opens its dialog; fixed entries go", async () => {
+    const user = await review({ jobs: [BARISTA, CASHIER] });
+    await completeAddress(user);
+    api.post.mockRejectedValueOnce(
+      new ApiError(400, "VALIDATION_ERROR", "Some fields are invalid", [
+        { path: "zipCode", message: "This ZIP code does not match the city" },
+        { path: "jobs.1.duties", message: "Use at most 2000 characters" },
+      ]),
+    );
+    await user.click(screen.getByRole("button", { name: "Confirm profile" }));
+    const declaration = await screen.findByRole("dialog", { name: "Declaration" });
+    await user.click(within(declaration).getByRole("checkbox", { name: DECLARATION_AGREE }));
+    await user.click(within(declaration).getByRole("button", { name: "Confirm and save" }));
+    await waitFor(() => expect(alertText()).toBe("Some fields are invalid: Work history 2: Duties, ZIP code"));
+    expect(alertText()).not.toMatch(/3006|Cashier/);
+    expect(screen.getByLabelText("ZIP code")).toHaveAccessibleDescription("This ZIP code does not match the city");
+
+    await user.click(within(screen.getByRole("alert")).getByRole("button", { name: "Work history 2: Duties" }));
+    const edit = await screen.findByRole("dialog", { name: "Edit job" });
+    await waitFor(() => expect(within(edit).getByLabelText("Duties (optional)")).toHaveFocus());
+    await user.type(within(edit).getByLabelText("Duties (optional)"), "Counted the till");
+    await user.click(within(edit).getByRole("button", { name: "Save job" }));
+    await waitFor(() => expect(alertText()).toBe("Some fields are invalid: ZIP code")); // the edited job's entry went
+    await user.clear(screen.getByLabelText("ZIP code"));
+    await user.type(screen.getByLabelText("ZIP code"), "3007");
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+  });
 });
 
 
@@ -742,6 +843,24 @@ describe("decision 44: the skills as chips on the review step", () => {
     api.get.mockImplementation(
       async (path) => geoResponse(path) ?? { userId: "u1", email: "juan@vera.test", role: "applicant", hasProfile: false },
     );
+  });
+
+  it("item 88: a chip the API would refuse (under 3 characters): Confirm lists 'Skill N', sends nothing; the entry focuses that chip's Remove button", async () => {
+    api.post.mockResolvedValueOnce({ ...PARSED, skills: ["Cash handling", "Go"] }); // made-up: a 2-letter chip as read
+    const user = userEvent.setup();
+    renderSetup();
+    await user.upload(screen.getByLabelText("Choose your resume file"), resumePdf());
+    await screen.findByRole("list", { name: "Skills" });
+    await completeAddress(user);
+    await user.click(screen.getByRole("button", { name: "Confirm profile" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/^Some fields are invalid: Skill 2$/);
+    expect(screen.queryByRole("dialog", { name: "Declaration" })).not.toBeInTheDocument();
+    expect(api.post).toHaveBeenCalledTimes(1); // only the parse
+    await user.click(within(alert).getByRole("button", { name: "Skill 2" }));
+    expect(screen.getByRole("button", { name: "Remove Go" })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Remove Go" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument()); // fixed: the entry goes
   });
 
   it("the parse's skills show as chips; a removed and an added skill go with Confirm profile", async () => {
@@ -762,8 +881,9 @@ describe("decision 44: the skills as chips on the review step", () => {
     const declaration = await screen.findByRole("dialog", { name: "Declaration" });
     await user.click(within(declaration).getByRole("checkbox", { name: DECLARATION_AGREE }));
     await user.click(within(declaration).getByRole("button", { name: "Confirm and save" }));
-    // decision 50 Part B: the chips' bank labels are looked up too (POST /applicant/skills/lookup), so find the confirm
+    // item 88: no bank lookup any more (decision 50 Part B's labels are gone): the parse, then the confirm, nothing else
     await waitFor(() => expect(api.post.mock.calls.some(([p]) => p === "/applicant/profile/confirm")).toBe(true));
+    expect(api.post.mock.calls.map(([p]) => p)).toEqual(["/applicant/resume/parse", "/applicant/profile/confirm"]);
     const [, body] = api.post.mock.calls.find(([p]) => p === "/applicant/profile/confirm");
     expect(body.skills).toEqual(["Cash handling", "Inventory"]);
   });

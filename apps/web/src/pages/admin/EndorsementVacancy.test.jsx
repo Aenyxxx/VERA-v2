@@ -210,6 +210,16 @@ describe("item 85: an archived vacancy, read-only (the board lists published vac
     expect(screen.queryByText("Download packet")).not.toBeInTheDocument(); // decision 33
   });
 
+  it("item 89: the archived view is unchanged: the batches in the page flow, no board row, no column scroll boxes", async () => {
+    renderAt(`/admin/endorsements/${V}`);
+    const batch = await screen.findByRole("region", { name: /^Endorsement sent / });
+    expect(rowsOf(batch)).toHaveLength(6);
+    expect(document.querySelector("[data-board-row]")).toBeNull();
+    expect(document.querySelectorAll('[data-slot="board-scroll"]')).toHaveLength(0);
+    expect(batch.closest("[data-slot]")).toBeNull();
+    expect(boardGets()).toEqual([]);
+  });
+
   it("decision 37C: the stage tracker shows the fixed order with the current stage highlighted", async () => {
     renderAt(`/admin/endorsements/${V}`);
     const batch = await screen.findByRole("region", { name: /^Endorsement sent / });

@@ -153,7 +153,7 @@ export function ReplaceResumeDialog({ open, onOpenChange }) {
                 <h3 id="replace-skills-title" className="font-heading text-card-title font-bold text-heading">
                   Skills
                 </h3>
-                <p className="text-body-sm text-muted-foreground">These are matched to each job's required skills. Remove what is wrong and add what is missing.</p>
+                <p className="text-body-sm text-muted-foreground">Remove what is wrong and add what is missing.</p>
                 <SkillChips
                   skills={skills ?? parsed.skills}
                   onChange={setSkills}

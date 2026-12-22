@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 
 import { api } from "@/lib/apiClient";
 
@@ -12,17 +12,5 @@ export function useExtracted() {
   return useQuery({ queryKey: extractedKey, queryFn: () => api.get("/applicant/extracted") });
 }
 
-/**
- * POST /api/applicant/skills/lookup { skills } → [{ text, skillName, via }] (decision 50 Part B): which chips the skills
- * bank knows, for their labels. Nothing is stored; the save maps again (MAT-06).
- */
-export function useSkillLookup(skills) {
-  return useQuery({
-    queryKey: ["applicant", "skills", "lookup", skills],
-    queryFn: () => api.post("/applicant/skills/lookup", { skills }),
-    enabled: skills.length > 0,
-    placeholderData: keepPreviousData,
-    retry: false,
-    select: (data) => (Array.isArray(data) ? data : []),
-  });
-}
+// Item 88: the chips show the skill names only, so the web no longer asks POST /api/applicant/skills/lookup (the
+// endpoint stays in the API; the save maps the skills to the bank as before, MAT-06).

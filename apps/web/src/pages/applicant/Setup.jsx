@@ -9,6 +9,7 @@ import { FileDropzone } from "@/components/shared/FileDropzone";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { Button } from "@/components/ui/button";
 import { useConfirmProfile, useParseResume, useUploadProfilePhoto } from "@/features/profile/api";
+import { reviewIssues } from "@/features/profile/fields";
 import { initials } from "@/features/profile/initials";
 import { ProfileForm } from "@/features/profile/ProfileForm";
 import { ProfilePhotoPicker } from "@/features/profile/ProfilePhotoPicker";
@@ -30,6 +31,12 @@ export const RESUME_NOT_FOUND = "We could not find the resume you uploaded. Uplo
 // Confirm's 422 when no uploaded resume is waiting (applicant-profile.service.js confirmProfile; the text is pinned by
 // apps/api/tests/profile.confirm.test.js).
 const noResumeDraft = (error) => error instanceof ApiError && error.status === 422 && error.message === "Upload your resume first.";
+
+/** Item 88: an entry of the invalid-fields list takes the applicant there (scrolled to the middle, focused). */
+function focusOn(element) {
+  element?.scrollIntoView?.({ block: "center" });
+  element?.focus({ preventScroll: true });
+}
 
 function Step({ number, label, active }) {
   return (
@@ -55,6 +62,9 @@ function Step({ number, label, active }) {
  * profile is still saved and the applicant is told to add the photo on My Profile.
  * Decision 66: the review step is the place to correct the skills (chips) and the work history (JobsEditor); after
  * Confirm they change only with a new resume (Replace resume has the same review).
+ * Item 88: Confirm also checks the skills and the jobs in the browser (the API's rules, fields.js checkReview), so one
+ * press lists every field to fix at the bottom ("Skill 3", "Work history 2: Start month", then the profile fields),
+ * together with what the API's 400 still says (`sent` = the jobs and skills that went with that confirm).
  */
 export default function Setup() {
   const navigate = useNavigate();
@@ -69,6 +79,8 @@ export default function Setup() {
   const [skills, setSkills] = useState(null); // decision 44: the chips as the applicant corrected them (null = as read)
   const [jobs, setJobs] = useState(null); // decision 66: the jobs as the applicant reviewed them (null = as read)
   const [photo, setPhoto] = useState(null); // the prepared photo (Blob) or null
+  const [sent, setSent] = useState(null); // item 88: { jobs, skills } of the last confirm (its 400 names them)
+  const jobsEditor = useRef(null);
   const profile = parsed?.profile ?? null; // filled from the resume only (decision 42 owner change 2: no sign-up pre-fill)
   const reviewing = Boolean(parsed) && (checked || !parsed.capture); // an older API answer has no capture: straight to review
 
@@ -108,6 +120,7 @@ export default function Setup() {
     setSkills(null);
     setJobs(null);
     setPhoto(null);
+    setSent(null);
     setRestoredValues(null);
     setNotice("");
     profileValues.current = null;
@@ -133,6 +146,7 @@ export default function Setup() {
     const reviewedSkills = skills ?? parsed?.skills;
     const reviewedJobs = jobs ?? parsed?.jobs;
     const body = { ...values, ...(reviewedSkills ? { skills: reviewedSkills } : {}), ...(reviewedJobs ? { jobs: reviewedJobs } : {}) };
+    setSent({ jobs: reviewedJobs, skills: reviewedSkills });
     confirm.mutate(body, {
       onError: (error) => {
         // Item 72: the uploaded resume is no longer waiting (e.g. a restored draft after it was used or removed).
@@ -155,6 +169,25 @@ export default function Setup() {
         navigate("/applicant", { replace: true });
       },
     });
+  }
+
+  // item 88: the skills and work history entries of the invalid-fields list (the browser's check + the last 400)
+  const serverIssues = confirm.error?.status === 400 ? confirm.error.details : undefined;
+  const extraIssues = reviewing
+    ? reviewIssues({ details: serverIssues, sent, jobs: jobs ?? parsed.jobs, skills: skills ?? parsed.skills }).map((issue) => ({
+        ...issue,
+        onSelect: () => goTo(issue),
+      }))
+    : [];
+
+  function goTo(issue) {
+    if (issue.kind === "job") return jobsEditor.current?.edit(issue.index, issue.field);
+    if (issue.kind === "skill") {
+      // SkillChips' list (SkillGrid: a plain <ul aria-label="Skills">, no role attribute), one li per chip in order
+      const chip = document.querySelectorAll('[aria-labelledby="setup-skills-title"] ul[aria-label="Skills"] > li')[issue.index];
+      return focusOn(chip?.querySelector("button") ?? document.getElementById("setup-skills-title"));
+    }
+    focusOn(document.getElementById(issue.kind === "jobs" ? "setup-jobs-title" : "setup-skills-title"));
   }
 
   return (
@@ -206,10 +239,10 @@ export default function Setup() {
             {parsed.skills && (
               // decision 44 (p2): the skills VERA read, as chips the applicant corrects before confirming
               <section aria-labelledby="setup-skills-title" className="mb-6 flex flex-col gap-3">
-                <h2 id="setup-skills-title" className="font-heading text-card-title font-bold text-heading">
+                <h2 id="setup-skills-title" tabIndex={-1} className="font-heading text-card-title font-bold text-heading outline-none">
                   Skills
                 </h2>
-                <p className="text-body-sm text-muted-foreground">These are matched to each job's required skills. Remove what is wrong and add what is missing.</p>
+                <p className="text-body-sm text-muted-foreground">Remove what is wrong and add what is missing.</p>
                 <SkillChips
                   skills={skills ?? parsed.skills}
                   onChange={setSkills}
@@ -221,15 +254,14 @@ export default function Setup() {
             {parsed.jobs && (
               // decision 66: the jobs VERA read, reviewed here; after Confirm they change only with a new resume
               <section aria-labelledby="setup-jobs-title" className="mb-6 flex flex-col gap-3">
-                <h2 id="setup-jobs-title" className="font-heading text-card-title font-bold text-heading">
+                <h2 id="setup-jobs-title" tabIndex={-1} className="font-heading text-card-title font-bold text-heading outline-none">
                   Work history
                 </h2>
                 <p className="text-body-sm text-muted-foreground">
-                  These are matched to each job's experience requirement. Fix what we read wrong, add a missing job or remove one.
-                  After you confirm, your jobs change only when you upload a new resume; the reason for leaving can be added now or
-                  later on My Profile.
+                  Fix what we read wrong, add a missing job or remove one. After you confirm, your jobs change only when you upload
+                  a new resume; the reason for leaving can be added now or later on My Profile.
                 </p>
-                <JobsEditor jobs={jobs ?? parsed.jobs} onChange={setJobs} disabled={confirm.isPending} />
+                <JobsEditor ref={jobsEditor} jobs={jobs ?? parsed.jobs} onChange={setJobs} disabled={confirm.isPending} />
               </section>
             )}
             <ProfileForm
@@ -240,6 +272,8 @@ export default function Setup() {
               onSubmit={handleConfirm}
               submitting={confirm.isPending || uploadPhoto.isPending}
               serverError={confirm.error?.message}
+              serverIssues={serverIssues}
+              extraIssues={extraIssues}
               secondaryAction={
                 <Button type="button" variant="secondary" onClick={startOver} disabled={confirm.isPending}>
                   Upload a different resume

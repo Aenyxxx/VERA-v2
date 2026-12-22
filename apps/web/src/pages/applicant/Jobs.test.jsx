@@ -539,8 +539,8 @@ describe("decision 47: job filters (p5)", () => {
   });
 });
 
-// Item 79: "Recommended for you" first (the API's order and meta.recommended), a count line on a recommended card, the
-// no-skills line, and on the job page a check on each skill the applicant has (same text, same order).
+// Item 79: "Recommended for you" first (the API's order and meta.recommended), the no-skills line, and on the job page a
+// check on each skill the applicant has (same text, same order). Item 88: no card has a "Matches N of M" line any more.
 describe("item 79: recommended for you", () => {
   const REC = { ...CARD, vacancyId: "r1", jobTitle: "Cashier", matchedSkillCount: 2, requiredSkillCount: 3, companyName: "Kabayan Mart" };
   const REC_ONE = { ...CARD, vacancyId: "r2", jobTitle: "Bagger", matchedSkillCount: 1, requiredSkillCount: 1 };
@@ -569,16 +569,17 @@ describe("item 79: recommended for you", () => {
     expect(screen.queryByText(NO_SKILLS)).not.toBeInTheDocument();
   });
 
-  it("a recommended card says 'Matches N of M required skills' (1 → 'skill'); other cards say nothing; no percentage, score or company", async () => {
+  it("item 88: no card says 'Matches N of M required skills', recommended or not; the groups keep their jobs and order; no percentage, score or company", async () => {
     serveList([REC, REC_ONE, OTHER, PRE_BANK], { recommended: 2, hasSkills: true });
     renderAt("/applicant/jobs");
     const card = (title) => screen.getByRole("heading", { name: title }).closest("article");
     await screen.findByRole("heading", { name: "Cashier" });
-    expect(card("Cashier")).toHaveTextContent("Matches 2 of 3 required skills");
-    expect(card("Bagger")).toHaveTextContent("Matches 1 of 1 required skill");
-    expect(card("Bagger")).not.toHaveTextContent("required skills");
-    expect(card("Store Crew")).not.toHaveTextContent(/Matches/);
-    expect(card("Utility")).not.toHaveTextContent(/Matches/);
+    for (const title of ["Cashier", "Bagger", "Store Crew", "Utility"]) {
+      expect(card(title)).not.toHaveTextContent(/Matches|required skill/);
+    }
+    expect(screen.queryByText(/Matches \d+ of \d+/)).not.toBeInTheDocument();
+    expect(titles(screen.getByRole("region", { name: "Recommended for you" }))).toEqual(["Cashier", "Bagger"]);
+    expect(titles(screen.getByRole("region", { name: "Other jobs" }))).toEqual(["Store Crew", "Utility"]);
     for (const name of ["Recommended for you", "Other jobs"]) {
       expect(screen.getByRole("region", { name }).textContent).not.toMatch(/%|score|percent/i);
     }

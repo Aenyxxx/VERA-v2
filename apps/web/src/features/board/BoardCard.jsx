@@ -99,21 +99,21 @@ function DetailsButton({ card, onDetails, className }) {
  * `pending`: its move waits for HR's confirmation (item 85; the card is drawn in the target column meanwhile).
  * Decision 74: every card has the account menu. Item 85: a card with an endorsement item has Details; the handle
  * carries `data-board-focus` (focus comes back to it after a cancelled move).
+ * Item 89: while it is dragged the card stays in its column, dimmed; what moves is its CardPreview in the board's
+ * DragOverlay (drawn above the page, so a scrolling column never clips it).
  */
 export function DraggableCard({ card, jobTitle, item, pending, onMoveTo, onAccount, onEarly, onDetails }) {
   const movable = !lockedReason(card);
-  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, isDragging } = useDraggable({
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, isDragging } = useDraggable({
     id: card.applicationId,
     data: { card },
     disabled: !movable,
   });
-  const style = transform ? { transform: `translate3d(${transform.x}px, ${transform.y}px, 0)` } : undefined;
   return (
     <li
       ref={setNodeRef}
-      style={style}
       data-board-card={card.applicationId}
-      className={cn(cardClass, isDragging && "relative z-20 shadow-raised ring-2 ring-primary", pending && "opacity-70 ring-2 ring-primary/60")}
+      className={cn(cardClass, isDragging && "opacity-50", pending && "opacity-70 ring-2 ring-primary/60")}
     >
       <CardBody card={card} jobTitle={jobTitle} item={item} />
       <div className="flex shrink-0 flex-col items-center gap-1">
@@ -140,6 +140,18 @@ export function DraggableCard({ card, jobTitle, item, pending, onMoveTo, onAccou
       </div>
       {pending && <span className="sr-only">Waiting for your confirmation</span>}
     </li>
+  );
+}
+
+/**
+ * Item 89: the dragged card as the DragOverlay draws it: the card's body in its frame, lifted. A picture only (hidden
+ * from screen readers; dnd-kit's live region says what is moving), with the data attribute the board's tests use.
+ */
+export function CardPreview({ card, jobTitle, item }) {
+  return (
+    <div aria-hidden="true" data-board-overlay={card.applicationId} className={cn(cardClass, "cursor-grabbing shadow-raised ring-2 ring-primary")}>
+      <CardBody card={card} jobTitle={jobTitle} item={item} />
+    </div>
   );
 }
 

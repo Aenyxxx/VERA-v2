@@ -107,6 +107,21 @@ export function fromReviewForm(values) {
 /** "Cashier at Kabayan Mart" (or the title alone). */
 export const jobName = (job) => [job.jobTitle, job.employer].map((s) => String(s ?? "").trim()).filter(Boolean).join(" at ");
 
+/**
+ * Item 88: each job card's name ("Barista · Kape Co.") and the words after "Edit" / "Remove". A job without a title or
+ * employer is "Work history 2" ("Edit work history 2", as in the invalid-fields list); two jobs with the same name get
+ * their number too ("Cashier · Kabayan Mart (work history 3)"), so every button has its own name.
+ */
+export function entryNames(jobs = []) {
+  const names = jobs.map((job) => [job.jobTitle, job.employer].filter(Boolean).join(" · "));
+  return names.map((name, index) => {
+    const number = `work history ${index + 1}`;
+    if (!name) return { label: `Work history ${index + 1}`, action: number };
+    const text = names.filter((other) => other === name).length > 1 ? `${name} (${number})` : name;
+    return { label: text, action: text };
+  });
+}
+
 // The same job on both sides of a replace: the same title, employer and start month, trimmed, any case (the API's
 // carryReasons uses this match to keep the reason for leaving).
 const jobKey = (job) => [job.jobTitle, job.employer, job.startMonth].map((v) => String(v ?? "").trim().toLowerCase()).join("|");

@@ -15,7 +15,7 @@ import { Textarea } from "@/components/ui/textarea";
 
 import { useEmployment, useSaveEmployment } from "./api";
 import { JobCard } from "./JobCard";
-import { employmentSchema, gapKey, summaryJobs, toFormJobs, toPayload } from "./schemas";
+import { employmentSchema, entryNames, gapKey, summaryJobs, toFormJobs, toPayload } from "./schemas";
 
 const notesOf = (gapNotes = []) => Object.fromEntries(gapNotes.map((n) => [`${n.gapStart}|${n.gapEnd}`, n.note]));
 
@@ -47,6 +47,9 @@ function EmploymentForm({ saved }) {
   const { fields } = useFieldArray({ control, name: "jobs", keyName: "key" });
   const jobs = useWatch({ control, name: "jobs" });
   const summary = useMemo(() => employmentSummary(summaryJobs(jobs), manilaYearMonth()), [jobs]);
+  // item 88: each card's name and Edit button name, from the same array the cards are mapped from (the title and
+  // employer are read-only here, so they are the saved ones)
+  const names = entryNames(fields);
   const notesChanged = JSON.stringify(notes) !== JSON.stringify(notesOf(saved.gapNotes));
   const changed = isDirty || notesChanged;
 
@@ -100,6 +103,7 @@ function EmploymentForm({ saved }) {
             <JobCard
               key={item.key}
               index={index}
+              entry={names[index]}
               control={control}
               register={register}
               errors={errors.jobs?.[index]}
@@ -179,8 +183,8 @@ function EmploymentForm({ saved }) {
 }
 
 /**
- * Employment history on My Profile (decision 45, p4): one card per job (Current job / Previous job, "From your resume",
- * Edit), the reason for leaving (A11) + "Tell us more", the summary (Total experience = merged months, overlaps once;
+ * Employment history on My Profile (decision 45, p4): one card per job ("From your resume", Edit; item 88: no Current
+ * job / Previous job title), the reason for leaving (A11) + "Tell us more", the summary (Total experience = merged months, overlaps once;
  * Jobs listed), a "Gap in your history" card for 2+ months between jobs with an optional note, and "Why we ask". Save
  * asks for the declaration (49) and saves the whole list at once. Decision 66: no Add / Remove and no job fields (a job
  * changes only with a new resume); the API refuses a content change (409, its message is shown).

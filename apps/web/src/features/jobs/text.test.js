@@ -2,7 +2,7 @@
 // three or more → the first two and "and N more".
 import { describe, expect, it } from "vitest";
 
-import { hasSkillLine, skillMatchLine, vacancyCountLine } from "./text";
+import { hasSkillLine, vacancyCountLine } from "./text";
 
 const PLACES = ["Baliuag", "Marilao", "Malolos", "Pulilan"];
 
@@ -34,20 +34,8 @@ describe("vacancyCountLine", () => {
   });
 });
 
-// Item 79: the recommended card's line (a count only) and the job page's "you have this skill" check.
-describe("skillMatchLine", () => {
-  it.each([
-    [1, 1, "Matches 1 of 1 required skill"],
-    [1, 3, "Matches 1 of 3 required skills"],
-    [2, 3, "Matches 2 of 3 required skills"],
-    [5, 5, "Matches 5 of 5 required skills"],
-  ])("%i of %i → %s", (matched, required, line) => {
-    const text = skillMatchLine(matched, required);
-    expect(text).toBe(line);
-    expect(text).not.toMatch(/%|score/i);
-  });
-});
-
+// Item 79: the job page's "you have this skill" check. (Item 88 removed the recommended card's "Matches N of M" line and
+// its skillMatchLine; Jobs.test checks that no card shows it.)
 describe("hasSkillLine", () => {
   it("matches a line to a skill name ignoring case and outer spaces; anything else is not a match", () => {
     expect(hasSkillLine("Cash handling", ["Cash handling"])).toBe(true);

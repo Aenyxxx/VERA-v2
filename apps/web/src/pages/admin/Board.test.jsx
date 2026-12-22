@@ -12,6 +12,9 @@
 // moves their existing dialog with the same sentence (their errors stay in the dialog). Item 81's 6 s Undo is gone.
 // The List's features live on the board: the Printable pages menu, each card's Details (rank, type, batch, final
 // interview, instructions, remarks, Schedule final interview / Change time), the existing dialogs' texts and toasts.
+// Item 89: the board fits the window (measured, again on resize and page changes) and each column scrolls its own
+// cards; the dragged card is drawn in an overlay; only the column row auto-scrolls; after a move only the moved card's
+// column scrolls to show it; phones keep the page flow.
 import { BOARD_COLUMNS, boardColumnOf } from "@vera/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -24,6 +27,19 @@ vi.mock("@/lib/apiClient", async (importOriginal) => ({
   api: { get: vi.fn(), list: vi.fn(), post: vi.fn(), patch: vi.fn(), download: vi.fn() },
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn(() => "toast-id"), dismiss: vi.fn() } }));
+// Item 89: dnd-kit as it is; the board's DndContext props are kept so a test can read its autoScroll rule.
+const dnd = vi.hoisted(() => ({ props: null }));
+vi.mock("@dnd-kit/core", async (importOriginal) => {
+  const actual = await importOriginal();
+  const { createElement } = await import("react");
+  return {
+    ...actual,
+    DndContext: (props) => {
+      dnd.props = props;
+      return createElement(actual.DndContext, props);
+    },
+  };
+});
 
 const { api, ApiError } = await import("@/lib/apiClient");
 const { toast } = await import("sonner");
@@ -841,11 +857,16 @@ describe("item 85: the card's Details (rank, batch, final interview, Change time
 // ---------------------------------------------------------------- keyboard dragging (dnd-kit)
 
 const ORDER = BOARD_COLUMNS.map((c) => c.id);
-/** jsdom has no layout: columns side by side (300px apart), cards stacked in them, Closed zones stacked. */
+/**
+ * jsdom has no layout: columns side by side (300px apart), cards stacked in them, Closed zones stacked. Item 89: the
+ * drag overlay starts where the dragged card is (its rect).
+ */
 function stubLayout() {
   Element.prototype.scrollIntoView = vi.fn();
   const rect = (left, top, width, height) => ({ x: left, y: top, left, top, width, height, right: left + width, bottom: top + height, toJSON() {} });
   return vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function stub() {
+    const overlay = this.dataset?.boardOverlay ?? this.firstElementChild?.dataset?.boardOverlay; // dnd-kit measures its own wrapper
+    if (overlay) return document.querySelector(`[data-board-card="${overlay}"]`).getBoundingClientRect();
     const target = this.dataset?.boardTarget;
     if (target) {
       const [id, zone] = target.split(":");
@@ -1219,5 +1240,228 @@ describe("decision 74: the card's account fields and menu (moved from Applicant 
       expect(api.patch).toHaveBeenCalledWith("/admin/applicants/p-ana/account", { accountStatus: "inactive", reason: "Asked to be removed." });
       expect(screen.queryByRole("dialog", { name: "Move Ana Reyes to…" })).not.toBeInTheDocument(); // the card's own sheet stayed shut
     });
+  });
+});
+
+// ---------------------------------------------------------------- item 89: the board scrolls in its own window
+
+describe("item 89: the board fits the window; each column scrolls its own cards", () => {
+  const boxOf = (label) => within(column(label)).getByRole("group", { name: `${label} cards` });
+  const allBoxes = () => [...document.querySelectorAll('[data-slot="board-scroll"]')];
+  const row = () => document.querySelector("[data-board-row]");
+  const rectAt = (top, height) => ({ x: 0, y: top, left: 0, top, width: 260, height, right: 260, bottom: top + height, toJSON() {} });
+  let observers;
+  class FakeResizeObserver {
+    constructor(callback) {
+      this.callback = callback;
+      this.targets = [];
+      this.disconnect = vi.fn();
+      observers.push(this);
+    }
+    observe(target) {
+      this.targets.push(target);
+    }
+    unobserve() {}
+  }
+  beforeEach(() => {
+    observers = [];
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    delete Element.prototype.scrollIntoView;
+  });
+
+  it("the board is as tall as the window below its top, less the row's scrollbar (at least 384px); again on a resize and when an ancestor changes size; cleaned up on unmount", async () => {
+    vi.stubGlobal("innerHeight", 1000);
+    let top = 300;
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function stub() {
+      return rectAt(this.dataset?.boardRow !== undefined ? top : 0, 0);
+    });
+    const added = vi.spyOn(window, "addEventListener");
+    const removed = vi.spyOn(window, "removeEventListener");
+    const { unmount } = renderBoard();
+    await screen.findByText("Ana Reyes");
+    expect(row().style.getPropertyValue("--board-h")).toBe("664px"); // 1000 − 300 − 36, no scrollbar (jsdom: 0)
+
+    // a classic (Windows) horizontal scrollbar under the columns: offsetHeight − clientHeight = 15px, taken off too
+    Object.defineProperty(row(), "offsetHeight", { configurable: true, value: 715 });
+    Object.defineProperty(row(), "clientHeight", { configurable: true, value: 700 });
+    fireEvent(window, new Event("resize"));
+    expect(row().style.getPropertyValue("--board-h")).toBe("649px"); // 1000 − 300 − 36 − 15
+
+    vi.stubGlobal("innerHeight", 600);
+    fireEvent(window, new Event("resize"));
+    expect(row().style.getPropertyValue("--board-h")).toBe("384px"); // 600 − 300 − 36 − 15 = 249 → the minimum
+
+    // the row's parent and every element above it up to <body> are observed (not <html>), with one observer
+    const chain = [];
+    for (let element = row().parentElement; element; element = element.parentElement) {
+      chain.push(element);
+      if (element === document.body) break;
+    }
+    const page = observers.find((observer) => observer.targets.includes(row().parentElement));
+    expect(page).toBeDefined();
+    expect(page.targets).toEqual(chain);
+    expect(page.targets).not.toContain(document.documentElement);
+    // a notice above goes: only the row's parent resizes (the body held at window height does not) → measured again
+    vi.stubGlobal("innerHeight", 1000);
+    top = 420;
+    act(() => page.callback([{ target: row().parentElement }]));
+    expect(row().style.getPropertyValue("--board-h")).toBe("529px"); // 1000 − 420 − 36 − 15
+
+    const resizeHandlers = added.mock.calls.filter(([type]) => type === "resize").map(([, handler]) => handler);
+    expect(resizeHandlers.length).toBeGreaterThan(0);
+    unmount();
+    expect(page.disconnect).toHaveBeenCalled();
+    for (const handler of resizeHandlers) expect(removed).toHaveBeenCalledWith("resize", handler);
+  });
+
+  it("each column: header and count above its own scroll box (the cards inside), at most the board's height; item 86's pattern; every card prints", async () => {
+    renderBoard();
+    await screen.findByText("Ana Reyes");
+    const training = column("For training");
+    expect(training).toHaveClass("flex", "flex-col", "max-h-(--board-h)", "print:max-h-none");
+    expect(row()).toHaveClass("overflow-x-auto", "print:flex-wrap", "print:overflow-visible"); // sideways scrolling stays
+    const box = boxOf("For training");
+    expect(box).toHaveAttribute("data-slot", "board-scroll");
+    expect(box).toContainElement(within(training).getByText("Hana Uy"));
+    expect(box).not.toContainElement(training.querySelector("header")); // the stage name and its count stay visible
+    expect(training.querySelector("header")).toHaveTextContent("For training1");
+    expect(box).toHaveClass("overflow-y-auto", "overflow-x-hidden", "min-h-0", "print:max-h-none", "print:overflow-visible", "print:mask-none");
+    expect(box).toHaveClass("relative"); // the cards' sr-only text is clipped by the box
+    expect(box.className.split(" ").filter((c) => /^h-|^max-h-\[|overscroll/.test(c))).toEqual([]); // natural height, no scroll trap
+    expect(box.style.height).toBe("");
+    expect(box).not.toHaveAttribute("tabindex"); // short: not in the Tab order
+    for (const [key, value] of Object.entries({ scrollHeight: 900, clientHeight: 400, scrollTop: 0 })) {
+      Object.defineProperty(box, key, { configurable: true, value });
+    }
+    fireEvent.scroll(box);
+    expect(box).toHaveAttribute("tabindex", "0"); // overflowing: Tab can reach it
+    expect(within(boxOf("For requirements")).getByText("No applicants")).toBeInTheDocument(); // an empty column has its box too
+    expect(within(column("Closed")).queryByRole("group")).not.toBeInTheDocument(); // collapsed: nothing to scroll
+  });
+
+  it("phones keep one stage at a time in the page flow: no board row, no scroll box (no nested scrolling)", async () => {
+    window.matchMedia = vi.fn((query) => ({ matches: true, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    renderBoard();
+    await screen.findByRole("group", { name: "Stages" });
+    expect(row()).toBeNull();
+    expect(allBoxes()).toEqual([]);
+    expect(screen.getByRole("list", { name: "Endorsed / Final interview" }).closest("[data-slot]")).toBeNull();
+  });
+
+  it("dragging: the card is drawn in an overlay outside every column; drops on a scrolled long column and on an empty column open their confirm", async () => {
+    const extra = Array.from({ length: 12 }, (_, i) => card(`a-x${i}`, `Xen Lee ${i + 1}`, "for_training", { itemId: `item-x${i}`, finalScore: 70 }));
+    board = boardOf([...ALL, ...extra]);
+    const layout = stubLayout();
+    const user = userEvent.setup();
+    renderBoard();
+    await screen.findByText("Ana Reyes");
+    const box = boxOf("For training");
+    Object.defineProperty(box, "scrollTop", { configurable: true, writable: true, value: 600 }); // scrolled down the long column
+    fireEvent.scroll(box);
+
+    screen.getByRole("button", { name: "Drag Ana Reyes" }).focus();
+    await user.keyboard("[Space]");
+    const overlay = await waitFor(() => {
+      const element = document.querySelector('[data-board-overlay="a-ana"]');
+      expect(element).not.toBeNull();
+      return element;
+    });
+    expect(overlay).toHaveAttribute("aria-hidden", "true");
+    expect(overlay.closest("[data-board-target]")).toBeNull(); // no column can clip it
+    expect(overlay.closest('[data-slot="board-scroll"]')).toBeNull();
+    expect(document.querySelector('[data-board-card="a-ana"]')).toHaveClass("opacity-50"); // stays in its column, dimmed
+    await user.keyboard("[ArrowRight]");
+    await user.keyboard("[Space]");
+    await screen.findByRole("dialog", { name: confirmName("Ana Reyes", "Endorsed / Final interview", "For training") });
+    expect(document.querySelector("[data-board-overlay]")).toBeNull(); // gone with the drop
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    // an empty column (For requirements) takes a drop too
+    await waitFor(() => expect(screen.getByRole("button", { name: "Drag Ana Reyes" })).toHaveFocus());
+    screen.getByRole("button", { name: "Drag Hana Uy" }).focus();
+    await user.keyboard("[Space]");
+    await user.keyboard("[ArrowRight]");
+    await user.keyboard("[Space]");
+    expect(await screen.findByRole("dialog", { name: confirmName("Hana Uy", "For training", "For requirements") })).toBeInTheDocument();
+    expect(api.post).not.toHaveBeenCalled();
+    layout.mockRestore();
+  });
+
+  it("a card's menu, its Details and Move to are drawn outside the scrolling columns", async () => {
+    const user = userEvent.setup();
+    renderBoard();
+    await screen.findByText("Hana Uy");
+    await user.click(screen.getByRole("button", { name: "Account actions for Hana Uy" }));
+    const menu = await screen.findByRole("menu");
+    for (const box of allBoxes()) expect(box).not.toContainElement(menu);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
+
+    await user.click(screen.getByRole("button", { name: "Endorsement details for Hana Uy" }));
+    const details = await screen.findByRole("dialog", { name: "Endorsement details: Hana Uy" });
+    for (const box of allBoxes()) expect(box).not.toContainElement(details);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    await user.click(screen.getByRole("button", { name: "Move Hana Uy to…" }));
+    const sheet = await screen.findByRole("dialog", { name: "Move Hana Uy to…" });
+    for (const box of allBoxes()) expect(box).not.toContainElement(sheet);
+  });
+
+  it("after a confirmed move only the moved card's column scrolls, to show it; the page and the other columns stay; a plain refetch scrolls nothing", async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function stub() {
+      if (this.dataset?.slot === "board-scroll") return rectAt(100, 300); // every box shows 100–400
+      if (this.dataset?.boardCard === "a-ana") return rectAt(600, 100); // the moved card sits below its box's view
+      return rectAt(150, 50);
+    });
+    api.post.mockImplementation(async () => {
+      board = boardOf(ALL.map((c) => (c === ANA ? { ...ANA, status: "for_training" } : c))); // the server moved it
+      return { itemId: "item-ana", status: "for_training" };
+    });
+    const user = userEvent.setup();
+    renderBoard();
+    await screen.findByText("Ana Reyes");
+    const labels = ["Endorsed / Final interview", "For training", "For requirements", "For orientation", "Deployed"];
+    const boxes = Object.fromEntries(labels.map((label) => [label, boxOf(label)]));
+    labels.forEach((label, i) => Object.defineProperty(boxes[label], "scrollTop", { configurable: true, writable: true, value: 10 * (i + 1) }));
+
+    await moveVia(user, "Ana Reyes", "For training · Proceed");
+    const dialog = await onlyDialog(confirmName("Ana Reyes", "Endorsed / Final interview", "For training"));
+    await user.click(within(dialog).getByRole("button", { name: "Move" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Drag Ana Reyes" })).toHaveFocus());
+    expect(within(column("For training")).getByText("Ana Reyes")).toBeInTheDocument();
+    for (const label of labels) expect(boxOf(label)).toBe(boxes[label]); // no box was remounted
+    expect(boxes["For training"].scrollTop).toBe(20 + 300); // 700 (card bottom) − 400 (box bottom)
+    expect(labels.filter((l) => l !== "For training").map((l) => boxes[l].scrollTop)).toEqual([10, 30, 40, 50]);
+    expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
+    expect(scrollTo).not.toHaveBeenCalled();
+
+    // a plain refetch (closing Details refetches the board) scrolls nothing
+    const before = boardCalls().length;
+    await user.click(screen.getByRole("button", { name: "Endorsement details for Hana Uy" }));
+    await screen.findByRole("dialog", { name: "Endorsement details: Hana Uy" });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(boardCalls().length).toBeGreaterThan(before));
+    expect(labels.map((l) => boxes[l].scrollTop)).toEqual([10, 320, 30, 40, 50]);
+    expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
+  });
+
+  it("only the column row may auto-scroll during a drag: the page and every column box are refused", async () => {
+    renderBoard();
+    await screen.findByText("Ana Reyes");
+    const { canScroll } = dnd.props.autoScroll;
+    expect(canScroll(row())).toBe(true);
+    for (const element of [document.scrollingElement, document.documentElement, document.body]) expect(canScroll(element)).toBe(false);
+    expect(allBoxes()).toHaveLength(5); // the five open columns (Closed is collapsed)
+    for (const box of allBoxes()) expect(canScroll(box)).toBe(false);
+    expect(canScroll(column("For training"))).toBe(false);
   });
 });

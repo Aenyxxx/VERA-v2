@@ -3,6 +3,7 @@ import { useDroppable } from "@dnd-kit/core";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useState } from "react";
 
+import { ScrollBox } from "@/components/shared/ScrollBox";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -49,6 +50,10 @@ function ClosedZone({ action, over, disabled }) {
  * Item 85: while a card is dragged, `allowed` = its allowed targets (moves.js allowedTargets) and `fromColumn` = its
  * column: every other column or zone that is not allowed is marked aria-disabled and dimmed. It stays a drop target,
  * so a drop there (or a keyboard arrow onto it) still shows the reason. `items` = the endorsement rows by item id.
+ * Item 89: the column is at most the board's height (`--board-h`, set by BoardView) and its cards scroll inside a
+ * ScrollBox (item 86: natural height when short, Tab only while it overflows, no scroll trap, every card on paper);
+ * the header with the count, the drop note and the Closed zones stay above the box. The drop target is the whole
+ * column (this section: header, cards and the empty space below), whatever the box's scroll position.
  */
 export function BoardColumn({ column, cards, jobTitle, items, pendingId, onMoveTo, onAccount, onEarly, onDetails, over, overTarget, closingActions, allowed, fromColumn }) {
   const closed = column.id === C.CLOSED;
@@ -67,12 +72,12 @@ export function BoardColumn({ column, cards, jobTitle, items, pendingId, onMoveT
       aria-disabled={disabled || undefined}
       data-board-target={column.id}
       className={cn(
-        "flex w-72 shrink-0 flex-col gap-3 rounded-xl bg-surface-subtle p-3",
+        "flex max-h-(--board-h) w-72 shrink-0 flex-col gap-3 rounded-xl bg-surface-subtle p-3 print:max-h-none",
         !zones && overTarget === column.id && ringFor(over),
         disabled && "opacity-50",
       )}
     >
-      <header className="flex items-center justify-between gap-2 border-b-2 border-primary/60 pb-2">
+      <header className="flex shrink-0 items-center justify-between gap-2 border-b-2 border-primary/60 pb-2">
         <h2 className="font-heading text-body font-bold text-heading">{column.label}</h2>
         <div className="flex items-center gap-1">
           <span className="rounded-full bg-card px-2 py-0.5 text-label-sm font-semibold tabular">{cards.length}</span>
@@ -86,7 +91,7 @@ export function BoardColumn({ column, cards, jobTitle, items, pendingId, onMoveT
       </header>
       {!zones && overTarget === column.id && <OverNote over={over} />}
       {zones && (
-        <ul className="flex flex-col gap-2" aria-label="Close the application">
+        <ul className="flex shrink-0 flex-col gap-2" aria-label="Close the application">
           {closingActions.map((action) => (
             <ClosedZone
               key={action.id}
@@ -97,24 +102,29 @@ export function BoardColumn({ column, cards, jobTitle, items, pendingId, onMoveT
           ))}
         </ul>
       )}
-      {showCards && cards.length > 0 && (
-        <ul className="flex flex-col gap-2">
-          {cards.map((card) => (
-            <DraggableCard
-              key={card.applicationId}
-              card={card}
-              jobTitle={jobTitle}
-              item={items?.get(card.itemId) ?? null}
-              pending={pendingId === card.applicationId}
-              onMoveTo={onMoveTo}
-              onAccount={onAccount}
-              onEarly={onEarly}
-              onDetails={onDetails}
-            />
-          ))}
-        </ul>
+      {showCards && (
+        <ScrollBox label={`${column.label} cards`} slot="board-scroll" className="min-h-0" frameClassName="flex min-h-0 flex-col">
+          {cards.length > 0 ? (
+            <ul className="flex flex-col gap-2">
+              {cards.map((card) => (
+                <DraggableCard
+                  key={card.applicationId}
+                  card={card}
+                  jobTitle={jobTitle}
+                  item={items?.get(card.itemId) ?? null}
+                  pending={pendingId === card.applicationId}
+                  onMoveTo={onMoveTo}
+                  onAccount={onAccount}
+                  onEarly={onEarly}
+                  onDetails={onDetails}
+                />
+              ))}
+            </ul>
+          ) : (
+            <p className="px-1 text-body-sm text-muted-foreground">No applicants</p>
+          )}
+        </ScrollBox>
       )}
-      {showCards && cards.length === 0 && <p className="px-1 text-body-sm text-muted-foreground">No applicants</p>}
     </section>
   );
 }
