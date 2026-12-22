@@ -4,6 +4,7 @@ import { DOCUMENT_TYPE_LABELS, MULTI_DOCUMENT_TYPES, NOTIFICATION_TYPE as N } fr
 
 import { withTransaction } from "../../db/tx.js";
 import { notifyStaff } from "../../domain/notify.js";
+import { commitUnknown } from "../../lib/connectionErrors.js";
 import { notFound, validationError } from "../../lib/errors.js";
 import { logger } from "../../lib/logger.js";
 import { removeFiles, signedUrl, uploadFile } from "../../lib/storage.js";
@@ -14,6 +15,7 @@ import {
   findApplicantId,
   findApplicantName,
   findCurrentDocument,
+  findDocumentByPath,
   fulfilPendingRequests,
   insertDocument,
   listCurrentDocuments,
@@ -40,6 +42,7 @@ export async function listDocuments(userId) {
  * The file is stored before the transaction and removed again if the transaction fails.
  * Oct 19 change 7: the replaced row is deleted in the same transaction when nothing needs it (deleteUnusedDocuments),
  * and its file is removed after the commit; a failed file removal is only logged (ids), never rolled back.
+ * Item 87: a lost COMMIT answer is settled by a read (saved → the normal answer; else the new file is kept, 503).
  */
 export async function uploadDocument({ userId, file, documentType, label, replacesDocumentId }) {
   const applicantId = await requireApplicantId(userId);
@@ -96,8 +99,19 @@ export async function uploadDocument({ userId, file, documentType, label, replac
       return { document, deleted };
     });
   } catch (error) {
-    await removeFiles(BUCKET, [filePath]).catch(() => {});
-    throw error;
+    if (!commitUnknown(error)) {
+      await removeFiles(BUCKET, [filePath]).catch(() => {});
+      throw error;
+    }
+    // Item 87: the COMMIT answer was lost. Never remove the new file: read whether a document row points at it.
+    const saved = await findDocumentByPath(applicantId, filePath).catch(() => null);
+    if (!saved) {
+      logger.warn({ applicantId }, "document save unknown: new file kept");
+      throw error; // 503 "check if it was saved"
+    }
+    // Saved. Which replaced rows the lost transaction deleted is not known any more: their files stay (unreferenced).
+    logger.warn({ applicantId, documentId: saved.documentId }, "document saved after a lost answer; replaced files kept");
+    result = { document: saved, deleted: [] };
   }
 
   if (result.deleted.length > 0) {

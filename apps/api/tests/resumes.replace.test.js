@@ -12,7 +12,7 @@ vi.mock("../src/lib/supabaseAdmin.js", () => ({ supabaseAdmin: { auth: { getUser
 vi.mock("../src/lib/svcClient.js", () => ({ matchResume: vi.fn(), extractResume: vi.fn() }));
 vi.mock("../src/lib/storage.js", () => ({
   uploadFile: vi.fn(async () => {}),
-  moveFile: vi.fn(async () => {}),
+  copyFile: vi.fn(async () => {}), // item 87: the draft file is copied (was moveFile)
   removeFiles: vi.fn(async () => {}),
   signedUrl: vi.fn(async () => "https://signed"),
 }));
@@ -22,6 +22,8 @@ const { withTransaction } = await import("../src/db/tx.js");
 const { supabaseAdmin } = await import("../src/lib/supabaseAdmin.js");
 const storage = await import("../src/lib/storage.js");
 const { matchResume } = await import("../src/lib/svcClient.js");
+const { connectionProblem, svcUnavailable } = await import("../src/lib/errors.js");
+const { logger } = await import("../src/lib/logger.js");
 const { app } = await import("../src/app.js");
 
 const APPLICANT_ID = "22222222-2222-4222-8222-222222222222";
@@ -58,6 +60,9 @@ const replace = (body) => {
   return body === undefined ? req : req.send(body);
 };
 const txIndex = (start) => txCalls.findIndex((c) => c.sql.startsWith(start));
+// item 87: this attempt's copy of the draft file, <applicantId>/<new uuid>.pdf
+const COPY_PATH = new RegExp(`^${APPLICANT_ID}/[0-9a-f-]{36}\\.pdf$`);
+const copiedPath = () => storage.copyFile.mock.calls.at(-1)?.[2];
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -110,8 +115,11 @@ describe("POST /api/applicant/resume/replace", () => {
       verificationStatus: "pending",
       verificationRemarks: null,
     });
-    expect(storage.moveFile).toHaveBeenCalledWith("resumes", DRAFT.filePath, `${APPLICANT_ID}/abc.pdf`);
-    expect(storage.moveFile.mock.invocationCallOrder[0]).toBeLessThan(withTransaction.mock.invocationCallOrder[0]);
+    // item 87: the draft file is COPIED to a path no other attempt uses (was moved to `${APPLICANT_ID}/abc.pdf`)
+    expect(storage.copyFile).toHaveBeenCalledTimes(1);
+    expect(storage.copyFile).toHaveBeenCalledWith("resumes", DRAFT.filePath, expect.stringMatching(COPY_PATH));
+    expect(storage.copyFile.mock.invocationCallOrder[0]).toBeLessThan(withTransaction.mock.invocationCallOrder[0]);
+    const copy = copiedPath();
 
     // One transaction: lock → re-check offers → archive → insert resume → extraction → delete draft.
     const order = [
@@ -127,8 +135,11 @@ describe("POST /api/applicant/resume/replace", () => {
     expect(txCalls[order[0]].params).toEqual([APPLICANT_ID]);
     expect(txCalls[order[2]].params).toEqual([APPLICANT_ID]);
     // decision 43: mime_type from the stored file's extension
-    expect(txCalls[order[3]].params).toEqual([APPLICANT_ID, `${APPLICANT_ID}/abc.pdf`, "Juan_2026.pdf", 4096, "application/pdf"]);
+    expect(txCalls[order[3]].params).toEqual([APPLICANT_ID, copy, "Juan_2026.pdf", 4096, "application/pdf"]); // item 87: the copy
     expect(txCalls[order[4]].params[0]).toBe(NEW_RESUME);
+    // item 87: exactly the draft that was read is deleted (the user's row AND its file path)
+    expect(txCalls[order[5]].sql).toBe("delete from public.resume_draft where user_account_id = $1 and file_path = $2");
+    expect(txCalls[order[5]].params).toEqual([USER_ID, DRAFT.filePath]);
 
     // Profile unchanged (decision 44: only the applicant's current version moves); with no application in
     // waiting_pool / shortlisted nothing is recomputed, so no application changes (they keep application.resume_id).
@@ -136,15 +147,18 @@ describe("POST /api/applicant/resume/replace", () => {
       "update public.applicant set current_data_version_id = $2 where applicant_id = $1",
     ]);
     expect(txCalls.some((c) => c.sql.startsWith("update public.application"))).toBe(false);
-    expect(storage.moveFile).toHaveBeenCalledTimes(1); // never moved back
+    // item 87: after the commit the draft file is removed, once; the copy (now in use) never (was: moved once, never back)
+    expect(storage.removeFiles).toHaveBeenCalledTimes(1);
+    expect(storage.removeFiles).toHaveBeenCalledWith("resumes", [DRAFT.filePath]);
+    expect(storage.removeFiles.mock.invocationCallOrder[0]).toBeGreaterThan(withTransaction.mock.invocationCallOrder[0]);
   });
 
   it("no draft → 422 and nothing moved or written", async () => {
     draft = null;
     const res = await replace();
     expect(res.status).toBe(422);
-    expect(res.body.error.message).toBe("Upload your new resume first.");
-    expect(storage.moveFile).not.toHaveBeenCalled();
+    expect(res.body.error).toEqual({ code: "NO_DRAFT", message: "Upload your new resume first." }); // item 87: own code (was BUSINESS_RULE)
+    expect(storage.copyFile).not.toHaveBeenCalled();
     expect(withTransaction).not.toHaveBeenCalled();
   });
 
@@ -153,20 +167,22 @@ describe("POST /api/applicant/resume/replace", () => {
     const res = await replace();
     expect(res.status).toBe(409);
     expect(res.body.error.message).toBe("Answer your pending job offer or invitation first.");
-    expect(storage.moveFile).not.toHaveBeenCalled();
+    expect(storage.copyFile).not.toHaveBeenCalled();
     expect(withTransaction).not.toHaveBeenCalled();
   });
 
-  it("an offer that arrived meanwhile is caught under the lock: 409, file moved back, no resume written", async () => {
+  it("an offer that arrived meanwhile is caught under the lock: 409, this attempt's copy removed, no resume written", async () => {
     pendingInTx = true;
     const res = await replace();
     expect(res.status).toBe(409);
     expect(txCalls.some((c) => c.sql.includes("from public.pool_invitation"))).toBe(true);
     expect(txIndex("update public.resume")).toBe(-1);
-    expect(storage.moveFile).toHaveBeenLastCalledWith("resumes", `${APPLICANT_ID}/abc.pdf`, DRAFT.filePath);
+    // item 87: was "the file moved back"; now the copy is removed and the draft file stays
+    expect(storage.removeFiles).toHaveBeenCalledTimes(1);
+    expect(storage.removeFiles).toHaveBeenCalledWith("resumes", [copiedPath()]);
   });
 
-  it("a failed transaction moves the file back to drafts", async () => {
+  it("a failed transaction removes this attempt's copy and keeps the draft file (500)", async () => {
     const base = txClient.query.getMockImplementation();
     txClient.query.mockImplementation(async (sql, params) => {
       if (sql.includes("insert into public.resume_extraction")) throw new Error("db down");
@@ -174,8 +190,11 @@ describe("POST /api/applicant/resume/replace", () => {
     });
     const res = await replace();
     expect(res.status).toBe(500);
-    expect(storage.moveFile).toHaveBeenCalledTimes(2);
-    expect(storage.moveFile).toHaveBeenLastCalledWith("resumes", `${APPLICANT_ID}/abc.pdf`, DRAFT.filePath);
+    // item 87: was moveFile × 2 (there and back); now one copy, and only the copy removed
+    expect(storage.copyFile).toHaveBeenCalledTimes(1);
+    expect(storage.removeFiles).toHaveBeenCalledTimes(1);
+    expect(storage.removeFiles).toHaveBeenCalledWith("resumes", [copiedPath()]);
+    expect(storage.removeFiles).not.toHaveBeenCalledWith("resumes", [DRAFT.filePath]);
   });
 
   it("needs a confirmed profile", async () => {
@@ -183,7 +202,7 @@ describe("POST /api/applicant/resume/replace", () => {
     const res = await replace();
     expect(res.status).toBe(409);
     expect(res.body.error.message).toBe("Confirm your profile before replacing your resume.");
-    expect(storage.moveFile).not.toHaveBeenCalled();
+    expect(storage.copyFile).not.toHaveBeenCalled();
   });
 
   it("is for applicants only", async () => {
@@ -237,7 +256,7 @@ describe("item 90: replacing with a 1.6.0 draft (blank fields; filling one is no
     const res = await replace();
     expect(res.status).toBe(400);
     expect(res.body.error.details.map((d) => d.path)).toEqual(["jobs.0.startMonth", "jobs.0.endMonth"]);
-    expect(storage.moveFile).not.toHaveBeenCalled();
+    expect(storage.copyFile).not.toHaveBeenCalled();
     expect(withTransaction).not.toHaveBeenCalled();
   });
 
@@ -352,6 +371,20 @@ describe("decision 66: the replace review (skills + jobs; option A: the new file
     ]);
   });
 
+  it("item 87: svc /match fails before the transaction → 503 SVC_UNAVAILABLE; nothing copied or written (the retry starts clean)", async () => {
+    recomputable = {
+      applicationId: "app1", vacancyId: "vac1", status: "waiting_pool", applicantType: "experienced", jobTitle: "Cashier",
+      requiredSkills: "Cash handling", experienceRequirement: "Cashier experience", matchingThreshold: 40, weights: { skills: 0.5, experience: 0.5 },
+    };
+    matchResume.mockRejectedValue(svcUnavailable());
+    const res = await replace({ skills: ["Cash handling", "Forklift operation"], jobs: [BARISTA, CASHIER] });
+    expect(res.status).toBe(503);
+    expect(res.body.error.code).toBe("SVC_UNAVAILABLE");
+    expect(storage.copyFile).not.toHaveBeenCalled();
+    expect(storage.removeFiles).not.toHaveBeenCalled();
+    expect(withTransaction).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["an unknown key", { skills: ["Cash handling"], extra: true }],
     ["a saved job id in the review", { jobs: [{ ...BARISTA, employmentId: SAVED[0].employmentId }] }],
@@ -365,7 +398,7 @@ describe("decision 66: the replace review (skills + jobs; option A: the new file
     const res = await replace(body);
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe("VALIDATION_ERROR");
-    expect(storage.moveFile).not.toHaveBeenCalled();
+    expect(storage.copyFile).not.toHaveBeenCalled();
     expect(withTransaction).not.toHaveBeenCalled();
   });
 
@@ -375,7 +408,7 @@ describe("decision 66: the replace review (skills + jobs; option A: the new file
     expect(res.status).toBe(409);
     expect(res.body.error.message).toBe("Answer your pending job offer or invitation first.");
     expect(matchResume).not.toHaveBeenCalled();
-    expect(storage.moveFile).not.toHaveBeenCalled();
+    expect(storage.copyFile).not.toHaveBeenCalled();
     expect(withTransaction).not.toHaveBeenCalled();
   });
 
@@ -387,5 +420,178 @@ describe("decision 66: the replace review (skills + jobs; option A: the new file
     expect(jobInserts()).toEqual([]);
     expect(txCalls.some((c) => c.sql.startsWith("insert into public.employment_gap_note"))).toBe(false);
     expect(versionInsert().params[5]).toBe(JSON.stringify(SECTIONS)); // still the file's own text
+  });
+});
+
+// Item 87: the network drops at each step of Replace resume; what is left behind and what the second press does.
+describe("item 87: Replace resume when the network drops", () => {
+  const dropped = () => Object.assign(new Error("Connection terminated unexpectedly"), { code: "08006" });
+  const PLAIN = { code: "CONNECTION", message: "Connection problem. Please try again." };
+  let savedPaths; // resume rows' file paths, as resumePathSaved reads them
+
+  beforeEach(() => {
+    savedPaths = [];
+    const base = pool.query.getMockImplementation();
+    pool.query.mockImplementation(async (sql, params) =>
+      sql.startsWith("select 1 from public.resume where file_path = $1") ? { rows: savedPaths.includes(params[0]) ? [{}] : [] } : base(sql, params),
+    );
+  });
+  // The transaction runs, its COMMIT is sent, and the answer is lost (db/tx.js marks such an error commitUnknown).
+  const loseCommitAnswer = () =>
+    withTransaction.mockImplementationOnce(async (_actor, fn) => {
+      await fn(txClient);
+      throw Object.assign(dropped(), { commitUnknown: true });
+    });
+
+  it("reading the draft fails (dropped) → 503, nothing copied or written", async () => {
+    const base = pool.query.getMockImplementation();
+    pool.query.mockImplementation(async (sql, params) => {
+      if (sql.includes("from public.resume_draft")) throw dropped();
+      return base(sql, params);
+    });
+    const res = await replace();
+    expect(res.status).toBe(503);
+    expect(res.body.error).toEqual(PLAIN);
+    expect(storage.copyFile).not.toHaveBeenCalled();
+    expect(withTransaction).not.toHaveBeenCalled();
+  });
+
+  it("the copy request is lost → 503; this attempt's path removed (best effort), no transaction; the second press works", async () => {
+    storage.copyFile.mockRejectedValueOnce(connectionProblem());
+    const first = await replace();
+    expect(first.status).toBe(503);
+    expect(first.body.error).toEqual(PLAIN);
+    const lostCopy = copiedPath();
+    expect(storage.removeFiles).toHaveBeenCalledWith("resumes", [lostCopy]);
+    expect(withTransaction).not.toHaveBeenCalled();
+
+    const second = await replace();
+    expect(second.status).toBe(200);
+    expect(copiedPath()).not.toBe(lostCopy); // a new path: never one an earlier attempt used
+    expect(storage.copyFile).toHaveBeenLastCalledWith("resumes", DRAFT.filePath, expect.stringMatching(COPY_PATH)); // no re-upload
+  });
+
+  it("the draft file is gone (the Dec 21 case: the draft row is still there) → 422 UPLOAD_AGAIN, nothing written or removed", async () => {
+    storage.copyFile.mockRejectedValueOnce(Object.assign(new Error("The file was not found."), { status: 404, fileMissing: true }));
+    const res = await replace();
+    expect(res.status).toBe(422);
+    expect(res.body.error).toEqual({ code: "UPLOAD_AGAIN", message: "Please upload your resume again." });
+    expect(withTransaction).not.toHaveBeenCalled();
+    expect(storage.removeFiles).not.toHaveBeenCalled();
+  });
+
+  it("two tabs: the other tab replaced first and removed the draft file → the check again finds no draft → 422 NO_DRAFT (not 'upload again')", async () => {
+    let reads = 0;
+    const base = pool.query.getMockImplementation();
+    pool.query.mockImplementation(async (sql, params) => {
+      if (sql.includes("from public.resume_draft")) return { rows: ++reads === 1 ? [DRAFT] : [] };
+      return base(sql, params);
+    });
+    storage.copyFile.mockRejectedValueOnce(Object.assign(new Error("The file was not found."), { status: 404, fileMissing: true }));
+    const res = await replace();
+    expect(res.status).toBe(422);
+    expect(res.body.error).toEqual({ code: "NO_DRAFT", message: "Upload your new resume first." });
+    expect(withTransaction).not.toHaveBeenCalled();
+  });
+
+  it("the connection drops inside the transaction (before COMMIT) → 503; the copy removed, the draft file kept; the second press saves once", async () => {
+    let failOnce = true;
+    const base = txClient.query.getMockImplementation();
+    txClient.query.mockImplementation(async (sql, params) => {
+      if (failOnce && sql.includes("insert into public.resume ")) {
+        failOnce = false;
+        throw dropped();
+      }
+      return base(sql, params);
+    });
+    const first = await replace();
+    expect(first.status).toBe(503);
+    expect(first.body.error).toEqual(PLAIN);
+    const firstCopy = copiedPath();
+    expect(storage.removeFiles).toHaveBeenCalledWith("resumes", [firstCopy]);
+    expect(storage.removeFiles).not.toHaveBeenCalledWith("resumes", [DRAFT.filePath]);
+
+    txCalls = [];
+    const second = await replace();
+    expect(second.status).toBe(200);
+    expect(copiedPath()).not.toBe(firstCopy);
+    expect(txCalls.filter((c) => c.sql.startsWith("insert into public.resume ")).map((c) => c.params[1])).toEqual([copiedPath()]);
+    expect(txCalls.filter((c) => c.sql.startsWith("insert into public.applicant_data_version"))).toHaveLength(1);
+    expect(storage.removeFiles).toHaveBeenLastCalledWith("resumes", [DRAFT.filePath]); // after the commit
+  });
+
+  it("COMMIT answer lost but saved (a resume row points at the copy) → 200 with the normal answer; the draft file removed", async () => {
+    loseCommitAnswer();
+    storage.copyFile.mockImplementationOnce(async (_bucket, _from, to) => savedPaths.push(to));
+    const res = await replace();
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({
+      resumeId: NEW_RESUME,
+      fileName: "Juan_2026.pdf",
+      fileSizeBytes: 4096,
+      uploadedAt: "2026-10-18T01:00:00Z",
+      verificationStatus: "pending",
+      verificationRemarks: null,
+    });
+    expect(storage.removeFiles).toHaveBeenCalledTimes(1);
+    expect(storage.removeFiles).toHaveBeenCalledWith("resumes", [DRAFT.filePath]);
+  });
+
+  it.each([
+    ["not found", () => {}],
+    [
+      "the read fails too",
+      () => {
+        const base = pool.query.getMockImplementation();
+        pool.query.mockImplementation(async (sql, params) => {
+          if (sql.startsWith("select 1 from public.resume where file_path")) throw dropped();
+          return base(sql, params);
+        });
+      },
+    ],
+  ])("COMMIT answer lost, %s → 503 (pressing again is safe: the plain message); the copy AND the draft file kept", async (_label, setUp) => {
+    setUp();
+    loseCommitAnswer();
+    const warn = vi.spyOn(logger, "warn");
+    const res = await replace();
+    expect(res.status).toBe(503);
+    expect(res.body.error).toEqual(PLAIN);
+    expect(storage.removeFiles).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith({ userId: USER_ID }, "resume save unknown: copy and draft file kept");
+    warn.mockRestore();
+  });
+
+  it("the commit works but removing the draft file fails → still 200; only the user id is logged", async () => {
+    storage.removeFiles.mockRejectedValueOnce(new Error("storage down"));
+    const warn = vi.spyOn(logger, "warn");
+    const res = await replace();
+    expect(res.status).toBe(200);
+    expect(warn).toHaveBeenCalledWith({ userId: USER_ID }, "resume draft file not removed");
+    warn.mockRestore();
+  });
+
+  it("the draft was replaced or used by another tab during the save (0 rows deleted) → 409 UPLOAD_AGAIN; no version written; the copy removed", async () => {
+    const base = txClient.query.getMockImplementation();
+    txClient.query.mockImplementation(async (sql, params) =>
+      sql.startsWith("delete from public.resume_draft") ? (txCalls.push({ sql, params }), { rows: [], rowCount: 0 }) : base(sql, params),
+    );
+    const res = await replace();
+    expect(res.status).toBe(409);
+    expect(res.body.error).toEqual({ code: "UPLOAD_AGAIN", message: "Please upload your resume again." });
+    expect(txCalls.some((c) => c.sql.startsWith("insert into public.applicant_data_version"))).toBe(false);
+    expect(storage.removeFiles).toHaveBeenCalledWith("resumes", [copiedPath()]);
+    expect(storage.removeFiles).not.toHaveBeenCalledWith("resumes", [DRAFT.filePath]);
+  });
+
+  it("two tabs: the other tab's replace committed first (a newer version) → 409, and only THIS attempt's copy is removed", async () => {
+    const base = txClient.query.getMockImplementation();
+    txClient.query.mockImplementation(async (sql, params) =>
+      sql.includes("select current_data_version_id") ? { rows: [{ dataVersionId: "dddddddd-dddd-4ddd-8ddd-dddddddddd09" }] } : base(sql, params),
+    );
+    const res = await replace();
+    expect(res.status).toBe(409);
+    expect(storage.removeFiles).toHaveBeenCalledTimes(1);
+    expect(storage.removeFiles).toHaveBeenCalledWith("resumes", [copiedPath()]);
+    expect(txCalls.some((c) => c.sql.startsWith("insert into public.resume "))).toBe(false);
   });
 });

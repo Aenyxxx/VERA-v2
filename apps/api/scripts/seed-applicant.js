@@ -11,10 +11,12 @@ import "dotenv/config";
 
 import { ACCOUNT_STATUS, ROLES } from "@vera/shared";
 
-import { pool } from "../src/db/pool.js";
+import { pool, useLongQueryLimit } from "../src/db/pool.js";
 import { supabaseAdmin } from "../src/lib/supabaseAdmin.js";
 
 import { assertNotStaff, consentMetadata, parseEmailArg, passwordSchema } from "./applicant-seed.js";
+
+useLongQueryLimit(); // item 87: a script may wait longer than a request (60 s per query)
 
 async function findAuthUser(email) {
   const { rows } = await pool.query(

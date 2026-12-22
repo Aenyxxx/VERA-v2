@@ -1,5 +1,6 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { FileCheck2, Info, Loader2, TriangleAlert } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
@@ -7,18 +8,29 @@ import { FileDropzone } from "@/components/shared/FileDropzone";
 import { useConfirmedSubmit } from "@/components/shared/useConfirmedSubmit";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { useEmployment } from "@/features/employment/api";
+import { employmentKey, useEmployment } from "@/features/employment/api";
 import { JobsEditor } from "@/features/employment/JobsEditor";
 import { jobName, jobsNotCarried } from "@/features/employment/schemas";
+import { extractedKey } from "@/features/extracted/api";
 import { SkillChips } from "@/features/extracted/SkillChips";
 import { useParseResume } from "@/features/profile/api";
 import { checkReview, INVALID_FIELDS_MESSAGE, issueLabel } from "@/features/profile/fields";
 import { CaptureCheck } from "@/features/resume/CaptureCheck";
+import { ApiError } from "@/lib/apiClient";
 import { RESUME_UPLOAD } from "@/lib/files";
 
-import { useReplaceResume } from "./api";
+import { useReplaceResume, useResume } from "./api";
 
 const plural = (n) => `${n} ${n === 1 ? "job" : "jobs"}`;
+
+// Item 87: the API's codes (resumes.service.js), never its message texts.
+export const UPLOAD_AGAIN_TEXT = "Please upload your resume again.";
+export const SAVED_AFTER_ALL = "Your new resume is saved. Please check your details.";
+export const CHECK_CURRENT_RESUME = "Please check your current resume before uploading again.";
+// The current resume was not loaded when the press was made (e.g. on bad Wi-Fi): nothing to compare with.
+const UNKNOWN = Symbol("unknown resume before the press");
+const hasCode = (error, code) => error instanceof ApiError && error.code === code;
+const answerLost = (error) => error instanceof ApiError && (error.status === 0 || error.status === 503);
 
 /**
  * Decision 66 (owner): when the reviewed list has fewer jobs than the saved Employment history, say so before
@@ -60,10 +72,17 @@ function FewerJobsWarning({ reviewed }) {
  * Item 90: a job VERA read with a blank (or future) month or title is listed by name first, as Setup's Confirm does
  * ("Some fields are invalid: Work history 1: Start month"), and nothing is sent until it is fixed.
  * Decision 49: Use this resume asks first. The parent remounts the dialog (key) each time it opens.
+ * Item 87: a failed press keeps the review as it is and shows the API's message ("Connection problem…"); nothing is
+ * sent again by itself. The codes UPLOAD_AGAIN and NO_DRAFT are handled in onReplaceError.
  */
 export function ReplaceResumeDialog({ open, onOpenChange }) {
+  const queryClient = useQueryClient();
   const parse = useParseResume();
   const replace = useReplaceResume();
+  const currentResume = useResume(); // item 87: compared after a lost answer
+  const [notice, setNotice] = useState(""); // item 87: shown on the upload step (the uploaded resume is gone)
+  const lastPressLost = useRef(false); // item 87: the previous press ended in 503 / no answer (it may have saved)
+  const resumeBefore = useRef(undefined); // item 87: the current resume's id before the first of those presses
   const busy = parse.isPending || replace.isPending;
   const parsed = parse.data;
   const [checked, setChecked] = useState(false); // the Capture check was passed
@@ -82,6 +101,49 @@ export function ReplaceResumeDialog({ open, onOpenChange }) {
     setSkills(null);
     setJobs(null);
     setShowIssues(false);
+    setNotice("");
+    lastPressLost.current = false;
+    resumeBefore.current = undefined;
+  }
+
+  function backToUpload() {
+    startOver();
+    setNotice(UPLOAD_AGAIN_TEXT);
+  }
+
+  /** The resume, the applications, the employment history and the skills are read again (as after a success). */
+  function refreshAll() {
+    for (const queryKey of [["applicant", "applications"], employmentKey, extractedKey]) queryClient.invalidateQueries({ queryKey });
+  }
+
+  /**
+   * Item 87: UPLOAD_AGAIN → back to the upload step with the owner's text. NO_DRAFT right after a press that got no
+   * answer (503 / no connection) → that press may have saved: the current resume is read again and compared with the
+   * one before it. Changed → saved (refreshed like a success, "check your details"); the same → back to the upload
+   * step. The resume before the press was never loaded → nothing to compare: refreshed, closed, "check your current
+   * resume" (never "saved"). The read failing too → the message stays (never "saved" when that is not known).
+   */
+  async function onReplaceError(error) {
+    const previousLost = lastPressLost.current;
+    lastPressLost.current = answerLost(error);
+    if (hasCode(error, "UPLOAD_AGAIN")) return backToUpload();
+    if (!hasCode(error, "NO_DRAFT") || !previousLost) return;
+    if (resumeBefore.current === UNKNOWN) {
+      await currentResume.refetch();
+      refreshAll();
+      toast.info(CHECK_CURRENT_RESUME);
+      onOpenChange(false);
+      return;
+    }
+    const result = await currentResume.refetch();
+    if (result.isError) return;
+    if (result.data && result.data.resumeId !== resumeBefore.current) {
+      refreshAll();
+      toast.success(SAVED_AFTER_ALL);
+      onOpenChange(false);
+      return;
+    }
+    backToUpload();
   }
 
   function confirmReplace() {
@@ -89,11 +151,13 @@ export function ReplaceResumeDialog({ open, onOpenChange }) {
     const reviewedSkills = skills ?? parsed?.skills;
     const reviewedJobs = jobs ?? parsed?.jobs;
     const body = { ...(reviewedSkills ? { skills: reviewedSkills } : {}), ...(reviewedJobs ? { jobs: reviewedJobs } : {}) };
+    if (!lastPressLost.current) resumeBefore.current = currentResume.data?.resumeId ?? UNKNOWN; // a real id, or unknown
     replace.mutate(body, {
       onSuccess: () => {
         toast.success("Resume replaced. The agency will check it again.");
         onOpenChange(false);
       },
+      onError: (error) => onReplaceError(error),
     });
   }
 
@@ -115,9 +179,10 @@ export function ReplaceResumeDialog({ open, onOpenChange }) {
             description="Your resume in English. A scan or a phone photo works too."
             busy={parse.isPending}
             busyText="Reading your resume…"
-            error={parse.error?.message}
+            error={parse.error?.message ?? (notice || undefined)}
             onFile={(file) => {
               replace.reset();
+              setNotice("");
               parse.mutate(file);
             }}
           />

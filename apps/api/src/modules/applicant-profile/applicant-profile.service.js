@@ -2,9 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { pool } from "../../db/pool.js";
 import { withTransaction } from "../../db/tx.js";
-import { businessRule, conflict, notFound } from "../../lib/errors.js";
-import { logger } from "../../lib/logger.js";
-import { moveFile } from "../../lib/storage.js";
+import { AppError, notFound } from "../../lib/errors.js";
 import { DATA_VERSION_KIND } from "@vera/shared";
 
 import { commitVersion, lockForVersion, prepareEdit, prepareVersion } from "../../domain/dataVersions.js";
@@ -12,7 +10,8 @@ import { insertDeclaration } from "../consents/consents.repository.js";
 import { findApplicantId } from "../documents/documents.repository.js";
 import { reviewedJobs, writeReviewedJobs } from "../employment/employment.service.js";
 import { hasApplicantProfile } from "../me/me.repository.js";
-import { deleteDraft, findDraft } from "../resumes/resumes.repository.js";
+import { findDraft } from "../resumes/resumes.repository.js";
+import { copyDraftFile, deleteReadDraft, removeDraftFile, savedAfterAll, uploadAgain } from "../resumes/resumes.service.js";
 
 import {
   findProfile,
@@ -22,12 +21,14 @@ import {
   updateProfile,
 } from "./applicant-profile.repository.js";
 
-const BUCKET = "resumes";
-const ALREADY_SET_UP = "Your profile is already set up.";
+// Item 87: its own code, so the web knows this press found the profile saved (another tab, or a lost answer).
+const profileExists = () => new AppError(409, "PROFILE_EXISTS", "Your profile is already set up.");
 
 /**
  * Confirm profile (FR-PROF-04): applicant + resume + resume_extraction are saved together, the draft is removed.
- * The file is moved out of drafts/ before the transaction (storage is not transactional) and moved back on failure.
+ * Item 87: the draft file is copied before the transaction (storage is not transactional) and removed only after the
+ * commit, so pressing Confirm again after any failure needs no new upload (resumes.service.js copyDraftFile). A lost
+ * COMMIT answer is settled by a read (saved → the normal answer). No draft at all → 422 UPLOAD_AGAIN.
  * Decision 49 Part B: the applicant's declaration is stored in the same transaction (consent_record, source profile).
  * Decision 45: the resume's work history (svc EXT-07) becomes the Employment history in it too. Decision 66: as the
  * applicant reviewed it at Setup (`jobs`; undefined = the resume's jobs as read, source resume).
@@ -36,9 +37,9 @@ const ALREADY_SET_UP = "Your profile is already set up.";
  * text byte for byte; changed job content → matching's experience = the reviewed jobs (MAT-01).
  */
 export async function confirmProfile({ userId, profile, skills = null, jobs, evidence = {} }) {
-  if (await hasApplicantProfile(userId)) throw conflict(ALREADY_SET_UP);
+  if (await hasApplicantProfile(userId)) throw profileExists();
   const draft = await findDraft(userId);
-  if (!draft) throw businessRule("Upload your resume first.");
+  if (!draft) throw uploadAgain();
 
   const applicantId = randomUUID();
   const { fileJobs, reviewed, workHistoryEdited } = reviewedJobs({
@@ -55,8 +56,10 @@ export async function confirmProfile({ userId, profile, skills = null, jobs, evi
     jobs: reviewed,
     mapSkills: true, // decision 50 Part B (MAT-06): Setup builds the skill list
   });
-  const filePath = `${applicantId}/${draft.filePath.split("/").pop()}`;
-  await moveFile(BUCKET, draft.filePath, filePath);
+  // the draft file gone → another tab confirmed meanwhile (409 PROFILE_EXISTS), else UPLOAD_AGAIN
+  const filePath = await copyDraftFile(draft, applicantId, async () => {
+    if (await hasApplicantProfile(userId)) throw profileExists();
+  });
 
   try {
     await withTransaction(userId, async (client) => {
@@ -69,16 +72,18 @@ export async function confirmProfile({ userId, profile, skills = null, jobs, evi
       });
       await insertExtraction(client, resumeId, draft.extraction);
       await writeReviewedJobs(client, applicantId, { reviewed, fileJobs }); // decision 66
-      await deleteDraft(userId, client);
+      await deleteReadDraft(client, userId, draft); // item 87: exactly the draft that was read, else 409
       await insertDeclaration(client, { userId, source: "profile", evidence });
       await commitVersion(client, plan, { actorId: userId, applicantId }); // decision 44: v1
     });
   } catch (error) {
-    await moveFile(BUCKET, filePath, draft.filePath).catch(() => logger.error("resume file not moved back to drafts"));
-    if (error.code === "23505") throw conflict(ALREADY_SET_UP); // a second confirm won the race
-    throw error;
+    if (!(await savedAfterAll(error, { userId, filePath }))) {
+      if (error.code === "23505") throw profileExists(); // a second confirm (tab or press) won the race
+      throw error;
+    }
   }
 
+  await removeDraftFile(userId, draft);
   return { applicantId };
 }
 

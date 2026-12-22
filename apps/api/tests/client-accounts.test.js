@@ -206,6 +206,45 @@ describe("POST /api/admin/client-accounts", () => {
     expect(JSON.stringify(logger.error.mock.calls)).not.toContain("kabayanmart");
   });
 
+  // Item 87: the transaction ran and its COMMIT was sent, but the answer was lost (db/tx.js: commitUnknown).
+  const loseCommitAnswer = () =>
+    withTransaction.mockImplementationOnce(async (_actor, fn) => {
+      await fn(txClient);
+      throw Object.assign(new Error("Connection terminated unexpectedly"), { code: "08006", commitUnknown: true });
+    });
+
+  it("item 87: COMMIT answer lost, the account is found → 201 with the account as usual; the sign-in is NOT deleted", async () => {
+    loseCommitAnswer();
+    const res = await as("post", "/api/admin/client-accounts").send(BODY);
+    expect(res.status).toBe(201);
+    expect(res.body.data).toEqual(CLIENT_ROW);
+    expect(supabaseAdmin.auth.admin.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["not found", () => (clients = [])],
+    [
+      "the read fails too",
+      () => {
+        const base = pool.query.getMockImplementation();
+        pool.query.mockImplementation(async (sql, params) => {
+          if (flat(sql).includes("where u.user_account_id = $1 and u.role = $2::public.user_role")) throw new Error("Connection terminated unexpectedly");
+          return base(sql, params);
+        });
+      },
+    ],
+  ])("item 87: COMMIT answer lost, %s → 503 'check if it was saved'; the sign-in kept; id + code logged", async (_label, setUp) => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    setUp();
+    loseCommitAnswer();
+    const res = await as("post", "/api/admin/client-accounts").send(BODY);
+    expect(res.status).toBe(503);
+    expect(res.body.error).toEqual({ code: "CONNECTION", message: "Connection problem. Please check if it was saved before trying again." });
+    expect(supabaseAdmin.auth.admin.deleteUser).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith({ code: "CLIENT_ACCOUNT_UNKNOWN", userId: CLIENT_ID }, "create client account: save unknown, sign-in kept");
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("kabayanmart");
+  });
+
   it("writes no audit_log row (staff user management writes none either; owner condition 7)", async () => {
     await as("post", "/api/admin/client-accounts").send(BODY);
     await as("patch", `/api/admin/client-accounts/${CLIENT_ID}`).send({ password: PASSWORD });

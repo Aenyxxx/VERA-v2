@@ -6,10 +6,12 @@ import "dotenv/config";
 import { ROLES } from "@vera/shared";
 import { z } from "zod";
 
-import { pool } from "../src/db/pool.js";
+import { pool, useLongQueryLimit } from "../src/db/pool.js";
 import { withTransaction } from "../src/db/tx.js";
 
 import { seedDemo } from "./demo-data.js";
+
+useLongQueryLimit(); // item 87: a script may wait longer than a request (60 s per query)
 
 const seedEnv = z.object({ HR_EMAIL: z.email() }).safeParse(process.env);
 if (!seedEnv.success) {

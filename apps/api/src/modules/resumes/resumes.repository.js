@@ -29,8 +29,22 @@ export async function upsertDraft({ userId, filePath, originalFilename, fileSize
   );
 }
 
-export async function deleteDraft(userId, db = pool) {
-  await db.query("delete from public.resume_draft where user_account_id = $1", [userId]);
+/**
+ * Item 87: deletes exactly the draft that was read (the user's one row AND its file path), inside the save. Returns the
+ * rows deleted: 0 means another tab replaced or used the draft meanwhile (the caller rolls back with 409).
+ */
+export async function deleteDraft(client, userId, filePath) {
+  const { rowCount } = await client.query("delete from public.resume_draft where user_account_id = $1 and file_path = $2", [
+    userId,
+    filePath,
+  ]);
+  return rowCount;
+}
+
+/** Item 87: whether a resume row points at this file (a save whose COMMIT answer was lost did commit). A plain read. */
+export async function resumePathSaved(filePath, db = pool) {
+  const { rows } = await db.query("select 1 from public.resume where file_path = $1 limit 1", [filePath]);
+  return rows.length > 0;
 }
 
 /**

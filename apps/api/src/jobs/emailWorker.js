@@ -24,6 +24,7 @@ import {
 
 import { LIVE_INTERVIEW_STATUSES } from "../domain/interview.js";
 import { emailDetails } from "../domain/notify.js";
+import { isConnectionProblem } from "../lib/connectionErrors.js";
 import { dbErrorInfo } from "../lib/dbErrorInfo.js";
 import { addressOf, buildInvite, ICS_METHOD } from "../lib/ics.js";
 import { createMailer, missingSmtpKeys, renderEmail } from "../lib/mailer.js";
@@ -318,9 +319,13 @@ export async function processOne({ pool, mailer, origin, now, tried, logger, org
     return outcome;
   } catch (error) {
     failed = error;
-    await client.query("ROLLBACK").catch(() => {
-      broken = true; // a ROLLBACK that fails means the connection is gone
-    });
+    if (isConnectionProblem(error)) {
+      broken = true; // item 87: the socket is dead or stuck behind a timed-out query; no ROLLBACK (the server rolls back)
+    } else {
+      await client.query("ROLLBACK").catch(() => {
+        broken = true; // a ROLLBACK that fails means the connection is gone
+      });
+    }
     logger?.error(dbErrorInfo(error), "email worker: database error");
     return "error";
   } finally {

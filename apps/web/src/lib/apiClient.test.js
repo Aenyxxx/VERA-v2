@@ -4,8 +4,9 @@ vi.mock("./supabase", () => ({
   supabase: { auth: { getSession: vi.fn(), signOut: vi.fn() } },
 }));
 
+const { AuthApiError, AuthRetryableFetchError } = await import("@supabase/supabase-js");
 const { supabase } = await import("./supabase");
-const { api, ApiError } = await import("./apiClient");
+const { api, ApiError, LONG_REQUEST_TIMEOUT_MS, REQUEST_TIMEOUT_MS, requestTimeoutFor } = await import("./apiClient");
 const { DRAFT_FORMS, draftKey, readDraft, writeDraft } = await import("./formDrafts");
 
 beforeEach(() => {
@@ -89,6 +90,137 @@ describe("apiClient", () => {
   it("turns a network failure into a readable ApiError", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
     await expect(api.get("/me")).rejects.toMatchObject({ status: 0, code: "NETWORK" });
+  });
+
+  // Item 87: a bad connection never signs anyone out, and no request waits forever.
+  it("item 87: a 503 shows the API's message and keeps the session and the form drafts", async () => {
+    const key = draftKey("u1", DRAFT_FORMS.company, "new");
+    writeDraft(key, { companyName: "Kabayan Mart" });
+    vi.stubGlobal("fetch", respond(503, { error: { code: "CONNECTION", message: "Connection problem. Please try again." } }));
+    await expect(api.post("/applicant/profile/confirm", {})).rejects.toMatchObject({
+      status: 503,
+      code: "CONNECTION",
+      message: "Connection problem. Please try again.",
+    });
+    expect(supabase.auth.signOut).not.toHaveBeenCalled();
+    expect(readDraft(key)).toEqual({ companyName: "Kabayan Mart" });
+  });
+
+  it("item 87: no answer within the limit → the NETWORK error, never a sign-out", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new DOMException("The operation timed out.", "TimeoutError")));
+    await expect(api.get("/me")).rejects.toMatchObject({ status: 0, code: "NETWORK", message: "Can't reach VERA right now. Check your connection and try again." });
+    expect(supabase.auth.signOut).not.toHaveBeenCalled();
+  });
+
+  it("item 87: every request carries a time limit: 180 s for uploads and the long requests, 60 s otherwise", async () => {
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    vi.stubGlobal("fetch", respond(200, { data: {} }));
+    await api.get("/me");
+    await api.post("/applicant/resume/parse", new FormData());
+    await api.post("/applicant/profile/confirm", {});
+    expect(timeout.mock.calls.map(([ms]) => ms)).toEqual([60_000, 180_000, 180_000]);
+    expect(fetch.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal);
+    timeout.mockRestore();
+  });
+
+  it.each([
+    ["POST", "/applicant/profile/confirm"],
+    ["POST", "/applicant/resume/replace"],
+    ["POST", "/applicant/applications"],
+    ["PATCH", "/applicant/profile"], // may reach svc /match through prepareEdit (moved from the 60 s list)
+    ["PUT", "/applicant/employment"], // the same
+    ["PATCH", "/admin/endorsement-items/i1/outcome"],
+    ["POST", "/admin/interviews"],
+    ["PATCH", "/admin/interviews/i1"],
+    ["POST", "/admin/interviews/i1/reschedule/approve"],
+    ["GET", "/admin/reports?from=2026-12-01&to=2026-12-06"],
+    ["GET", "/admin/reports/deployed?from=2026-12-01"],
+    ["GET", "/admin/reports/export.csv?from=2026-12-01"],
+    ["GET", "/admin/reports/deployed.csv"],
+    ["GET", "/admin/applications/a1/packet"],
+    ["GET", "/admin/applications/a1/score-sheet.pdf"],
+    // an Auth admin write (30 s) + the token check, the transaction and the clean-up
+    ["POST", "/admin/users"],
+    ["PATCH", "/admin/users/u1"],
+    ["PATCH", "/admin/users/u1/status"],
+    ["POST", "/admin/client-accounts"],
+    ["PATCH", "/admin/client-accounts/u1"],
+    ["PATCH", "/admin/client-accounts/u1/status"],
+    ["PATCH", "/admin/applicants/a1/account"],
+  ])("item 87: %s %s gets the long limit (svc, Google, a long query, a download or an Auth admin write)", (method, path) => {
+    expect(requestTimeoutFor(method, path, undefined)).toBe(LONG_REQUEST_TIMEOUT_MS);
+  });
+
+  it.each([
+    ["GET", "/me"],
+    ["GET", "/applicant/profile"],
+    ["GET", "/applicant/employment"],
+    ["GET", "/admin/applications/a1/score-sheet"],
+    ["POST", "/admin/interviews/email-preview"],
+    ["GET", "/admin/email-log/export.csv"],
+    ["GET", "/admin/users"],
+    ["GET", "/admin/client-accounts"],
+  ])("item 87: %s %s keeps the 60 s limit", (method, path) => {
+    expect(requestTimeoutFor(method, path, undefined)).toBe(REQUEST_TIMEOUT_MS);
+  });
+
+  // fix 2: the body of an answer is read under the same limit and can be cut off
+  const okButCut = (status, extra = {}) =>
+    vi.fn().mockResolvedValue({
+      ok: status < 400,
+      status,
+      json: async () => {
+        throw new DOMException("The operation timed out.", "TimeoutError");
+      },
+      ...extra,
+    });
+
+  it("item 87: an OK answer whose JSON body cannot be read → the NETWORK error, never a success with empty data", async () => {
+    vi.stubGlobal("fetch", okButCut(200));
+    await expect(api.post("/applicant/profile/confirm", {})).rejects.toMatchObject({ status: 0, code: "NETWORK" });
+    vi.stubGlobal("fetch", okButCut(201));
+    await expect(api.get("/me")).rejects.toMatchObject({ status: 0, code: "NETWORK" });
+    expect(supabase.auth.signOut).not.toHaveBeenCalled();
+  });
+
+  it("item 87: a 204 (no body) is still a success", async () => {
+    vi.stubGlobal("fetch", okButCut(204));
+    await expect(api.delete("/admin/skills/s1")).resolves.toBeUndefined();
+  });
+
+  it("item 87: an error answer whose body cannot be read keeps its status with the default message (as before)", async () => {
+    vi.stubGlobal("fetch", okButCut(500));
+    await expect(api.get("/me")).rejects.toMatchObject({ status: 500, code: "INTERNAL", message: "Something went wrong. Please try again." });
+  });
+
+  it("item 87: a download cut off while its file is read → the NETWORK error, never a broken file", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: new Headers({ "Content-Disposition": 'attachment; filename="x.pdf"' }),
+        blob: async () => {
+          throw new TypeError("network error");
+        },
+      }),
+    );
+    await expect(api.download("/admin/applications/a1/packet")).rejects.toMatchObject({ status: 0, code: "NETWORK" });
+  });
+
+  it("item 87: an expired token whose refresh failed on the network → NETWORK; the API is not called and nobody is signed out", async () => {
+    supabase.auth.getSession.mockResolvedValue({ data: { session: null }, error: new AuthRetryableFetchError("Failed to fetch", 0) });
+    vi.stubGlobal("fetch", respond(401, { error: { code: "UNAUTHENTICATED", message: "Missing access token" } }));
+    await expect(api.get("/applicant/profile")).rejects.toMatchObject({ status: 0, code: "NETWORK" });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(supabase.auth.signOut).not.toHaveBeenCalled();
+  });
+
+  it("item 87: a refresh Supabase really refused (not a network error) still goes to the API, whose 401 signs out", async () => {
+    supabase.auth.getSession.mockResolvedValue({ data: { session: null }, error: new AuthApiError("Invalid Refresh Token", 400, "refresh_token_not_found") });
+    vi.stubGlobal("fetch", respond(401, { error: { code: "UNAUTHENTICATED", message: "Missing access token" } }));
+    await expect(api.get("/applicant/profile")).rejects.toMatchObject({ status: 401 });
+    expect(supabase.auth.signOut).toHaveBeenCalledOnce();
   });
 
   it("download returns the file and its name from Content-Disposition, with the token (endorsement packet)", async () => {

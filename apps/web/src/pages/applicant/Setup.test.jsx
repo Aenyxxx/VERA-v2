@@ -17,7 +17,7 @@ vi.mock("@/lib/apiClient", async (importOriginal) => ({
 vi.mock("@/features/profile/photo", async (importOriginal) => ({ ...(await importOriginal()), preparePhoto: vi.fn() }));
 vi.mock("sonner", async (importOriginal) => ({
   ...(await importOriginal()),
-  toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn() },
+  toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn(), info: vi.fn() }, // item 87: + info
 }));
 
 const { api, ApiError } = await import("@/lib/apiClient");
@@ -28,7 +28,7 @@ const { toast } = await import("sonner");
 const { PHOTO_ERRORS } = await import("@vera/shared");
 const { AuthContext } = await import("@/hooks/authContext");
 const { DRAFT_FORMS, draftKey, readDraft, writeDraft } = await import("@/lib/formDrafts");
-const { RESUME_NOT_FOUND, SETUP_DRAFT_TEXT } = await import("./Setup");
+const { ALREADY_SAVED, CHECK_AGAIN_NOTE, RESUME_NOT_FOUND, SETUP_DRAFT_TEXT } = await import("./Setup");
 
 const PREPARED = { blob: new Blob(["jpg"], { type: "image/jpeg" }), previewUrl: "blob:photo-preview" };
 const photoFile = (bytes = 200, type = "image/png") => new File([new Uint8Array(bytes)], "me.png", { type });
@@ -396,6 +396,100 @@ describe("Setup page", () => {
       await waitFor(() => expect(router.state.location.pathname).toBe("/applicant"));
       expect(toast.warning).toHaveBeenCalledWith("Your profile is saved, but the photo was not uploaded. Add it on My Profile.");
     });
+  });
+
+  // Item 87: what Setup does after a failed Confirm; nothing is ever sent again by itself.
+  async function confirmAgain(user) {
+    await user.click(await screen.findByRole("button", { name: "Confirm profile" }));
+    const declaration = await screen.findByRole("dialog", { name: "Declaration" });
+    await user.click(within(declaration).getByRole("checkbox", { name: DECLARATION_AGREE }));
+    await user.click(within(declaration).getByRole("button", { name: "Confirm and save" }));
+  }
+  const LOST = new ApiError(503, "CONNECTION", "Connection problem. Please try again.");
+  const confirmCalls = () => api.post.mock.calls.filter(([path]) => path === "/applicant/profile/confirm");
+
+  it("item 87: a 503 keeps every typed value, shows the message, and Confirm works again; nothing is resent", async () => {
+    api.post.mockResolvedValueOnce(PARSED).mockRejectedValueOnce(LOST);
+    const user = userEvent.setup();
+    const { router } = renderSetup();
+    await user.upload(screen.getByLabelText("Choose your resume file"), resumePdf());
+    const firstName = await screen.findByLabelText("First name");
+    await user.clear(firstName);
+    await user.type(firstName, "Juanito");
+    await completeAddress(user);
+    await confirmAgain(user);
+
+    expect(await screen.findByText("Connection problem. Please try again.")).toBeInTheDocument();
+    expect(screen.getByLabelText("First name")).toHaveValue("Juanito");
+    expect(screen.getByLabelText("ZIP code")).toHaveValue("3006");
+    expect(screen.getByRole("button", { name: "Confirm profile" })).toBeEnabled();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(confirmCalls()).toHaveLength(1);
+    expect(router.state.location.pathname).toBe("/applicant/setup");
+  });
+
+  it("item 87: PROFILE_EXISTS after a 503 → My Profile with 'check your details'; the chosen photo is uploaded", async () => {
+    await withObjectUrls(async () => {
+      preparePhoto.mockResolvedValue(PREPARED);
+      api.post
+        .mockResolvedValueOnce(PARSED)
+        .mockRejectedValueOnce(LOST)
+        .mockRejectedValueOnce(new ApiError(409, "PROFILE_EXISTS", "Your profile is already set up."));
+      api.put.mockResolvedValueOnce({ url: "https://storage.test/photos/a1/x.jpg", updatedAt: "2026-12-23T06:00:00Z" });
+      const user = userEvent.setup();
+      const { router } = renderSetup();
+      await confirmWithPhoto(user);
+      await screen.findByText("Connection problem. Please try again.");
+      await confirmAgain(user);
+
+      await waitFor(() => expect(router.state.location.pathname).toBe("/applicant"));
+      expect(toast.info).toHaveBeenCalledWith(ALREADY_SAVED);
+      expect(ALREADY_SAVED).toBe("Your profile is already saved. Please check your details.");
+      expect(toast.success).not.toHaveBeenCalled(); // never "Profile confirmed" for a save this press did not make
+      expect(api.put).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("item 87: PROFILE_EXISTS on the first press (another tab saved) → My Profile; the photo is NOT uploaded", async () => {
+    await withObjectUrls(async () => {
+      preparePhoto.mockResolvedValue(PREPARED);
+      api.post.mockResolvedValueOnce(PARSED).mockRejectedValueOnce(new ApiError(409, "PROFILE_EXISTS", "Your profile is already set up."));
+      const user = userEvent.setup();
+      const { router } = renderSetup();
+      await confirmWithPhoto(user);
+
+      await waitFor(() => expect(router.state.location.pathname).toBe("/applicant"));
+      expect(toast.info).toHaveBeenCalledWith(ALREADY_SAVED);
+      expect(api.put).not.toHaveBeenCalled();
+    });
+  });
+
+  it.each([
+    ["422 (the file is gone)", 422],
+    ["409 (another tab changed the upload)", 409],
+  ])("item 87: UPLOAD_AGAIN %s → the upload step; after the new parse the typed simple fields come back and skills / jobs are the new file's", async (_label, status) => {
+    const NEW_FILE = { ...PARSED, profile: { ...PARSED.profile, lastName: "SANTOS", contactNumber: "0918-000-1111" } };
+    api.post
+      .mockResolvedValueOnce(PARSED)
+      .mockRejectedValueOnce(new ApiError(status, "UPLOAD_AGAIN", "Please upload your resume again."))
+      .mockResolvedValueOnce(NEW_FILE);
+    const user = userEvent.setup();
+    renderSetup();
+    await user.upload(screen.getByLabelText("Choose your resume file"), resumePdf());
+    const firstName = await screen.findByLabelText("First name");
+    await user.clear(firstName);
+    await user.type(firstName, "Juanito"); // typed by the applicant
+    await completeAddress(user);
+    await confirmAgain(user);
+
+    expect(await screen.findByText(RESUME_NOT_FOUND)).toBeInTheDocument();
+    await user.upload(screen.getByLabelText("Choose your resume file"), resumePdf());
+
+    expect(await screen.findByLabelText("First name")).toHaveValue("Juanito"); // kept
+    expect(screen.getByLabelText("Last name")).toHaveValue("SANTOS"); // not typed: the new file's
+    expect(screen.getByLabelText("Contact number")).toHaveValue("0918-000-1111");
+    expect(screen.getByText(CHECK_AGAIN_NOTE)).toBeInTheDocument();
+    expect(confirmCalls()).toHaveLength(1);
   });
 
   it("decision 48: no photo chosen → Confirm profile sends no photo", async () => {
@@ -1053,9 +1147,10 @@ describe("item 72: Setup draft", () => {
     await waitFor(() => expect(sessionStorage.getItem(KEY)).toBeNull());
   });
 
-  it("422 'Upload your resume first.' (no uploaded resume waiting): the draft is deleted, back to the upload with a plain message", async () => {
+  it("422 UPLOAD_AGAIN (no uploaded resume waiting): the draft is deleted, back to the upload with a plain message", async () => {
     writeDraft(KEY, STORED);
-    api.post.mockRejectedValueOnce(new ApiError(422, "BUSINESS_RULE", "Upload your resume first."));
+    // item 87: the API's code decides (was 422 BUSINESS_RULE "Upload your resume first.", matched by its text)
+    api.post.mockRejectedValueOnce(new ApiError(422, "UPLOAD_AGAIN", "Please upload your resume again."));
     const user = userEvent.setup();
     const { router } = renderSetup({ userId: "u1" });
     await user.click(within(banner()).getByRole("button", { name: "Restore" }));
@@ -1064,7 +1159,7 @@ describe("item 72: Setup draft", () => {
     await confirmWithDeclaration(user);
 
     expect(await screen.findByText(RESUME_NOT_FOUND)).toBeInTheDocument();
-    expect(RESUME_NOT_FOUND).toBe("We could not find the resume you uploaded. Upload it again to continue.");
+    expect(RESUME_NOT_FOUND).toBe("Please upload your resume again."); // item 87, owner (was "We could not find the resume you uploaded. …")
     expect(screen.getByLabelText("Choose your resume file")).toBeInTheDocument();
     expect(screen.queryByLabelText("First name")).not.toBeInTheDocument();
     expect(sessionStorage.getItem(KEY)).toBeNull();

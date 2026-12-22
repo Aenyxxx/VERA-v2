@@ -30,6 +30,7 @@ import { emailDetails, messageFor, notify, notifyStaff } from "../../domain/noti
 import { reusedRatingsSource } from "../../domain/reuse.js";
 import { transition } from "../../domain/statusMachine.js";
 import { isFullyVerified } from "../../domain/verification.js";
+import { commitUnknown } from "../../lib/connectionErrors.js";
 import { businessRule, conflict, notFound } from "../../lib/errors.js";
 import { logger } from "../../lib/logger.js";
 import { renderEmail, smtpConfigured } from "../../lib/mailer.js";
@@ -52,6 +53,7 @@ import {
   findEmailTemplate,
   findInterview,
   findInterviewForHr,
+  findSavedAttempt,
   insertInterview,
   listInterviewers,
   listInterviewsForHr,
@@ -92,6 +94,48 @@ async function afterCommit(link, interviewId) {
   } catch (error) {
     logger.warn({ interviewId, code: error.code ?? "AFTER_COMMIT_FAILED" }, "interview saved; calendar follow-up failed");
   }
+}
+
+/**
+ * Item 87: every value a save writes on the attempt that can be compared (findSavedAttempt reads it back after a lost
+ * COMMIT answer). confirm_due_at is the time; calendar_synced_at and updated_at are now() and cannot be compared.
+ */
+const writtenBy = ({ interviewerId, scheduledAt, durationMinutes, reminders }, link) => ({
+  interviewerId,
+  scheduledAt,
+  durationMinutes,
+  meetingLink: link.columns.meetingLink,
+  calendarEventId: link.columns.calendarEventId,
+  meetingLinkSource: link.columns.meetingLinkSource,
+  reminders: reminders ?? [],
+});
+
+/**
+ * Item 87: an edit that writes the same values the attempt already has (only calendar_synced_at / updated_at and the
+ * notice would differ): after a lost COMMIT answer a read cannot tell whether it was saved.
+ */
+const sameAsBefore = (attempt, written) =>
+  attempt.interviewerId === written.interviewerId &&
+  new Date(attempt.scheduledAt).getTime() === new Date(written.scheduledAt).getTime() &&
+  attempt.durationMinutes === written.durationMinutes &&
+  (attempt.meetingLink ?? null) === (written.meetingLink ?? null) &&
+  (attempt.calendarEventId ?? null) === (written.calendarEventId ?? null) &&
+  attempt.meetingLinkSource === written.meetingLinkSource &&
+  JSON.stringify(attempt.remindersMinutes ?? []) === JSON.stringify(written.reminders);
+
+/**
+ * Item 87: a failed save. Its COMMIT answer was lost (commitUnknown) → the calendar step is never undone (the saved
+ * attempt may use the event); a read decides: the attempt as saved, or null (the event is kept, ids are logged and the
+ * 503 says to check whether it was saved). Any other failure → undone as before (link.onFail) and null.
+ */
+async function settleFailedSave(error, link, readSaved, ids) {
+  if (!commitUnknown(error)) {
+    await link.onFail();
+    return null;
+  }
+  const saved = await readSaved().catch(() => null);
+  if (!saved) logger.warn({ ...ids, code: "INTERVIEW_SAVE_UNKNOWN" }, "interview save unknown: calendar step kept");
+  return saved;
 }
 
 /** The interviewer, read before Google is called (422 first, so no event is made for a refused request). */
@@ -251,13 +295,19 @@ export async function scheduleInterview(hrId, input) {
       return { ...row, applicationId, applicationStatus: A.INTERVIEW_CONFIRMED };
     });
   } catch (error) {
-    await link.onFail(); // decision 53: no orphan Meet event in the agency calendar
-    // Last line of defense for a double submit: one open attempt per application (DB index). Any other unique
-    // violation is a real error and stays a 500.
-    if (error.code === "23505" && error.constraint === "interview_one_open_per_application") {
-      throw conflict("This application already has an interview. Refresh the page.");
+    // decision 53: no orphan Meet event in the agency calendar (item 87: unless the COMMIT answer was lost)
+    const saved = await settleFailedSave(error, link, () => findSavedAttempt({ applicationId, attemptNumber: 1 }, writtenBy(input, link)), {
+      applicationId,
+    });
+    if (!saved) {
+      // Last line of defense for a double submit: one open attempt per application (DB index). Any other unique
+      // violation is a real error and stays a 500.
+      if (error.code === "23505" && error.constraint === "interview_one_open_per_application") {
+        throw conflict("This application already has an interview. Refresh the page.");
+      }
+      throw error;
     }
-    throw error;
+    interview = { ...saved, applicationId, applicationStatus: A.INTERVIEW_CONFIRMED }; // as the transaction returns it
   }
   await afterCommit(link, interview.interviewId);
   return interview;
@@ -303,8 +353,13 @@ export async function editInterview(hrId, interviewId, input) {
       return row;
     });
   } catch (error) {
-    await link.onFail();
-    throw error;
+    const written = writtenBy(input, link);
+    // nothing comparable changed → a read cannot tell → unknown (503 "check if it was saved")
+    const readSaved = sameAsBefore(found, written) ? async () => null : () => findSavedAttempt({ interviewId }, written);
+    const saved = await settleFailedSave(error, link, readSaved, { interviewId });
+    if (!saved) throw error;
+    const { attemptNumber: _attempt, ...row } = saved; // the columns updateInterview returns
+    updated = row;
   }
   await afterCommit(link, interviewId);
   return updated;
@@ -425,11 +480,19 @@ export async function approveReschedule(hrId, interviewId, input) {
       return { ...row, applicationId: found.applicationId, applicationStatus: A.INTERVIEW_CONFIRMED };
     });
   } catch (error) {
-    await link.onFail();
-    if (error.code === "23505" && error.constraint === "interview_one_open_per_application") {
-      throw conflict("This application already has an open interview. Refresh the page.");
+    const saved = await settleFailedSave(
+      error,
+      link,
+      () => findSavedAttempt({ applicationId: found.applicationId, attemptNumber: found.attemptNumber + 1 }, writtenBy(input, link)),
+      { interviewId },
+    );
+    if (!saved) {
+      if (error.code === "23505" && error.constraint === "interview_one_open_per_application") {
+        throw conflict("This application already has an open interview. Refresh the page.");
+      }
+      throw error;
     }
-    throw error;
+    next = { ...saved, applicationId: found.applicationId, applicationStatus: A.INTERVIEW_CONFIRMED };
   }
   await afterCommit(link, next.interviewId);
   return next;

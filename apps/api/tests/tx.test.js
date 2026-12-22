@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const client = Object.assign(new EventEmitter(), { query: vi.fn(), release: vi.fn() });
 vi.mock("../src/db/pool.js", () => ({ pool: { connect: vi.fn(async () => client) } }));
 
-const { withTransaction } = await import("../src/db/tx.js");
+const { BEGIN_SQL, withTransaction } = await import("../src/db/tx.js");
 const { logger } = await import("../src/lib/logger.js");
 const { dbErrorInfo } = await import("../src/lib/dbErrorInfo.js");
 
@@ -26,7 +26,14 @@ describe("withTransaction", () => {
     });
 
     expect(result).toBe(42);
-    expect(statements()).toEqual(["BEGIN", "select set_config('vera.actor_id', $1, true)", "update x", "COMMIT"]);
+    // item 87: BEGIN and the transaction-local idle limit go as ONE query (changed from "BEGIN")
+    expect(statements()).toEqual([
+      "BEGIN; SET LOCAL idle_in_transaction_session_timeout = '60s'",
+      "select set_config('vera.actor_id', $1, true)",
+      "update x",
+      "COMMIT",
+    ]);
+    expect(statements()[0]).toBe(BEGIN_SQL);
     expect(client.query.mock.calls[1][1]).toEqual(["actor-1"]);
     expect(client.release).toHaveBeenCalledOnce();
     expect(client.release).toHaveBeenCalledWith(undefined); // a healthy connection goes back to the pool
@@ -34,7 +41,7 @@ describe("withTransaction", () => {
 
   it("skips set_config for a system job (null actor)", async () => {
     await withTransaction(null, async () => {});
-    expect(statements()).toEqual(["BEGIN", "COMMIT"]);
+    expect(statements()).toEqual([BEGIN_SQL, "COMMIT"]); // item 87: was ["BEGIN", "COMMIT"]
   });
 
   it("a business error (e.g. a 409) rolls back, rethrows, and releases the healthy connection for reuse", async () => {
@@ -61,6 +68,83 @@ describe("withTransaction", () => {
 
     await expect(withTransaction("actor-1", (c) => c.query("update x"))).rejects.toBe(lost);
     expect(client.release).toHaveBeenCalledWith(lost);
+    // item 87 (added): a lost connection sends no ROLLBACK at all, and it happened before COMMIT: not commitUnknown
+    expect(statements()).not.toContain("ROLLBACK");
+    expect(lost.commitUnknown).toBeUndefined();
+  });
+
+  it("item 87: a server error whose ROLLBACK then fails still closes the connection (the old coverage of a failed ROLLBACK)", async () => {
+    const refused = Object.assign(new Error("duplicate key"), { code: "23505" });
+    client.query.mockImplementation(async (sql) => {
+      if (sql === "update x") throw refused;
+      if (sql === "ROLLBACK") throw new Error("Client was closed and is not queryable");
+      return { rows: [] };
+    });
+
+    await expect(withTransaction("actor-1", (c) => c.query("update x"))).rejects.toBe(refused);
+    expect(statements().at(-1)).toBe("ROLLBACK");
+    expect(client.release).toHaveBeenCalledWith(refused);
+    expect(refused.commitUnknown).toBeUndefined();
+  });
+
+  it("item 87: a COMMIT lost on the network → commitUnknown, no ROLLBACK, the client destroyed", async () => {
+    const lost = Object.assign(new Error("Connection terminated unexpectedly"), { code: "08006" });
+    client.query.mockImplementation(async (sql) => {
+      if (sql === "COMMIT") throw lost;
+      return { rows: [] };
+    });
+
+    await expect(withTransaction("actor-1", (c) => c.query("update x"))).rejects.toBe(lost);
+    expect(lost.commitUnknown).toBe(true);
+    expect(statements()).not.toContain("ROLLBACK");
+    expect(client.release).toHaveBeenCalledWith(lost);
+  });
+
+  it("item 87: a COMMIT that times out → commitUnknown too", async () => {
+    const slow = new Error("Query read timeout");
+    client.query.mockImplementation(async (sql) => {
+      if (sql === "COMMIT") throw slow;
+      return { rows: [] };
+    });
+    await expect(withTransaction(null, async () => {})).rejects.toBe(slow);
+    expect(slow.commitUnknown).toBe(true);
+    expect(client.release).toHaveBeenCalledWith(slow);
+  });
+
+  it("item 87: a COMMIT the server refuses (a deferred check) is a known failure: not commitUnknown; ROLLBACK as before", async () => {
+    const refused = Object.assign(new Error("check violation"), { code: "23514" });
+    client.query.mockImplementation(async (sql) => {
+      if (sql === "COMMIT") throw refused;
+      return { rows: [] };
+    });
+    await expect(withTransaction(null, async () => {})).rejects.toBe(refused);
+    expect(refused.commitUnknown).toBeUndefined();
+    expect(statements().at(-1)).toBe("ROLLBACK");
+    expect(client.release).toHaveBeenCalledWith(undefined); // the ROLLBACK worked: reused
+  });
+
+  it("item 87: a query timeout inside fn → no ROLLBACK (it would wait behind the stuck query), the client destroyed, not commitUnknown", async () => {
+    const slow = new Error("Query read timeout");
+    client.query.mockImplementation(async (sql) => {
+      if (sql === "update x") throw slow;
+      return { rows: [] };
+    });
+    await expect(withTransaction("actor-1", (c) => c.query("update x"))).rejects.toBe(slow);
+    expect(statements()).not.toContain("ROLLBACK");
+    expect(statements()).not.toContain("COMMIT");
+    expect(slow.commitUnknown).toBeUndefined();
+    expect(client.release).toHaveBeenCalledWith(slow);
+  });
+
+  it("item 87: the server ended the idle transaction (25P03) → treated as a dropped connection", async () => {
+    const ended = Object.assign(new Error("terminating connection due to idle-in-transaction timeout"), { code: "25P03" });
+    client.query.mockImplementation(async (sql) => {
+      if (sql === "update x") throw ended;
+      return { rows: [] };
+    });
+    await expect(withTransaction("actor-1", (c) => c.query("update x"))).rejects.toBe(ended);
+    expect(statements()).not.toContain("ROLLBACK");
+    expect(client.release).toHaveBeenCalledWith(ended);
   });
 
   it("a client 'error' event mid-transaction is logged and does not throw; the transaction rejects normally", async () => {

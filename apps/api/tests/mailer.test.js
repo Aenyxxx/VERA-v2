@@ -148,9 +148,13 @@ describe("createMailer", () => {
       port: 465,
       secure: true,
       auth: { user: "agency@gmail.com", pass: "app-password" },
+      // item 87 (added to the exact object): every SMTP wait is bounded; the socket limit 30 s
+      connectionTimeout: 10_000,
+      greetingTimeout: 10_000,
+      socketTimeout: 30_000,
     });
     createMailer({ ...ENV, SMTP_PORT: 587 });
-    expect(createTransport.mock.lastCall[0]).toMatchObject({ port: 587, secure: false });
+    expect(createTransport.mock.lastCall[0]).toMatchObject({ port: 587, secure: false, socketTimeout: 30_000 });
   });
 });
 

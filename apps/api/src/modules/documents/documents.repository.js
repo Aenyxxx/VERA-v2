@@ -37,6 +37,17 @@ export async function findCurrentDocument(applicantId, documentId, db = pool) {
   return rows[0] ?? null;
 }
 
+/** Item 87: the applicant's document stored at this file (a save whose COMMIT answer was lost), as insertDocument returns it. */
+export async function findDocumentByPath(applicantId, filePath, db = pool) {
+  const { rows } = await db.query(
+    `select ${DOCUMENT_COLUMNS}
+       from public.supporting_document
+      where applicant_id = $1 and file_path = $2`,
+    [applicantId, filePath],
+  );
+  return rows[0] ?? null;
+}
+
 /** FR-DOC-04: a replaced document is no longer current. Returns the retired ids (deleteUnusedDocuments decides). */
 export async function retireDocument(client, applicantId, documentId) {
   const { rows } = await client.query(

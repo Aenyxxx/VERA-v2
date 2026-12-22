@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { TriangleAlert } from "lucide-react";
+import { Info, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
@@ -13,6 +13,7 @@ import { reviewIssues } from "@/features/profile/fields";
 import { initials } from "@/features/profile/initials";
 import { ProfileForm } from "@/features/profile/ProfileForm";
 import { ProfilePhotoPicker } from "@/features/profile/ProfilePhotoPicker";
+import { toFormValues } from "@/features/profile/schemas";
 import { JobsEditor } from "@/features/employment/JobsEditor";
 import { SkillChips } from "@/features/extracted/SkillChips";
 import { CaptureCheck } from "@/features/resume/CaptureCheck";
@@ -26,11 +27,18 @@ import { cn } from "@/lib/utils";
 
 export const SETUP_DRAFT_TEXT =
   "You were reviewing your resume in this tab. Restore it to continue where you left off. Your profile photo was not kept; choose it again.";
-export const RESUME_NOT_FOUND = "We could not find the resume you uploaded. Upload it again to continue.";
+// Item 87 (owner): one text for "the uploaded resume is gone" (no draft, or its file is gone). Was: "We could not find
+// the resume you uploaded. Upload it again to continue."
+export const RESUME_NOT_FOUND = "Please upload your resume again.";
+export const ALREADY_SAVED = "Your profile is already saved. Please check your details.";
+export const CHECK_AGAIN_NOTE = "Your resume was read again. Check your skills and work history: they come from the new file.";
 
-// Confirm's 422 when no uploaded resume is waiting (applicant-profile.service.js confirmProfile; the text is pinned by
-// apps/api/tests/profile.confirm.test.js).
-const noResumeDraft = (error) => error instanceof ApiError && error.status === 422 && error.message === "Upload your resume first.";
+// Item 87: Confirm's answers are told apart by their code (applicant-profile.service.js), never by the message text.
+const hasCode = (error, code) => error instanceof ApiError && error.code === code;
+// The previous press got no answer (the browser lost the connection) or a 503: it may have saved.
+const answerLost = (error) => error instanceof ApiError && (error.status === 0 || error.status === 503);
+// The simple fields kept when the resume has to be uploaded again (the address dropdowns follow the new file).
+const SIMPLE_FIELDS = ["firstName", "middleName", "lastName", "suffix", "contactNumber", "birthdate", "gender", "heightCm", "addressLine", "educationLevel"];
 
 /** Item 88: an entry of the invalid-fields list takes the applicant there (scrolled to the middle, focused). */
 function focusOn(element) {
@@ -65,6 +73,8 @@ function Step({ number, label, active }) {
  * Item 88: Confirm also checks the skills and the jobs in the browser (the API's rules, fields.js checkReview), so one
  * press lists every field to fix at the bottom ("Skill 3", "Work history 2: Start month", then the profile fields),
  * together with what the API's 400 still says (`sent` = the jobs and skills that went with that confirm).
+ * Item 87: a failed Confirm keeps the form as typed and shows the API's message; nothing is sent again by itself.
+ * PROFILE_EXISTS → My Profile with "check your details"; UPLOAD_AGAIN → the upload step, the typed simple fields kept.
  */
 export default function Setup() {
   const navigate = useNavigate();
@@ -89,7 +99,10 @@ export default function Setup() {
   const draft = useFormDraft(DRAFT_FORMS.setup, "profile");
   const [restoredValues, setRestoredValues] = useState(null); // the ProfileForm values of a restored draft
   const [notice, setNotice] = useState(""); // shown on the upload step (the uploaded resume was not found)
+  const [checkAgain, setCheckAgain] = useState(false); // item 87: the review after an "upload again" shows CHECK_AGAIN_NOTE
   const profileValues = useRef(null);
+  const typedBeforeUpload = useRef(null); // item 87: the simple fields the applicant typed, re-applied after the new parse
+  const lastPressLost = useRef(false); // item 87: the previous Confirm ended in 503 / no answer (it may have saved)
   const keep = draft.save;
   const draftData = useCallback(
     () => (parsed ? { parsed, checked, skills, jobs, profile: profileValues.current } : null),
@@ -123,9 +136,23 @@ export default function Setup() {
     setSent(null);
     setRestoredValues(null);
     setNotice("");
+    setCheckAgain(false);
     profileValues.current = null;
+    typedBeforeUpload.current = null;
+    lastPressLost.current = false;
     parse.reset();
     confirm.reset();
+  }
+
+  /** Item 87: the simple fields whose value differs from what the resume filled in (typed by the applicant), or null. */
+  function typedFields() {
+    const values = profileValues.current;
+    if (!values) return null;
+    const autoFilled = toFormValues(profile ?? {});
+    const typed = Object.fromEntries(
+      SIMPLE_FIELDS.filter((name) => values[name] !== undefined && String(values[name]) !== autoFilled[name]).map((name) => [name, values[name]]),
+    );
+    return Object.keys(typed).length > 0 ? typed : null;
   }
 
   function upload(file) {
@@ -133,11 +160,29 @@ export default function Setup() {
     parse.mutate(file, {
       onSuccess: (result) => {
         draft.discard(); // an older draft described the resume this upload replaced
-        setRestoredValues(null);
+        // item 87: after "upload again", what the applicant typed wins over the new file's auto-fill
+        const typed = typedBeforeUpload.current;
+        typedBeforeUpload.current = null;
+        setRestoredValues(typed ? { ...toFormValues(result.profile ?? {}), ...typed } : null);
         profileValues.current = null;
         setParsed(result);
       },
     });
+  }
+
+  /** The profile is saved: the header and the guards learn it, the photo goes up (if asked), then My Profile. */
+  async function finishSaved({ message, withPhoto, kind = "success" }) {
+    draft.clear(); // item 72
+    queryClient.setQueryData(["me", session.user.id], (current) => ({ ...current, hasProfile: true }));
+    toast[kind](message);
+    if (photo && withPhoto) {
+      try {
+        await uploadPhoto.mutateAsync(photo);
+      } catch {
+        toast.warning("Your profile is saved, but the photo was not uploaded. Add it on My Profile.");
+      }
+    }
+    navigate("/applicant", { replace: true });
   }
 
   function handleConfirm(values) {
@@ -149,25 +194,25 @@ export default function Setup() {
     setSent({ jobs: reviewedJobs, skills: reviewedSkills });
     confirm.mutate(body, {
       onError: (error) => {
-        // Item 72: the uploaded resume is no longer waiting (e.g. a restored draft after it was used or removed).
-        if (!noResumeDraft(error)) return;
+        const previousLost = lastPressLost.current;
+        lastPressLost.current = answerLost(error);
+        // Item 87: the profile is already saved (another tab, or this press's earlier answer was lost). It may differ
+        // from this form, so My Profile opens with "check your details"; the photo only when the last press got no answer.
+        if (hasCode(error, "PROFILE_EXISTS")) {
+          finishSaved({ message: ALREADY_SAVED, withPhoto: previousLost, kind: "info" });
+          return;
+        }
+        // Item 72 / item 87: the uploaded resume is gone (no draft, its file is gone, or another tab replaced it).
+        // Back to the upload step; the simple fields typed so far come back after the new parse.
+        if (!hasCode(error, "UPLOAD_AGAIN")) return;
+        const typed = typedFields();
         draft.clear();
         startOver();
+        typedBeforeUpload.current = typed;
+        setCheckAgain(true);
         setNotice(RESUME_NOT_FOUND);
       },
-      onSuccess: async () => {
-        draft.clear(); // item 72
-        queryClient.setQueryData(["me", session.user.id], (current) => ({ ...current, hasProfile: true }));
-        toast.success("Profile confirmed");
-        if (photo) {
-          try {
-            await uploadPhoto.mutateAsync(photo);
-          } catch {
-            toast.warning("Your profile is saved, but the photo was not uploaded. Add it on My Profile.");
-          }
-        }
-        navigate("/applicant", { replace: true });
-      },
+      onSuccess: () => finishSaved({ message: "Profile confirmed", withPhoto: true }),
     });
   }
 
@@ -226,6 +271,13 @@ export default function Setup() {
               />
             </div>
             <p className="mb-4 text-body text-muted-foreground">Check your profile and fill in any missing fields.</p>
+            {checkAgain && (
+              // item 87: after "Please upload your resume again": the typed fields were kept, skills and jobs are new
+              <p role="note" className="mb-6 flex gap-2 rounded-md bg-info-soft px-3 py-2 text-body text-info">
+                <Info className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                {CHECK_AGAIN_NOTE}
+              </p>
+            )}
             {parsed.warnings.length > 0 && (
               <div className="mb-6 flex gap-2 rounded-md bg-warning-soft px-3 py-2 text-body text-warning">
                 <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />

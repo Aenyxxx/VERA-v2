@@ -7,8 +7,10 @@ import "dotenv/config";
 import { PASSWORD_HINT, PASSWORD_PATTERN, ROLES } from "@vera/shared";
 import { z } from "zod";
 
-import { pool } from "../src/db/pool.js";
+import { pool, useLongQueryLimit } from "../src/db/pool.js";
 import { supabaseAdmin } from "../src/lib/supabaseAdmin.js";
+
+useLongQueryLimit(); // item 87: a script may wait longer than a request (60 s per query)
 
 // FR-AUTH-02, one rule shared with User Management (@vera/shared).
 const password = z.string().regex(PASSWORD_PATTERN, PASSWORD_HINT);

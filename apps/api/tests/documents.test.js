@@ -164,6 +164,36 @@ describe("POST /api/applicant/documents", () => {
     expect(res.status).toBe(500);
     expect(storage.removeFiles).toHaveBeenCalledWith("documents", [expect.stringMatching(new RegExp(`^${APPLICANT_ID}/`))]);
   });
+
+  // Item 87: the transaction ran and its COMMIT was sent, but the answer was lost (db/tx.js: commitUnknown).
+  const loseCommitAnswer = () =>
+    withTransaction.mockImplementationOnce(async (_actor, fn) => {
+      await fn(txClient);
+      throw Object.assign(new Error("Connection terminated unexpectedly"), { code: "08006", commitUnknown: true });
+    });
+  const pathRead = (answer) => {
+    const base = pool.query.getMockImplementation();
+    pool.query.mockImplementation(async (sql, params) => (sql.includes("and file_path = $2") ? answer(params) : base(sql, params)));
+  };
+  const SAVED_ROW = { documentId: "new-doc", documentType: "diploma", label: null, fileName: "doc.pdf", fileSizeBytes: 209, verificationStatus: "pending" };
+
+  it("item 87: COMMIT answer lost, a row points at the new file → 201 with the document as saved; the new file kept", async () => {
+    loseCommitAnswer();
+    pathRead((params) => ({ rows: params[0] === APPLICANT_ID && params[1] === storage.uploadFile.mock.calls[0][1] ? [SAVED_ROW] : [] }));
+    const res = await upload({ documentType: "diploma" });
+    expect(res.status).toBe(201);
+    expect(res.body.data).toEqual(SAVED_ROW);
+    expect(storage.removeFiles).not.toHaveBeenCalled(); // the replaced files the lost transaction deleted are unknown: kept
+  });
+
+  it("item 87: COMMIT answer lost, not found → 503 'check if it was saved'; the new file kept", async () => {
+    loseCommitAnswer();
+    pathRead(() => ({ rows: [] }));
+    const res = await upload({ documentType: "diploma" });
+    expect(res.status).toBe(503);
+    expect(res.body.error).toEqual({ code: "CONNECTION", message: "Connection problem. Please check if it was saved before trying again." });
+    expect(storage.removeFiles).not.toHaveBeenCalled();
+  });
 });
 
 describe("replaced document cleanup (Oct 19 change 7)", () => {

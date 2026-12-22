@@ -85,6 +85,21 @@ describe("LoginForm", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Confirm your email first");
   });
 
+  it.each([
+    ["a dropped network", { name: "AuthRetryableFetchError", message: "Failed to fetch", status: 0 }, "Can't reach VERA right now. Check your connection and try again."],
+    ["a Supabase 503", { name: "AuthRetryableFetchError", message: "Service Unavailable", status: 503 }, "Can't reach VERA right now. Check your connection and try again."],
+    ["an answer that is not JSON", { name: "AuthUnknownError", message: "Unexpected token <" }, "We couldn't log you in. Please try again."],
+  ])("item 87: %s never says the password is wrong; the typed email stays", async (_label, error, text) => {
+    supabase.auth.signInWithPassword.mockResolvedValue({ data: {}, error });
+    const user = userEvent.setup();
+    render(<LoginForm />);
+    await fillAndSubmit(user);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(text);
+    expect(alert).not.toHaveTextContent("Incorrect email or password.");
+    expect(screen.getByLabelText("Email address")).toHaveValue("hr@vera.test");
+  });
+
   it("toggles password visibility with a labeled button", async () => {
     const user = userEvent.setup();
     render(<LoginForm />);

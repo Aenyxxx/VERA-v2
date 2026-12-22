@@ -102,7 +102,7 @@ describe("PUT /api/applicant/profile/photo (decision 48)", () => {
     expect(storage.uploadFile).toHaveBeenCalledWith("photos", path, expect.any(Buffer), "image/jpeg");
     expect(events.map((e) => (Array.isArray(e) ? e[0] : e))).toEqual([
       "upload", // the file is stored before the transaction
-      "BEGIN",
+      "BEGIN;", // item 87: BEGIN + SET LOCAL idle_in_transaction_session_timeout, one query (was "BEGIN")
       "select", // set_config vera.actor_id
       "select", // lockOwnPhoto … for update
       "update",
@@ -127,7 +127,7 @@ describe("PUT /api/applicant/profile/photo (decision 48)", () => {
 
   it("a failed transaction removes the NEW file and keeps the old one (500)", async () => {
     client.query.mockImplementation(async (sql) => {
-      if (sql.startsWith("ROLLBACK") || sql === "BEGIN" || sql.includes("set_config")) return { rows: [] };
+      if (sql.startsWith("ROLLBACK") || sql.startsWith("BEGIN") || sql.includes("set_config")) return { rows: [] };
       if (sql.includes("for update")) return { rows: [own] };
       throw new Error("db down");
     });
@@ -137,6 +137,49 @@ describe("PUT /api/applicant/profile/photo (decision 48)", () => {
     expect(storage.removeFiles).toHaveBeenCalledTimes(1);
     expect(storage.removeFiles).toHaveBeenCalledWith("photos", [uploadedPath()]);
     expect(storage.removeFiles).not.toHaveBeenCalledWith("photos", [OLD_PATH]);
+  });
+
+  // Item 87: the COMMIT is sent but its answer never comes back (the network dropped): saved or not is unknown.
+  const loseCommitAnswer = () => {
+    const base = client.query.getMockImplementation();
+    client.query.mockImplementation(async (sql, params) => {
+      if (sql === "COMMIT") {
+        events.push("COMMIT");
+        throw Object.assign(new Error("Connection terminated unexpectedly"), { code: "08006" });
+      }
+      return base(sql, params);
+    });
+  };
+  const savedPhotoRead = (answer) => {
+    const base = pool.query.getMockImplementation();
+    pool.query.mockImplementation(async (sql, params) => (sql.includes("and photo_path = $2") ? answer(params) : base(sql, params)));
+  };
+
+  it("item 87: COMMIT answer lost, the read finds the new photo → 200 as usual: the OLD file removed after, the new one kept", async () => {
+    loseCommitAnswer();
+    savedPhotoRead((params) => ({ rows: params[1] === uploadedPath() ? [{ photoUpdatedAt: UPDATED_AT }] : [] }));
+    const res = await put(jpeg(800, 800));
+
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({ url: `https://storage.test/photos/${uploadedPath()}?token=t`, updatedAt: UPDATED_AT });
+    expect(storage.removeFiles).toHaveBeenCalledTimes(1);
+    expect(storage.removeFiles).toHaveBeenCalledWith("photos", [OLD_PATH]);
+    expect(events).not.toContain("ROLLBACK");
+  });
+
+  it("item 87: COMMIT answer lost, not found (or the read fails too) → 503 'check if it was saved'; nothing removed", async () => {
+    for (const answer of [() => ({ rows: [] }), () => Promise.reject(new Error("Connection terminated unexpectedly"))]) {
+      vi.clearAllMocks();
+      events.length = 0;
+      storage.uploadFile.mockImplementation(async (bucket, path) => events.push(["upload", bucket, path]));
+      loseCommitAnswer();
+      savedPhotoRead(answer);
+      const res = await put(jpeg(800, 800));
+
+      expect(res.status).toBe(503);
+      expect(res.body.error).toEqual({ code: "CONNECTION", message: "Connection problem. Please check if it was saved before trying again." });
+      expect(storage.removeFiles).not.toHaveBeenCalled(); // the new file may be the saved photo; the old one may still be in use
+    }
   });
 
   it("the old file failing to delete still answers 200 and logs the applicant id only", async () => {
@@ -195,7 +238,7 @@ describe("DELETE /api/applicant/profile/photo", () => {
 
     expect(res.status).toBe(200);
     expect(res.body.data).toEqual({ url: null });
-    expect(events.map((e) => (Array.isArray(e) ? e[0] : e))).toEqual(["BEGIN", "select", "select", "update", "COMMIT", "remove"]);
+    expect(events.map((e) => (Array.isArray(e) ? e[0] : e))).toEqual(["BEGIN;", "select", "select", "update", "COMMIT", "remove"]); // item 87: was "BEGIN"
     expect(events.find((e) => e[0] === "update")[1]).toEqual([APPLICANT_ID, null]);
     expect(events.at(-1)).toEqual(["remove", "photos", [OLD_PATH]]);
   });

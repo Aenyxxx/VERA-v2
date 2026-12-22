@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { withTransaction } from "../../db/tx.js";
+import { commitUnknown } from "../../lib/connectionErrors.js";
 import { notFound } from "../../lib/errors.js";
 import { logger } from "../../lib/logger.js";
 import { removeFiles, signedUrl, signedUrls, uploadFile } from "../../lib/storage.js";
@@ -37,7 +38,8 @@ async function logoUrlOrNull(companyId, logoPath) {
  * PUT /api/admin/companies/:id/logo (HR and admin): store the new file first (storage is not transactional), then
  * point the company at it under the company row lock; the old file is removed only after COMMIT. If the transaction
  * fails, the new file is removed (a failed removal is only logged) and the transaction's own error is returned. The
- * path uses the id as stored (never the URL's spelling).
+ * path uses the id as stored (never the URL's spelling). Item 87: a lost COMMIT answer is settled by a read instead
+ * (saved → the normal answer; else the new file is kept and the 503 says to check).
  * @param {{ userId: string, companyId: string, file: { buffer: Buffer }, image: { mime: string, ext: string } }} input
  * @returns {{ url: string|null }} a signed link to the new logo; null if the link cannot be made (the logo is saved)
  */
@@ -57,12 +59,22 @@ export async function saveLogo({ userId, companyId, file, image }) {
       return locked.logoPath;
     });
   } catch (error) {
-    try {
-      await removeFiles(LOGO_BUCKET, [logoPath]);
-    } catch {
-      logger.error({ companyId: company.companyId }, "new company logo not removed after a failed save");
+    if (commitUnknown(error)) {
+      // Item 87: the COMMIT answer was lost. Never remove the new file: read whether the company points at it.
+      const now = await findCompanyLogo(company.companyId).catch(() => null);
+      if (now?.logoPath !== logoPath) {
+        logger.warn({ companyId: company.companyId }, "company logo save unknown: new file kept");
+        throw error; // 503 "check if it was saved"
+      }
+      oldPath = company.logoPath; // saved: the logo read before the upload is the old one
+    } else {
+      try {
+        await removeFiles(LOGO_BUCKET, [logoPath]);
+      } catch {
+        logger.error({ companyId: company.companyId }, "new company logo not removed after a failed save");
+      }
+      throw error;
     }
-    throw error;
   }
 
   await removeOldLogo(company.companyId, oldPath);

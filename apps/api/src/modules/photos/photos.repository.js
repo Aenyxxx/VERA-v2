@@ -37,6 +37,15 @@ export async function setPhotoPath(client, applicantId, photoPath) {
   return rows[0]?.photoUpdatedAt ?? null;
 }
 
+/** Item 87: photo_updated_at when the applicant's photo IS this file (a save whose COMMIT answer was lost), else null. */
+export async function findSavedPhoto(userId, photoPath, db = pool) {
+  const { rows } = await db.query(
+    `select photo_updated_at as "photoUpdatedAt" from public.applicant where user_account_id = $1 and photo_path = $2`,
+    [userId, photoPath],
+  );
+  return rows[0] ?? null;
+}
+
 /** Staff read: the photo path of any applicant, or null when the applicant does not exist. */
 export async function findPhotoByApplicant(applicantId) {
   const { rows } = await pool.query(

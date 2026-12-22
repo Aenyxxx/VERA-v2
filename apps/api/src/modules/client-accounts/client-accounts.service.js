@@ -6,6 +6,7 @@
 import { ACCOUNT_STATUS, ROLES } from "@vera/shared";
 
 import { withTransaction } from "../../db/tx.js";
+import { commitUnknown } from "../../lib/connectionErrors.js";
 import { AppError, conflict, notFound, validationError } from "../../lib/errors.js";
 import { logger } from "../../lib/logger.js";
 import { blockSignIn, unblockSignIn } from "../../lib/signIn.js";
@@ -38,6 +39,8 @@ export function getClientAccounts({ companyId }) {
  * - The transaction fails: the auth user is deleted again (user_account cascades from auth.users), then 502. If that
  *   delete also fails, the half-made account (role client, no company_user) is refused on every client route and is
  *   not listed; only its id and a code are logged ("CLIENT_ACCOUNT_ORPHAN"), never the email.
+ * - Item 87: the COMMIT answer was lost → the sign-in is never deleted; a read decides (saved → the account as usual;
+ *   else "CLIENT_ACCOUNT_UNKNOWN" is logged and the 503 says to check whether it was saved).
  * The password goes only to Supabase: never stored by VERA, logged, or returned.
  */
 export async function createClientAccount(actorId, { companyId, email, fullName, password }) {
@@ -66,6 +69,13 @@ export async function createClientAccount(actorId, { companyId, email, fullName,
       }
     });
   } catch (dbError) {
+    if (commitUnknown(dbError)) {
+      // Item 87: the COMMIT answer was lost. Never delete the sign-in: read whether the account was saved.
+      const saved = await findClientAccount(userId).catch(() => null);
+      if (saved) return saved;
+      logger.warn({ code: "CLIENT_ACCOUNT_UNKNOWN", userId }, "create client account: save unknown, sign-in kept");
+      throw dbError; // 503 "check if it was saved"
+    }
     const { error: deleteError } = await supabaseAdmin.auth.admin.deleteUser(userId);
     if (deleteError) {
       logger.error({ code: "CLIENT_ACCOUNT_ORPHAN", userId, status: deleteError.status }, "create client account: cleanup failed");

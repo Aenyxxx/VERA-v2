@@ -163,7 +163,7 @@ describe("PUT /api/admin/companies/:id/logo (item 82)", () => {
     expect(storage.uploadFile).toHaveBeenCalledWith("logos", path, expect.any(Buffer), "image/png");
     expect(kinds()).toEqual([
       "upload", // the file is stored before the transaction
-      "BEGIN",
+      "BEGIN;", // item 87: BEGIN + SET LOCAL idle_in_transaction_session_timeout, one query (was "BEGIN")
       "select", // set_config vera.actor_id
       "select", // lockCompanyLogo … for no key update
       "update",
@@ -287,7 +287,7 @@ describe("PUT /api/admin/companies/:id/logo (item 82)", () => {
 
   it("a failed transaction removes the NEW file and keeps the old one (500)", async () => {
     client.query.mockImplementation(async (sql) => {
-      if (sql.startsWith("ROLLBACK") || sql === "BEGIN" || sql.includes("set_config")) return { rows: [] };
+      if (sql.startsWith("ROLLBACK") || sql.startsWith("BEGIN") || sql.includes("set_config")) return { rows: [] };
       if (sql.includes("for no key update")) return { rows: [company] };
       throw new Error("db down");
     });
@@ -298,6 +298,52 @@ describe("PUT /api/admin/companies/:id/logo (item 82)", () => {
     expect(storage.removeFiles).toHaveBeenCalledTimes(1);
     expect(storage.removeFiles).toHaveBeenCalledWith("logos", [uploadedPath()]);
     expect(storage.removeFiles).not.toHaveBeenCalledWith("logos", [OLD_PATH]);
+    expect(storage.signedUrl).not.toHaveBeenCalled();
+  });
+
+  // Item 87: the COMMIT is sent but its answer never comes back: saved or not is unknown; a read decides.
+  const loseCommitAnswer = () => {
+    const base = client.query.getMockImplementation();
+    client.query.mockImplementation(async (sql, params) => {
+      if (sql === "COMMIT") {
+        events.push("COMMIT");
+        throw Object.assign(new Error("Connection terminated unexpectedly"), { code: "08006" });
+      }
+      return base(sql, params);
+    });
+  };
+  // findCompanyLogo: the first read (before the upload) sees the old logo, the read after the failure sees `after()`
+  const logoReads = (after) => {
+    const base = pool.query.getMockImplementation();
+    let reads = 0;
+    pool.query.mockImplementation(async (sql, params) => {
+      if (!sql.includes("from public.company where company_id = $1::uuid")) return base(sql, params);
+      reads += 1;
+      return reads === 1 ? { rows: [company] } : after();
+    });
+  };
+
+  it("item 87: COMMIT answer lost, the company points at the new logo → 200 as usual: the OLD file removed, the new one kept", async () => {
+    loseCommitAnswer();
+    logoReads(() => ({ rows: [{ companyId: COMPANY_ID, logoPath: uploadedPath() }] }));
+    storage.signedUrl.mockResolvedValueOnce("https://storage.test/logos/new?token=t");
+    const res = await put(png(200, 200));
+
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({ url: "https://storage.test/logos/new?token=t" });
+    expect(storage.removeFiles).toHaveBeenCalledTimes(1);
+    expect(storage.removeFiles).toHaveBeenCalledWith("logos", [OLD_PATH]);
+    expect(events).not.toContain("ROLLBACK");
+  });
+
+  it("item 87: COMMIT answer lost, the company still shows the old logo → 503 'check if it was saved'; nothing removed", async () => {
+    loseCommitAnswer();
+    logoReads(() => ({ rows: [company] }));
+    const res = await put(png(200, 200));
+
+    expect(res.status).toBe(503);
+    expect(res.body.error).toEqual({ code: "CONNECTION", message: "Connection problem. Please check if it was saved before trying again." });
+    expect(storage.removeFiles).not.toHaveBeenCalled();
     expect(storage.signedUrl).not.toHaveBeenCalled();
   });
 
@@ -327,7 +373,7 @@ describe("PUT /api/admin/companies/:id/logo (item 82)", () => {
 
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ data: { url: null } });
-    expect(kinds()).toEqual(["upload", "BEGIN", "select", "select", "update", "COMMIT", "remove"]);
+    expect(kinds()).toEqual(["upload", "BEGIN;", "select", "select", "update", "COMMIT", "remove"]); // item 87: was "BEGIN"
     expect(events.find((e) => e[0] === "update")[1]).toEqual([COMPANY_ID, uploadedPath()]);
     expect(events.at(-1)).toEqual(["remove", "logos", [OLD_PATH]]);
     expect(storage.signedUrl).toHaveBeenCalledWith("logos", uploadedPath());
@@ -337,7 +383,7 @@ describe("PUT /api/admin/companies/:id/logo (item 82)", () => {
 
   it("a failed transaction whose NEW file cannot be removed: the transaction's own error is returned (500), the company id logged", async () => {
     client.query.mockImplementation(async (sql) => {
-      if (sql.startsWith("ROLLBACK") || sql === "BEGIN" || sql.includes("set_config")) return { rows: [] };
+      if (sql.startsWith("ROLLBACK") || sql.startsWith("BEGIN") || sql.includes("set_config")) return { rows: [] };
       if (sql.includes("for no key update")) return { rows: [company] };
       throw new Error("db down");
     });
@@ -382,7 +428,7 @@ describe("PUT /api/admin/companies/:id/logo (item 82)", () => {
     await get("/api/client/company/logo"); // the client's link not created
     role = "hr";
     client.query.mockImplementation(async (sql) => {
-      if (sql.startsWith("ROLLBACK") || sql === "BEGIN" || sql.includes("set_config")) return { rows: [] };
+      if (sql.startsWith("ROLLBACK") || sql.startsWith("BEGIN") || sql.includes("set_config")) return { rows: [] };
       if (sql.includes("for no key update")) return { rows: [company] };
       throw new Error("db down");
     });
@@ -415,7 +461,7 @@ describe("DELETE /api/admin/companies/:id/logo", () => {
 
     expect(res.status).toBe(200);
     expect(res.body.data).toEqual({ url: null });
-    expect(kinds()).toEqual(["BEGIN", "select", "select", "update", "COMMIT", "remove"]);
+    expect(kinds()).toEqual(["BEGIN;", "select", "select", "update", "COMMIT", "remove"]); // item 87: was "BEGIN"
     expect(events.find((e) => e[0] === "update")[1]).toEqual([COMPANY_ID, null]);
     expect(events.at(-1)).toEqual(["remove", "logos", [OLD_PATH]]);
     expect(storage.uploadFile).not.toHaveBeenCalled();

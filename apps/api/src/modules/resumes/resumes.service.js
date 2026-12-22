@@ -6,9 +6,10 @@ import { commitVersion, lockForVersion, prepareVersion } from "../../domain/data
 import { RESUME_TYPES } from "../../lib/fileTypes.js";
 
 import { withTransaction } from "../../db/tx.js";
-import { businessRule, conflict, notFound } from "../../lib/errors.js";
+import { commitUnknown } from "../../lib/connectionErrors.js";
+import { AppError, conflict, connectionProblem, notFound } from "../../lib/errors.js";
 import { logger } from "../../lib/logger.js";
-import { moveFile, removeFiles, signedUrl, uploadFile } from "../../lib/storage.js";
+import { copyFile, removeFiles, signedUrl, uploadFile } from "../../lib/storage.js";
 import { extractResume } from "../../lib/svcClient.js";
 import { insertExtraction, insertResume } from "../applicant-profile/applicant-profile.repository.js";
 import { findApplicantId } from "../documents/documents.repository.js";
@@ -23,11 +24,19 @@ import {
   findCurrentResume,
   findDraft,
   hasPendingOffer,
+  resumePathSaved,
   upsertDraft,
 } from "./resumes.repository.js";
 
 const BUCKET = "resumes";
 const PENDING_OFFER = "Answer your pending job offer or invitation first.";
+
+// Item 87: the web acts on these codes, never on the message text.
+export const UPLOAD_AGAIN = "Please upload your resume again.";
+/** The uploaded resume is gone (its file, or at Confirm its draft) → 422; it changed during the save → 409. */
+export const uploadAgain = (status = 422) => new AppError(status, "UPLOAD_AGAIN", UPLOAD_AGAIN);
+/** Replace resume with no uploaded draft (also: another tab already used it). */
+export const noDraft = () => new AppError(422, "NO_DRAFT", "Upload your new resume first.");
 
 const filled = (text) => String(text ?? "").trim() !== "";
 
@@ -77,6 +86,22 @@ async function savedJobsOf(userId, replacing) {
 }
 
 /**
+ * Item 87: the draft upsert failed. Surely not saved → the new file is removed (as before) and false. Its answer was lost
+ * (commitUnknown) → read the draft: it points at the new file → saved after all (true); otherwise, or when the read
+ * fails too, both files are kept (the row may point at either) and a 503 follows (pressing Upload again is safe).
+ */
+async function draftSavedAfterAll(error, userId, filePath) {
+  if (!commitUnknown(error)) {
+    await removeFiles(BUCKET, [filePath]).catch(() => {});
+    return false;
+  }
+  const draft = await findDraft(userId).catch(() => null);
+  if (draft?.filePath === filePath) return true;
+  logger.warn({ userId }, "resume draft save unknown: files kept");
+  throw connectionProblem();
+}
+
+/**
  * Upload & parse (FR-PROF-01..03): svc /extract first, then store the PDF and the extraction as a draft.
  * Nothing is saved when the svc rejects the file. The profile is created only on confirm (FR-PROF-04).
  * Decision 16: with a confirmed profile the draft is a replacement resume (see replaceResume); the profile is not
@@ -105,8 +130,7 @@ export async function parseResume({ userId, email, file, fileType = RESUME_TYPES
       extraction,
     });
   } catch (error) {
-    await removeFiles(BUCKET, [filePath]).catch(() => {});
-    throw error;
+    if (!(await draftSavedAfterAll(error, userId, filePath))) throw error;
   }
   if (previous) {
     await removeFiles(BUCKET, [previous.filePath]).catch(() => logger.warn("old resume draft file not removed"));
@@ -135,11 +159,68 @@ export async function parseResume({ userId, email, file, fileType = RESUME_TYPES
   return { profile: { ...profile, ...address, barangayCode, email }, ...result };
 }
 
+// ---------------------------------------------------------------- item 87: the draft file during Confirm / Replace
+//
+// The draft file stays where it is until the save has committed: a COPY at a path no other attempt uses
+// (<applicantId>/<new uuid>.<ext>) is made before the transaction (rule 7), the resume row points at the copy, and the
+// draft file is removed only after the commit. An attempt deletes only (a) its own copy, and only when its transaction
+// surely did not commit, or (b) the draft file once the save is known to be committed. No resume row ever points into
+// drafts/, so a file in use is never deleted. Pressing Confirm / Use this resume again always finds the draft file.
+
+/**
+ * Copies the draft file for this attempt and returns the copy's path. The draft file is gone → `whyMissing()` throws
+ * the right answer (another tab already saved: 409 PROFILE_EXISTS / 422 NO_DRAFT; else UPLOAD_AGAIN). A copy that
+ * failed otherwise is removed (best effort; only this attempt knows its path) and the error is thrown.
+ */
+export async function copyDraftFile(draft, applicantId, whyMissing) {
+  const filePath = `${applicantId}/${randomUUID()}.${draft.filePath.split(".").pop()}`;
+  try {
+    await copyFile(BUCKET, draft.filePath, filePath);
+  } catch (error) {
+    if (error.fileMissing) {
+      await whyMissing();
+      throw uploadAgain();
+    }
+    await removeFiles(BUCKET, [filePath]).catch(() => {});
+    throw error;
+  }
+  return filePath;
+}
+
+/** After the commit: the draft row is gone, so its file is not needed any more (best effort, ids only in the log). */
+export async function removeDraftFile(userId, draft) {
+  await removeFiles(BUCKET, [draft.filePath]).catch(() => logger.warn({ userId }, "resume draft file not removed"));
+}
+
+/**
+ * A failed save. Its COMMIT answer was lost (commitUnknown) → a resume row pointing at the copy means it committed:
+ * true (the caller finishes like a normal save). Not found, or the read fails too → the copy is KEPT (a slow COMMIT
+ * could still land) and a 503 follows: pressing again is safe, so the plain "Connection problem" message. Any other
+ * failure surely did not commit → this attempt's copy is removed (best effort) and false.
+ */
+export async function savedAfterAll(error, { userId, filePath }) {
+  if (!commitUnknown(error)) {
+    await removeFiles(BUCKET, [filePath]).catch(() => logger.warn({ userId }, "resume copy not removed after a failed save"));
+    return false;
+  }
+  if ((await resumePathSaved(filePath).catch(() => null)) === true) return true;
+  logger.warn({ userId }, "resume save unknown: copy and draft file kept");
+  throw connectionProblem();
+}
+
+/**
+ * Inside the save: delete exactly the draft that was read. Another tab replaced or used it meanwhile → 409
+ * UPLOAD_AGAIN, and the transaction rolls back.
+ */
+export async function deleteReadDraft(client, userId, draft) {
+  if ((await deleteDraft(client, userId, draft.filePath)) !== 1) throw uploadAgain(409);
+}
+
 /**
  * POST /api/applicant/resume/replace (decision 16, PRD FR-PROF-06/07, BR-13): the parsed draft becomes the current
  * resume. The old one is archived (file kept); applications already sent keep their own resume_id and matching. The
  * new resume starts unverified; the profile does not change. Refused while a job offer or invitation is pending.
- * The file is moved out of drafts/ before the transaction (storage is not transactional) and moved back on failure.
+ * Item 87: the draft file is copied before the transaction and removed after the commit (see copyDraftFile).
  * Decision 66 (option A, owner): `skills` / `jobs` = what the applicant reviewed after the Capture check (each absent
  * = the new file as read). The reviewed jobs replace the Employment history (reasons for leaving carried over from saved
  * jobs with the same title, employer and start month; a gap note kept while its gap remains).
@@ -148,7 +229,7 @@ export async function replaceResume(userId, { skills = null, jobs } = {}) {
   const applicantId = await findApplicantId(userId);
   if (!applicantId) throw conflict("Confirm your profile before replacing your resume.");
   const draft = await findDraft(userId);
-  if (!draft) throw businessRule("Upload your new resume first.");
+  if (!draft) throw noDraft();
   if (await hasPendingOffer(applicantId)) throw conflict(PENDING_OFFER);
   const { fileJobs, reviewed, workHistoryEdited } = reviewedJobs({
     workHistory: draft.extraction?.workHistory,
@@ -169,8 +250,10 @@ export async function replaceResume(userId, { skills = null, jobs } = {}) {
     mapSkills: true, // decision 50 Part B (MAT-06): a new file builds the skill list
   });
 
-  const filePath = `${applicantId}/${draft.filePath.split("/").pop()}`;
-  await moveFile(BUCKET, draft.filePath, filePath);
+  // item 87: the draft file gone → another tab used the draft (no draft row: 422 NO_DRAFT), else UPLOAD_AGAIN
+  const filePath = await copyDraftFile(draft, applicantId, async () => {
+    if (!(await findDraft(userId))) throw noDraft();
+  });
 
   try {
     await withTransaction(userId, async (client) => {
@@ -185,14 +268,14 @@ export async function replaceResume(userId, { skills = null, jobs } = {}) {
       });
       await insertExtraction(client, resumeId, draft.extraction); // matching reads it; the PDF is never re-sent
       await writeReviewedJobs(client, applicantId, { reviewed, fileJobs, replacing: true }); // decision 66
-      await deleteDraft(userId, client);
+      await deleteReadDraft(client, userId, draft); // item 87: exactly the draft that was read, else 409
       await commitVersion(client, plan, { actorId: userId });
     });
   } catch (error) {
-    await moveFile(BUCKET, filePath, draft.filePath).catch(() => logger.error("resume file not moved back to drafts"));
-    throw error;
+    if (!(await savedAfterAll(error, { userId, filePath }))) throw error;
   }
 
+  await removeDraftFile(userId, draft);
   return getCurrentResume(userId);
 }
 

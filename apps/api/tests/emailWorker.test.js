@@ -50,7 +50,7 @@ const pendingRow = (over = {}) => ({
  * Every client's queries are kept, so each test can check its own transaction. A client is an EventEmitter like a real
  * pg client: an 'error' event with no listener throws.
  */
-function fakePool(queue, { failOn = null } = {}) {
+function fakePool(queue, { failOn = null, failCode = "57P01" } = {}) {
   const clients = [];
   const pool = {
     connect: vi.fn(async () => {
@@ -64,7 +64,7 @@ function fakePool(queue, { failOn = null } = {}) {
             const next = queue.findIndex((row) => !params[0].includes(row.notification_id));
             return { rows: next === -1 ? [] : queue.splice(next, 1) };
           }
-          if (failOn && sql.startsWith("update") && failOn(sql, params)) throw Object.assign(new Error("db down"), { code: "57P01" });
+          if (failOn && sql.startsWith("update") && failOn(sql, params)) throw Object.assign(new Error("db down"), { code: failCode });
           return { rows: [] };
         }),
       });
@@ -226,8 +226,10 @@ describe("processOne / runEmailBatch", () => {
   });
 
   it("a DB error rolls back only that row's transaction; emails already committed stay sent, and the run stops", async () => {
+    // item 87: a server error (XX000), not 57P01: 57P01 means the server ended the connection (no ROLLBACK any more)
     const { pool, clients } = fakePool([pendingRow(), pendingRow({ notification_id: "n2" }), pendingRow({ notification_id: "n3" })], {
       failOn: (_sql, params) => params[0] === "n2",
+      failCode: "XX000",
     });
     const mailer = { send: vi.fn().mockResolvedValue({}) };
     const logger = { error: vi.fn(), warn: vi.fn() };
@@ -241,7 +243,7 @@ describe("processOne / runEmailBatch", () => {
     expect(clients.every((c) => c.release.mock.calls.length === 1)).toBe(true);
     expect(clients[0].release).toHaveBeenCalledWith(undefined); // healthy: back to the pool
     expect(clients[1].release).toHaveBeenCalledWith(undefined); // the DB error's ROLLBACK worked: reused, not closed
-    expect(logger.error).toHaveBeenCalledWith({ code: "57P01", message: "db down" }, "email worker: database error");
+    expect(logger.error).toHaveBeenCalledWith({ code: "XX000", message: "db down" }, "email worker: database error"); // item 87: was 57P01
   });
 
   it("team-test bug: pool.connect rejects (pooler EAUTHTIMEOUT) → 'error' logged with code + message, nothing read, no throw", async () => {
@@ -256,7 +258,7 @@ describe("processOne / runEmailBatch", () => {
     expect(logger.error).toHaveBeenCalledWith({ code: "EAUTHTIMEOUT", message: "authentication timeout" }, "email worker: database error");
   });
 
-  it("the connection drops before the send (08006 on the select; the ROLLBACK fails too) → the connection is closed, no attempt counted", async () => {
+  it("the connection drops before the send (08006 on the select) → no ROLLBACK is sent, the connection is closed, no attempt counted", async () => {
     const { pool, clients } = fakePool([pendingRow()]);
     const lost = Object.assign(new Error("Connection terminated unexpectedly"), { code: "08006" });
     const connect = pool.connect;
@@ -275,19 +277,42 @@ describe("processOne / runEmailBatch", () => {
 
     expect(outcome).toBe("error");
     expect(mailer.send).not.toHaveBeenCalled();
-    expect(sqlOf(clients[0])).toEqual(["BEGIN", "select", "ROLLBACK"]);
+    expect(sqlOf(clients[0])).toEqual(["BEGIN", "select"]); // item 87: no ROLLBACK on a dead connection (was + "ROLLBACK")
     expect(updatesOf(clients[0])).toHaveLength(0); // email_attempts untouched, the row stays pending
-    expect(clients[0].release).toHaveBeenCalledWith(lost); // the ROLLBACK failed: broken, closed with the first error
+    expect(clients[0].release).toHaveBeenCalledWith(lost); // broken, closed with the first error
   });
 
-  it("SMTP fails and then the DB dies while marking the retry → rolled back: the attempt is not counted", async () => {
+  it("item 87: a query timeout on the select → no ROLLBACK (it would wait behind the stuck query), the client destroyed", async () => {
+    const { pool, clients } = fakePool([pendingRow()]);
+    const slow = new Error("Query read timeout");
+    const connect = pool.connect;
+    pool.connect = vi.fn(async () => {
+      const client = await connect();
+      client.query.mockImplementation(async (sql, params) => {
+        client.queries.push([sql.trim(), params]);
+        if (sql === NEXT_PENDING_SQL) throw slow;
+        return { rows: [] };
+      });
+      return client;
+    });
+    const mailer = { send: vi.fn() };
+    const outcome = await processOne({ pool, mailer, origin: "https://vera.example", now: NOW, tried: [], logger: { error: vi.fn() } });
+
+    expect(outcome).toBe("error");
+    expect(sqlOf(clients[0])).toEqual(["BEGIN", "select"]);
+    expect(clients[0].release).toHaveBeenCalledWith(slow);
+  });
+
+  it("SMTP fails and then the DB dies while marking the retry (57P01) → nothing committed: the attempt is not counted", async () => {
     const { pool, clients } = fakePool([pendingRow({ email_attempts: 1 })], { failOn: () => true });
     const mailer = { send: vi.fn().mockRejectedValue(Object.assign(new Error("timeout"), { code: "ETIMEDOUT" })) };
     const outcome = await processOne({ pool, mailer, origin: "https://vera.example", now: NOW, tried: [], logger: { error: vi.fn(), warn: vi.fn() } });
 
     expect(outcome).toBe("error");
-    expect(sqlOf(clients[0]).at(-1)).toBe("ROLLBACK");
+    // item 87: the server ended the connection, so no ROLLBACK is sent (was: the last statement is "ROLLBACK")
+    expect(sqlOf(clients[0])).not.toContain("ROLLBACK");
     expect(sqlOf(clients[0])).not.toContain("COMMIT"); // the update to attempts 2 never committed
+    expect(clients[0].release).toHaveBeenCalledWith(expect.objectContaining({ code: "57P01" })); // closed, not reused
   });
 
   it("a client 'error' event while checked out (the connection drops during the SMTP send) is logged, never thrown; the listener is removed at release", async () => {

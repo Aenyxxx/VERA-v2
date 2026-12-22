@@ -161,7 +161,7 @@ export async function findInterview(interviewId, db = pool) {
             a.job_vacancy_id as "vacancyId", a.applicant_id as "applicantId",
             p.user_account_id as "userId", trim(concat_ws(' ', p.first_name, p.last_name)) as "applicantName",
             v.job_title as "jobTitle", c.company_name as "companyName", a.status as "applicationStatus",
-            s.meeting_link as "meetingLink", iu.email as "interviewerEmail", ${CALENDAR_COLUMNS}
+            s.meeting_link as "meetingLink", iu.email as "interviewerEmail", s.interviewer_id as "interviewerId", ${CALENDAR_COLUMNS}
        from public.interview_schedule s
        join public.application a on a.application_id = s.application_id
        join public.applicant p on p.applicant_id = a.applicant_id
@@ -213,6 +213,34 @@ export async function insertInterview(
     ],
   );
   return rows[0];
+}
+
+/**
+ * Item 87: the attempt as a save wrote it, when its COMMIT answer was lost: found by id (an edit) or by application +
+ * attempt number (a new attempt), and only when it holds exactly every value the save writes: interviewer, time,
+ * confirm_due_at (= the time), length, link, event, link source and reminders. Not comparable: calendar_synced_at and
+ * updated_at (now() at the save); an edit that changes nothing else is answered "unknown" by the caller. The columns
+ * insertInterview returns (an edit drops attemptNumber). null = not saved (or saved differently).
+ */
+export async function findSavedAttempt(
+  { interviewId = null, applicationId = null, attemptNumber = null },
+  { interviewerId, scheduledAt, durationMinutes, meetingLink, calendarEventId = null, meetingLinkSource, reminders = [] },
+  db = pool,
+) {
+  const { rows } = await db.query(
+    `select interview_schedule_id as "interviewId", status, attempt_number as "attemptNumber",
+            scheduled_at as "scheduledAt", confirm_due_at as "confirmDueAt", meeting_link as "meetingLink",
+            meeting_link_source as "meetingLinkSource"
+       from public.interview_schedule
+      where (interview_schedule_id = $1::uuid or ($1::uuid is null and application_id = $2::uuid and attempt_number = $3::int))
+        and status in (${OPEN})
+        and interviewer_id = $4::uuid and scheduled_at = $5::timestamptz and confirm_due_at = $5::timestamptz
+        and duration_minutes = $6::int
+        and meeting_link is not distinct from $7::text and calendar_event_id is not distinct from $8::text
+        and meeting_link_source = $9 and reminders_minutes = $10::smallint[]`,
+    [interviewId, applicationId, attemptNumber, interviewerId, scheduledAt, durationMinutes, meetingLink, calendarEventId, meetingLinkSource, reminders],
+  );
+  return rows[0] ?? null;
 }
 
 /**

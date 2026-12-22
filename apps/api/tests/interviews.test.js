@@ -951,3 +951,207 @@ describe("decision 73: the scheduling email preview fills the detail placeholder
     expect(res.body.data.text.startsWith(`Hello,\n\n${res.body.data.notice.message}\n\nSee it in VERA: `)).toBe(true);
   });
 });
+
+// Item 87: the calendar step is done before the transaction; when the COMMIT answer is lost it is never undone, and a
+// read of the attempt as written decides between the normal answer and a 503 "check if it was saved".
+describe("item 87: a lost COMMIT answer never undoes the calendar step", () => {
+  const CHECK = { code: "CONNECTION", message: "Connection problem. Please check if it was saved before trying again." };
+  const loseCommitAnswer = () =>
+    withTransaction.mockImplementationOnce(async (_actor, fn) => {
+      await fn(txClient);
+      throw Object.assign(new Error("Connection terminated unexpectedly"), { code: "08006", commitUnknown: true });
+    });
+  // findSavedAttempt: the attempt holding exactly the written values ($8 = the event id)
+  const savedAttemptRead = (answer) => {
+    const base = pool.query.getMockImplementation();
+    pool.query.mockImplementation(async (sql, params) => (sql.includes("calendar_event_id is not distinct from $8::text") ? answer(params) : base(sql, params)));
+  };
+  const meetGoogle = () => {
+    connectCalendar();
+    fetchMock.mockReset();
+    fetchMock.mockImplementation(async (url, init) => {
+      if (String(url).includes("oauth2.googleapis.com/token")) return reply(200, { access_token: "ya29.a", expires_in: 3600 });
+      if (init?.method === "POST") return reply(200, { id: "evt-1", hangoutLink: "https://meet.google.com/new-meet-link" });
+      return reply(200, {});
+    });
+  };
+  const deletes = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "DELETE");
+  const meetBody = () => scheduleBody({ linkMode: "google_meet", meetingLink: undefined });
+
+  it("Meet: COMMIT answer lost, the attempt is found as written → 201 with the normal answer; the Meet event is NOT deleted", async () => {
+    meetGoogle();
+    loseCommitAnswer();
+    const body = meetBody();
+    savedAttemptRead((params) => ({
+      rows:
+        params[0] === null && params[1] === APP_ID && params[2] === 1 && params[7] === "evt-1"
+          ? [{ interviewId: INTERVIEW_ID, status: "confirmed", attemptNumber: 1, scheduledAt: params[4], confirmDueAt: params[4], meetingLink: params[6], meetingLinkSource: "google_meet" }]
+          : [],
+    }));
+    const res = await call("post", "/api/admin/interviews").send(body);
+    expect(res.status).toBe(201);
+    expect(res.body.data).toEqual({
+      interviewId: INTERVIEW_ID,
+      status: "confirmed",
+      attemptNumber: 1,
+      scheduledAt: body.scheduledAt,
+      confirmDueAt: body.scheduledAt,
+      meetingLink: "https://meet.google.com/new-meet-link",
+      meetingLinkSource: "google_meet",
+      applicationId: APP_ID,
+      applicationStatus: "interview_confirmed",
+    });
+    expect(deletes()).toHaveLength(0);
+  });
+
+  it("Meet: COMMIT answer lost, not found (or the read fails) → 503 'check if it was saved'; the Meet event is kept", async () => {
+    for (const answer of [() => ({ rows: [] }), () => Promise.reject(new Error("Connection terminated unexpectedly"))]) {
+      lockedApp.status = "shortlisted"; // the previous pass's transaction ran in the mock
+      meetGoogle();
+      loseCommitAnswer();
+      savedAttemptRead(answer);
+      const res = await call("post", "/api/admin/interviews").send(meetBody());
+      expect(res.status).toBe(503);
+      expect(res.body.error).toEqual(CHECK);
+      expect(deletes()).toHaveLength(0);
+    }
+  });
+
+  it("Meet: a transaction that surely failed still deletes the new event (decision 53: no orphan in the agency calendar)", async () => {
+    meetGoogle();
+    withTransaction.mockRejectedValueOnce(new Error("db down"));
+    const res = await call("post", "/api/admin/interviews").send(meetBody());
+    expect(res.status).toBe(500);
+    expect(deletes()).toHaveLength(1);
+    expect(String(deletes()[0][0])).toContain("/events/evt-1");
+  });
+
+  it("edit (own link): COMMIT answer lost, the attempt holds the new time → 200 with the columns the edit returns", async () => {
+    openAttempt({ status: "confirmed" });
+    const newTime = inHours(50);
+    loseCommitAnswer();
+    savedAttemptRead((params) => ({
+      rows:
+        params[0] === INTERVIEW_ID && params[4] === newTime
+          ? [{ interviewId: INTERVIEW_ID, status: "confirmed", attemptNumber: 1, scheduledAt: newTime, confirmDueAt: newTime, meetingLink: params[6], meetingLinkSource: "manual" }]
+          : [],
+    }));
+    const { applicationId: _a, ...body } = scheduleBody({ scheduledAt: newTime });
+    const res = await call("patch", `/api/admin/interviews/${INTERVIEW_ID}`).send(body);
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({
+      interviewId: INTERVIEW_ID,
+      status: "confirmed",
+      scheduledAt: newTime,
+      confirmDueAt: newTime,
+      meetingLink: "https://meet.google.com/abc-defg-hij",
+      meetingLinkSource: "manual",
+    });
+  });
+
+  // fix 4: the read compares every value an edit writes ($9 link source, $10 reminders, confirm_due_at = $5)
+  const SAME_TIME = inHours(48);
+  const currentAttempt = () =>
+    openAttempt({
+      status: "confirmed",
+      scheduledAt: SAME_TIME,
+      interviewerId: INTERVIEWER_ID,
+      durationMinutes: 30,
+      meetingLink: "https://meet.google.com/abc-defg-hij",
+      meetingLinkSource: "manual",
+      calendarEventId: null,
+      remindersMinutes: [60],
+    });
+  const editBody = (overrides) => {
+    const { applicationId: _a, ...body } = scheduleBody({ scheduledAt: SAME_TIME, reminders: [60], ...overrides });
+    return body;
+  };
+
+  it("edit: only the reminders change, COMMIT answer lost, the row still has the old reminders → 503 'check if it was saved'", async () => {
+    currentAttempt();
+    loseCommitAnswer();
+    const reads = [];
+    savedAttemptRead((params) => {
+      reads.push(params);
+      // the row as it is: everything equal except the reminders, which are still [60]
+      return { rows: JSON.stringify(params[9]) === JSON.stringify([60]) ? [{ interviewId: INTERVIEW_ID, status: "confirmed" }] : [] };
+    });
+    const res = await call("patch", `/api/admin/interviews/${INTERVIEW_ID}`).send(editBody({ reminders: [1440, 60] }));
+    expect(res.status).toBe(503);
+    expect(res.body.error).toEqual(CHECK);
+    expect(reads).toHaveLength(1);
+    expect(reads[0][8]).toBe("manual"); // the link source is compared
+    expect(reads[0][9]).toEqual([1440, 60]); // and the reminders
+  });
+
+  it("edit: nothing comparable changes (only calendar_synced_at / updated_at would) and the COMMIT answer is lost → 503 without a read", async () => {
+    currentAttempt();
+    loseCommitAnswer();
+    const reads = [];
+    savedAttemptRead((params) => {
+      reads.push(params);
+      return { rows: [{ interviewId: INTERVIEW_ID, status: "confirmed" }] }; // a read would match: it cannot tell
+    });
+    const res = await call("patch", `/api/admin/interviews/${INTERVIEW_ID}`).send(editBody({}));
+    expect(res.status).toBe(503);
+    expect(res.body.error).toEqual(CHECK);
+    expect(reads).toHaveLength(0);
+  });
+
+  it("findInterview's real SQL returns every value sameAsBefore compares (a missing one would make an unsaved edit look saved)", async () => {
+    const { findInterview } = await import("../src/modules/interviews/interviews.repository.js");
+    const db = { query: vi.fn(async () => ({ rows: [] })) };
+    await findInterview(INTERVIEW_ID, db);
+    const sql = db.query.mock.calls[0][0].replace(/\s+/g, " ");
+    for (const [column, alias] of [
+      ["s.interviewer_id", "interviewerId"],
+      ["s.scheduled_at", "scheduledAt"],
+      ["s.duration_minutes", "durationMinutes"],
+      ["s.meeting_link", "meetingLink"],
+      ["s.calendar_event_id", "calendarEventId"],
+      ["s.meeting_link_source", "meetingLinkSource"],
+      ["s.reminders_minutes", "remindersMinutes"],
+    ]) {
+      expect(sql).toContain(`${column} as "${alias}"`);
+    }
+  });
+
+  // fix 5: approving a reschedule with a Meet link makes the event before the transaction
+  const approveMeet = () => {
+    const { applicationId: _a, ...body } = scheduleBody({ scheduledAt: inHours(72), linkMode: "google_meet", meetingLink: undefined });
+    return call("post", `/api/admin/interviews/${INTERVIEW_ID}/reschedule/approve`).send(body);
+  };
+
+  it("approve reschedule (Meet): COMMIT answer lost, attempt 2 found as written → 200 (approve's normal answer) with the new attempt; the event is NOT deleted", async () => {
+    openAttempt({ status: "reschedule_requested", attemptNumber: 1 });
+    meetGoogle();
+    loseCommitAnswer();
+    savedAttemptRead((params) => ({
+      rows:
+        params[0] === null && params[1] === APP_ID && params[2] === 2 && params[7] === "evt-1" && params[8] === "google_meet"
+          ? [{ interviewId: "66666666-0000-4000-8000-000000000002", status: "confirmed", attemptNumber: 2, scheduledAt: params[4], confirmDueAt: params[4], meetingLink: params[6], meetingLinkSource: "google_meet" }]
+          : [],
+    }));
+    const res = await approveMeet();
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({
+      interviewId: "66666666-0000-4000-8000-000000000002",
+      attemptNumber: 2,
+      meetingLink: "https://meet.google.com/new-meet-link",
+      applicationId: APP_ID,
+      applicationStatus: "interview_confirmed",
+    });
+    expect(deletes()).toHaveLength(0);
+  });
+
+  it("approve reschedule (Meet): COMMIT answer lost, not found → 503 'check if it was saved'; the event is kept", async () => {
+    openAttempt({ status: "reschedule_requested", attemptNumber: 1 });
+    meetGoogle();
+    loseCommitAnswer();
+    savedAttemptRead(() => ({ rows: [] }));
+    const res = await approveMeet();
+    expect(res.status).toBe(503);
+    expect(res.body.error).toEqual(CHECK);
+    expect(deletes()).toHaveLength(0);
+  });
+});

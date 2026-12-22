@@ -1,6 +1,7 @@
 import multer from "multer";
 import { ZodError } from "zod";
 
+import { CHECK_SAVED_MESSAGE, CONNECTION_MESSAGE, commitUnknown, isConnectionProblem } from "../lib/connectionErrors.js";
 import { AppError } from "../lib/errors.js";
 import { logger } from "../lib/logger.js";
 
@@ -27,6 +28,12 @@ export function errorHandler(err, req, res, next) {
   }
   if (err.type === "entity.too.large") {
     return send(res, 413, "VALIDATION_ERROR", "Request body is too large");
+  }
+  // Item 87: a lost or slow network → 503, never a raw 500 or a hang. A write whose answer was lost (commitUnknown)
+  // asks the user to check before trying again. Name and code only in the log.
+  if (isConnectionProblem(err)) {
+    logger.warn({ name: err.name, code: err.code, commitUnknown: commitUnknown(err) }, "connection problem");
+    return send(res, 503, "CONNECTION", commitUnknown(err) ? CHECK_SAVED_MESSAGE : CONNECTION_MESSAGE);
   }
 
   // Name, code, and stack only: driver errors can carry row values (PII) in other fields such as pg's `detail`.

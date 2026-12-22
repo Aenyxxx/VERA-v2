@@ -1,11 +1,19 @@
 // Supabase Storage (private buckets: resumes, documents, endorsements, photos). Tables store the path only.
-import { AppError } from "./errors.js";
+import { isConnectionProblem } from "./connectionErrors.js";
+import { AppError, connectionProblem } from "./errors.js";
 import { logger } from "./logger.js";
 import { supabaseAdmin } from "./supabaseAdmin.js";
 
+// Item 87: the request never got a storage answer (network, timeout: StorageUnknownError) or storage itself failed
+// (5xx) → 503 "Connection problem". Any other refusal stays the 500 below.
+const failedOnNetwork = (error) => error?.name === "StorageUnknownError" || Number(error?.status) >= 500 || isConnectionProblem(error);
+// Storage's "Object not found" (statusCode "404"; HTTP 400 or 404 depending on the storage version).
+const isMissing = (error) => String(error?.statusCode) === "404" || Number(error?.status) === 404;
+
 function fail(action, error) {
-  // No file paths in logs: they contain user and applicant ids.
-  logger.error({ action, message: error.message }, "storage error");
+  // Item 87: class and codes only (rule 9): no message, path or link (paths contain user and applicant ids).
+  logger.error({ action, name: error?.name, status: error?.status, statusCode: error?.statusCode }, "storage error");
+  if (failedOnNetwork(error)) return connectionProblem();
   return new AppError(500, "INTERNAL", "The file could not be saved. Please try again.");
 }
 
@@ -14,9 +22,18 @@ export async function uploadFile(bucket, path, buffer, contentType = "applicatio
   if (error) throw fail("upload", error);
 }
 
-export async function moveFile(bucket, from, to) {
-  const { error } = await supabaseAdmin.storage.from(bucket).move(from, to);
-  if (error) throw fail("move", error);
+/**
+ * Item 87: copies a file inside the bucket (the draft resume stays where it is until the save has committed). A
+ * missing source throws an error with `fileMissing: true`, so the caller can say what to do (upload again).
+ */
+export async function copyFile(bucket, from, to) {
+  const { error } = await supabaseAdmin.storage.from(bucket).copy(from, to);
+  if (!error) return;
+  if (isMissing(error)) {
+    logger.warn({ action: "copy", status: error.status, statusCode: error.statusCode }, "storage: source file not found");
+    throw Object.assign(new AppError(404, "NOT_FOUND", "The file was not found."), { fileMissing: true });
+  }
+  throw fail("copy", error);
 }
 
 export async function removeFiles(bucket, paths) {

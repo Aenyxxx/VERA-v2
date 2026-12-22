@@ -4,6 +4,7 @@
 // transaction client first. Any $n used twice in one statement carries the same explicit cast.
 import { ACCOUNT_STATUS, BLOCKS_APPLYING_STATUSES, INVITATION_KIND, INVITATION_STATUS as IS, POOL_AVAILABILITY } from "@vera/shared";
 
+import { LONG_QUERY } from "../../db/limits.js";
 import { pool } from "../../db/pool.js";
 import { reapplyBlock, REAPPLY_SCOPES_PARAM } from "../../domain/eligibility.js";
 import { freePoolEntry } from "../../domain/pool.js";
@@ -19,9 +20,10 @@ const num = (value) => (value == null ? null : Number(value));
  * entry availability 'unavailable'); both are checked so a run that started before the deactivation still skips them.
  * Decision 42 / A8: `talentPoolOptIn` is returned so RANK-05 (invitationExclusion) can skip who did not opt in.
  * Decision 47: `cityCode` for the RANK-01 location condition.
+ * Item 87: the 60 s limit is pool.query's third argument, which only the pool understands, so this takes no db.
  */
-export async function listPoolCandidates(vacancyId, db = pool) {
-  const { rows } = await db.query(
+export async function listPoolCandidates(vacancyId) {
+  const { rows } = await pool.query(
     `select tp.talent_pool_id as "talentPoolId", tp.applicant_id as "applicantId", p.user_account_id as "userId",
             sa.applicant_type as "applicantType", p.age, p.gender, p.education_level as "educationLevel",
             p.height_cm::float as "heightCm", r.resume_id as "resumeId",
@@ -49,6 +51,7 @@ export async function listPoolCandidates(vacancyId, db = pool) {
         and not ${reapplyBlock("p.user_account_id", "$4")}
       order by tp.added_at, tp.talent_pool_id`,
     [vacancyId, BLOCKS_APPLYING_STATUSES, IS.PENDING, REAPPLY_SCOPES_PARAM, ACCOUNT_STATUS.ACTIVE, POOL_AVAILABILITY.UNAVAILABLE],
+    LONG_QUERY, // item 87: the 60 s limit (pool matching, a background run)
   );
   return rows;
 }

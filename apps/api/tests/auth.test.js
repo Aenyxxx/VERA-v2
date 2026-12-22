@@ -1,4 +1,5 @@
 // authenticate + GET /api/me (FR-AUTH-01, FR-AUTH-08; API part of TC-09).
+import { AuthApiError, AuthRetryableFetchError, AuthSessionMissingError, AuthUnknownError } from "@supabase/supabase-js";
 import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -8,6 +9,7 @@ vi.mock("../src/lib/supabaseAdmin.js", () => ({ supabaseAdmin: { auth: { getUser
 const { pool } = await import("../src/db/pool.js");
 const { supabaseAdmin } = await import("../src/lib/supabaseAdmin.js");
 const { app } = await import("../src/app.js");
+const { FAST_FAILURE_MS } = await import("../src/middleware/authenticate.js");
 
 const USER_ID = "11111111-1111-1111-1111-111111111111";
 
@@ -42,10 +44,72 @@ describe("authenticate", () => {
   });
 
   it("rejects an invalid or expired token", async () => {
-    supabaseAdmin.auth.getUser.mockResolvedValue({ data: { user: null }, error: new Error("invalid JWT") });
+    // item 87: Supabase's real answer to a bad token (an AuthApiError with its 4xx status; was a plain Error)
+    supabaseAdmin.auth.getUser.mockResolvedValue({ data: { user: null }, error: new AuthApiError("invalid JWT", 403, "bad_jwt") });
     const res = await getMe("bad-token");
     expect(res.status).toBe(401);
     expect(res.body.error.code).toBe("UNAUTHENTICATED");
+    expect(supabaseAdmin.auth.getUser).toHaveBeenCalledTimes(1); // a bad token is never asked twice
+  });
+
+  it("item 87: a missing session (AuthSessionMissingError) and a 401 are bad tokens too → 401", async () => {
+    for (const error of [new AuthSessionMissingError(), new AuthApiError("expired", 401, "bad_jwt")]) {
+      supabaseAdmin.auth.getUser.mockResolvedValue({ data: { user: null }, error });
+      const res = await getMe("bad-token");
+      expect(res.status).toBe(401);
+      expect(res.body.error.code).toBe("UNAUTHENTICATED");
+    }
+  });
+
+  it("item 87: a network error that fails fast is tried once more; the second answer counts", async () => {
+    supabaseAdmin.auth.getUser
+      .mockResolvedValueOnce({ data: { user: null }, error: new AuthRetryableFetchError("fetch failed", 0) })
+      .mockResolvedValueOnce({ data: { user: { id: USER_ID } }, error: null });
+    pool.query.mockImplementation(async (sql) => {
+      if (sql.includes("talent_pool_opt_in")) return { rows: [{ optIn: false }] };
+      if (sql.includes("from public.user_account")) return { rows: [account()] };
+      if (sql.includes("from public.applicant")) return { rows: [{ hasProfile: true }] };
+      throw new Error(`unexpected query: ${sql}`);
+    });
+    const res = await getMe();
+    expect(res.status).toBe(200);
+    expect(supabaseAdmin.auth.getUser).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["a network error (twice)", () => new AuthRetryableFetchError("fetch failed", 0)],
+    ["a 500", () => new AuthRetryableFetchError("Internal Server Error", 500)],
+    ["a 429", () => new AuthApiError("Too many requests", 429, "over_request_rate_limit")],
+    ["a 408", () => new AuthApiError("Request timeout", 408)],
+    ["an answer that is not JSON", () => new AuthUnknownError("Unexpected token <", new SyntaxError("x"))],
+    ["an error without a status", () => new Error("socket hang up")],
+  ])("item 87: %s → 503 CONNECTION, never 401 (nobody is signed out by a bad connection)", async (_label, makeError) => {
+    supabaseAdmin.auth.getUser.mockResolvedValue({ data: { user: null }, error: makeError() });
+    const res = await getMe();
+    expect(res.status).toBe(503);
+    expect(res.body.error).toEqual({ code: "CONNECTION", message: "Connection problem. Please try again." });
+    expect(supabaseAdmin.auth.getUser).toHaveBeenCalledTimes(2); // failed fast: one more try
+  });
+
+  it("item 87: a failure that took the whole time limit is not tried again (no second 10 s wait)", async () => {
+    let now = 1_000_000;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    supabaseAdmin.auth.getUser.mockImplementation(async () => {
+      now += FAST_FAILURE_MS; // this call took 3 s or more
+      return { data: { user: null }, error: new AuthRetryableFetchError("The operation was aborted due to timeout", 0) };
+    });
+    const res = await getMe();
+    clock.mockRestore();
+    expect(res.status).toBe(503);
+    expect(supabaseAdmin.auth.getUser).toHaveBeenCalledTimes(1);
+  });
+
+  it("item 87: the account read failing on a dropped connection → 503, not 401", async () => {
+    supabaseAdmin.auth.getUser.mockResolvedValue({ data: { user: { id: USER_ID } }, error: null });
+    pool.query.mockRejectedValue(Object.assign(new Error("Connection terminated unexpectedly"), { code: "08006" }));
+    const res = await getMe();
+    expect(res.status).toBe(503);
+    expect(res.body.error.code).toBe("CONNECTION");
   });
 
   it("rejects a sign-in without a VERA account (email not confirmed)", async () => {

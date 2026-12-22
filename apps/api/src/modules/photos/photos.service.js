@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 
 import { withTransaction } from "../../db/tx.js";
+import { commitUnknown } from "../../lib/connectionErrors.js";
 import { notFound } from "../../lib/errors.js";
 import { logger } from "../../lib/logger.js";
 import { removeFiles, signedUrl, signedUrls, uploadFile } from "../../lib/storage.js";
 
-import { findOwnPhoto, findPhotoByApplicant, lockOwnPhoto, setPhotoPath } from "./photos.repository.js";
+import { findOwnPhoto, findPhotoByApplicant, findSavedPhoto, lockOwnPhoto, setPhotoPath } from "./photos.repository.js";
 
 // Decision 48: profile photos live in the private bucket `photos` at <applicant_id>/<uuid>.jpg|png and are only ever
 // shown through short signed URLs (10 min). Logs carry ids only (rule 9).
@@ -25,6 +26,7 @@ async function removeOldPhoto(applicantId, photoPath) {
 /**
  * PUT /api/applicant/profile/photo: store the new file first (storage is not transactional), then point the applicant
  * at it under a row lock; the old file is removed only after COMMIT. If the transaction fails, the new file is removed.
+ * Item 87: unless the COMMIT answer was lost: then a read decides (saved → the normal answer; else the file is kept, 503).
  * @param {{ userId: string, file: { buffer: Buffer }, image: { mime: string, ext: string } }} input
  */
 export async function savePhoto({ userId, file, image }) {
@@ -43,8 +45,17 @@ export async function savePhoto({ userId, file, image }) {
       return { oldPath: locked.photoPath, updatedAt };
     });
   } catch (error) {
-    await removeFiles(PHOTO_BUCKET, [photoPath]).catch(() => {});
-    throw error;
+    if (!commitUnknown(error)) {
+      await removeFiles(PHOTO_BUCKET, [photoPath]).catch(() => {});
+      throw error;
+    }
+    // Item 87: the COMMIT answer was lost. Never remove the new file: read whether the applicant points at it.
+    const saved = await findSavedPhoto(userId, photoPath).catch(() => null);
+    if (!saved) {
+      logger.warn({ applicantId: own.applicantId }, "profile photo save unknown: new file kept");
+      throw error; // 503 "check if it was saved"
+    }
+    result = { oldPath: own.photoPath, updatedAt: saved.photoUpdatedAt }; // the photo read before the upload
   }
 
   await removeOldPhoto(own.applicantId, result.oldPath);

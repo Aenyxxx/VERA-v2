@@ -8,11 +8,12 @@ vi.mock("@/lib/apiClient", async (importOriginal) => ({
   ...(await importOriginal()),
   api: { get: vi.fn(), post: vi.fn() },
 }));
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } })); // item 87: + info
 
 const { api, ApiError } = await import("@/lib/apiClient");
 const { toast } = await import("sonner");
 const { default: Documents } = await import("./Documents");
+const { ReplaceResumeDialog } = await import("@/features/documents/ReplaceResumeDialog");
 
 const RESUME = {
   resumeId: "r1",
@@ -630,6 +631,113 @@ describe("decision 66: Replace resume reviews the new file's skills and jobs", (
     const dialog = await openReview(user);
     await useThisResume(user, dialog);
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("Answer your pending job offer or invitation first.");
+  });
+
+  // Item 87: what the dialog does after a failed press; nothing is ever sent again by itself.
+  describe("item 87: after a failed press", () => {
+    const LOST = new ApiError(503, "CONNECTION", "Connection problem. Please try again.");
+    const NO_DRAFT = new ApiError(422, "NO_DRAFT", "Upload your new resume first.");
+    async function pressAgain(user, dialog, count) {
+      await user.click(within(dialog).getByRole("button", { name: "Use this resume" }));
+      await user.click(within(await screen.findByRole("dialog", { name: "Replace your resume?" })).getByRole("button", { name: "Replace resume" }));
+      await waitFor(() => expect(replaceCalls()).toHaveLength(count));
+    }
+    const replaceAnswers = (...answers) => {
+      api.post.mockImplementation(async (path) => {
+        if (path === "/applicant/resume/parse") return PARSED;
+        const answer = answers.shift();
+        if (answer instanceof Error) throw answer;
+        return answer;
+      });
+    };
+
+    it("503: the message shows, the review stays as it was, the button works again, and nothing is resent", async () => {
+      replaceAnswers(LOST);
+      const user = userEvent.setup();
+      const dialog = await openReview(user);
+      await useThisResume(user, dialog);
+      expect(await within(dialog).findByRole("alert")).toHaveTextContent("Connection problem. Please try again.");
+      expect(within(dialog).getByRole("heading", { name: "Skills" })).toBeInTheDocument();
+      expect(within(dialog).getByRole("button", { name: "Use this resume" })).toBeEnabled();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(replaceCalls()).toHaveLength(1);
+    });
+
+    it("UPLOAD_AGAIN: back to the upload step with 'Please upload your resume again.'", async () => {
+      replaceAnswers(new ApiError(422, "UPLOAD_AGAIN", "Please upload your resume again."));
+      const user = userEvent.setup();
+      const dialog = await openReview(user);
+      await useThisResume(user, dialog);
+      expect(await within(dialog).findByText("Please upload your resume again.")).toBeInTheDocument();
+      expect(within(dialog).getByLabelText("Choose your resume file")).toBeInTheDocument();
+    });
+
+    it("503, then NO_DRAFT and the current resume changed → saved by the lost press: 'check your details', the dialog closes", async () => {
+      let current = RESUME;
+      replaceAnswers(LOST, NO_DRAFT);
+      const baseGet = api.get.getMockImplementation();
+      api.get.mockImplementation(async (path) => (path === "/applicant/resume" ? current : baseGet(path)));
+      const user = userEvent.setup();
+      const dialog = await openReview(user);
+      await useThisResume(user, dialog);
+      await within(dialog).findByRole("alert");
+      current = { ...RESUME, resumeId: "r2", fileName: "Juan_2026.pdf" }; // the lost press had saved
+      await pressAgain(user, dialog, 2);
+      await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Your new resume is saved. Please check your details."));
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Replace resume" })).not.toBeInTheDocument());
+    });
+
+    it("503, then NO_DRAFT and the current resume is the same → not saved: back to the upload step, never 'saved'", async () => {
+      replaceAnswers(LOST, NO_DRAFT);
+      const user = userEvent.setup();
+      const dialog = await openReview(user);
+      await useThisResume(user, dialog);
+      await within(dialog).findByRole("alert");
+      await pressAgain(user, dialog, 2);
+      expect(await within(dialog).findByText("Please upload your resume again.")).toBeInTheDocument();
+      expect(toast.success).not.toHaveBeenCalled();
+    });
+
+    it("the resume before the press was never loaded: 503, then NO_DRAFT → refreshed, closed, 'check your current resume'; never 'saved'", async () => {
+      replaceAnswers(LOST, NO_DRAFT);
+      const resumeReads = [];
+      api.get.mockImplementation(async (path) => {
+        if (path === "/applicant/resume") {
+          resumeReads.push(path);
+          throw new ApiError(0, "NETWORK", "Can't reach VERA right now. Check your connection and try again.");
+        }
+        if (path === "/applicant/employment") return { jobs: [], gapNotes: [], summary: {} };
+        throw new Error(`unexpected ${path}`);
+      });
+      const onOpenChange = vi.fn();
+      const user = userEvent.setup();
+      render(
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <ReplaceResumeDialog open onOpenChange={onOpenChange} />
+        </QueryClientProvider>,
+      );
+      const dialog = await screen.findByRole("dialog", { name: "Replace resume" });
+      await user.upload(within(dialog).getByLabelText("Choose your resume file"), pdf());
+      await user.click(await within(dialog).findByRole("button", { name: "Check skills and jobs" }));
+      await useThisResume(user, dialog);
+      await within(dialog).findByRole("alert");
+      const readsBefore = resumeReads.length;
+      await pressAgain(user, dialog, 2);
+
+      await waitFor(() => expect(toast.info).toHaveBeenCalledWith("Please check your current resume before uploading again."));
+      expect(onOpenChange).toHaveBeenCalledWith(false);
+      expect(resumeReads.length).toBeGreaterThan(readsBefore); // refreshed
+      expect(toast.success).not.toHaveBeenCalled();
+    });
+
+    it("NO_DRAFT without a lost press before it → the message stays (nothing is assumed)", async () => {
+      replaceAnswers(NO_DRAFT);
+      const user = userEvent.setup();
+      const dialog = await openReview(user);
+      await useThisResume(user, dialog);
+      expect(await within(dialog).findByRole("alert")).toHaveTextContent("Upload your new resume first.");
+      expect(toast.success).not.toHaveBeenCalled();
+    });
   });
 });
 

@@ -14,6 +14,7 @@ import {
   REPORT_TYPE as T,
 } from "@vera/shared";
 
+import { LONG_QUERY } from "../../db/limits.js";
 import { pool } from "../../db/pool.js";
 import { freePoolEntry } from "../../domain/pool.js";
 
@@ -167,10 +168,14 @@ export function reportQuery(type, filters, keys) {
   return { sql, values: base.values };
 }
 
-/** Runs one report query → rows of the group keys + count (+ finalCents for endorsed). */
-export async function countReport(type, filters, keys, db = pool) {
+/**
+ * Runs one report query → rows of the group keys + count (+ finalCents for endorsed). Item 87: the 60 s limit, given
+ * as pool.query's third argument, which only the pool understands (a transaction client would take it as a callback),
+ * so this function takes no db.
+ */
+export async function countReport(type, filters, keys) {
   const { sql, values } = reportQuery(type, filters, keys);
-  const { rows } = await db.query(sql, values);
+  const { rows } = await pool.query(sql, values, LONG_QUERY);
   return rows;
 }
 
@@ -193,9 +198,9 @@ export function deployedListQuery(filters) {
   return { sql, values: base.values };
 }
 
-/** Runs the Deployed list → [{ applicantName, jobTitle, client, deployedOn }]. */
-export async function listDeployed(filters, db = pool) {
+/** Runs the Deployed list → [{ applicantName, jobTitle, client, deployedOn }]. Item 87: the 60 s limit (the pool only). */
+export async function listDeployed(filters) {
   const { sql, values } = deployedListQuery(filters);
-  const { rows } = await db.query(sql, values);
+  const { rows } = await pool.query(sql, values, LONG_QUERY);
   return rows;
 }
