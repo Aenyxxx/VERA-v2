@@ -205,6 +205,50 @@ describe("decision 44: a resume replace is a data version", () => {
   });
 });
 
+describe("item 90: replacing with a 1.6.0 draft (blank fields; filling one is not an edit)", () => {
+  const SECTIONS = { skills: "Cash handling", experience: "Store Operations Intern - ClayGo\n486 hours\nCashier\nJan 2020 - Dec 2023" };
+  const workHistory = [
+    { title: "Store Operations Intern", employer: "ClayGo", start: "", end: "", duties: "486 hours" },
+    { title: "Cashier", employer: "", start: "2020-01", end: "2023-12", duties: "" },
+  ];
+  const draftOf = (extractorVersion) => ({ ...DRAFT, extraction: { ...DRAFT.extraction, extractorVersion, sections: SECTIONS, workHistory } });
+  const INTERN = { jobTitle: "Store Operations Intern", employer: "ClayGo", startMonth: "2024-06", endMonth: "2024-08", reasonForLeaving: null, reasonDetail: null, duties: "486 hours" };
+  const CASHIER = { jobTitle: "Cashier", employer: "Kabayan Mart", startMonth: "2020-01", endMonth: "2023-12", reasonForLeaving: null, reasonDetail: null, duties: null };
+  const versionInsert = () => txCalls.find((c) => c.sql.startsWith("insert into public.applicant_data_version"));
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-12T04:00:00Z"));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("only the blanks filled → the matching text is the new file's, byte for byte, and nothing is recomputed", async () => {
+    draft = draftOf("1.6.0");
+    const res = await replace({ jobs: [INTERN, CASHIER] });
+    expect(res.status).toBe(200);
+    const [, , , , snapshot, matchSections] = versionInsert().params;
+    expect(matchSections).toBe(JSON.stringify(SECTIONS));
+    expect(JSON.parse(snapshot).matchBasis).toEqual({ skills: "resume", experience: "resume" });
+    expect(matchResume).not.toHaveBeenCalled();
+  });
+
+  it("the new file as read (no body) with a blank month → 400 naming each field; nothing moved or written", async () => {
+    draft = draftOf("1.6.0");
+    const res = await replace();
+    expect(res.status).toBe(400);
+    expect(res.body.error.details.map((d) => d.path)).toEqual(["jobs.0.startMonth", "jobs.0.endMonth"]);
+    expect(storage.moveFile).not.toHaveBeenCalled();
+    expect(withTransaction).not.toHaveBeenCalled();
+  });
+
+  it("a 1.5.0 draft replaces exactly as before: filling its empty employer is an edit of the work history", async () => {
+    draft = draftOf("1.5.0");
+    const res = await replace({ jobs: [CASHIER] });
+    expect(res.status).toBe(200);
+    expect(JSON.parse(versionInsert().params[4]).matchBasis).toEqual({ skills: "resume", experience: "jobs" });
+  });
+});
+
 describe("decision 66: the replace review (skills + jobs; option A: the new file's jobs replace the Employment history)", () => {
   const SECTIONS = { skills: "Cash handling", experience: "Barista - Kape Co.\nMar 2024 - Present\nCashier - Kabayan Mart\nJan 2020 - Dec 2023" };
   const DRAFT_JOBS = {

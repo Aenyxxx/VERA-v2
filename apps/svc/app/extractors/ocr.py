@@ -67,7 +67,7 @@ def render_pdf_page(page) -> Image.Image:
 
 
 # VERA-ALGO[EXT-05] BEGIN OCR with per-word confidence
-# Rule: clean the image (grey; divide by the paper brightness to flatten shadows; autocontrast; 2× when narrower than 1500 px; sides ≤ 4000 px; straighten by the -5°…+5° angle, 0.5° steps, with the sharpest row profile; 3×3 median); words = Tesseract image_to_data(lang eng, --psm 3) with conf ≥ 0 and non-blank text, grouped into lines by (block, paragraph, line); when mean(conf) < 70 (first 2 OCR'd pages of a file only), also read the page turned upright by Tesseract's orientation check (--psm 0) and as one block (--psm 6), and keep the reading with the highest mean(conf); text = its lines in order; meanConfidence = mean(conf of its words); lowConfidenceWords = words with conf < LOW_CONFIDENCE (60); a scanned PDF page is first rendered at 300 dpi   Ref: docs/ALGORITHM.md §4 EXT-05
+# Rule: clean the image (grey; divide by the paper brightness to flatten shadows; autocontrast; 2× when narrower than 1500 px; sides ≤ 4000 px; straighten by the -5°…+5° angle, 0.5° steps, with the sharpest row profile; 3×3 median); words = Tesseract image_to_data(lang eng, --psm 3) with conf ≥ 0 and non-blank text, grouped into lines by (block, paragraph, line); when mean(conf) < 70 (first 2 OCR'd pages of a file only), also read the page turned upright by Tesseract's orientation check (--psm 0) and as one block (--psm 6), and keep the reading with the highest mean(conf); text = its lines in order; meanConfidence = mean(conf of its words); lowConfidenceWords = words with conf < LOW_CONFIDENCE (60); a scanned PDF page is first rendered at 300 dpi; the layout words (not the text) keep their block number (item 90)   Ref: docs/ALGORITHM.md §4 EXT-05
 def _flatten_shadows(gray: Image.Image) -> Image.Image:
     """Divide every pixel by the paper's brightness around it (a blurred maximum on a smaller copy), so a shadow or a
     dim corner becomes white paper again while the ink stays dark. A clean white page is unchanged."""
@@ -180,8 +180,10 @@ def ocr_page(image: Image.Image, page: int = 1, first_line: int = 1, retry: bool
         words.append({"text": word["text"], "confidence": round(word["confidence"], 1), "page": page,
                       "line": first_line + len(lines) - 1})
     width, height = best["size"]
+    # item 90: each layout word also carries Tesseract's block number, for EXT-08's interleaving check (text unchanged)
     layout = {"width": width, "height": height,
-              "words": [{"text": w["text"], "box": w["box"], "size": w["size"]} for w in best["words"] if "box" in w]}
+              "words": [{"text": w["text"], "box": w["box"], "size": w["size"], "block": w["key"][0]}
+                        for w in best["words"] if "box" in w]}
     return "\n".join(" ".join(line) for line in lines), words, layout
 
 

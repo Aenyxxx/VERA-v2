@@ -120,10 +120,12 @@ def _text_of(pieces: list[dict], words: bool) -> str:
 
 def items_from_pieces(pieces: list[dict], words: bool = False) -> list[dict]:
     """Pieces {text, box (x0, y0, x1, y1), size} -> items {text, box, size}: pieces whose boxes overlap vertically by
-    half are one visual row; a row is cut where the horizontal gap is wider than ITEM_GAP × the font size."""
+    half are one visual row; a row is cut where the horizontal gap is wider than ITEM_GAP × the font size.
+    Item 90: a piece joins a row only when it overlaps the row's FIRST piece, so a taller line of another column can no
+    longer chain two lines of one column into one row."""
     rows: list[list[dict]] = []
     for piece in sorted(pieces, key=lambda p: ((p["box"][1] + p["box"][3]) / 2, p["box"][0])):
-        if rows and _same_row(rows[-1][-1], piece):
+        if rows and _same_row(rows[-1][0], piece):
             rows[-1].append(piece)
         else:
             rows.append([piece])
@@ -131,21 +133,39 @@ def items_from_pieces(pieces: list[dict], words: bool = False) -> list[dict]:
     for row in rows:
         row.sort(key=lambda p: p["box"][0])
         group = [row[0]]
+        row_items = []
         for piece in row[1:]:
             if piece["box"][0] - group[-1]["box"][2] > ITEM_GAP * max(piece["size"], group[-1]["size"]):
-                items.append(_item(group, words))
+                row_items.append(_item(group, words))
                 group = []
             group.append(piece)
-        items.append(_item(group, words))
+        row_items.append(_item(group, words))
+        for icon, item in zip(row_items, row_items[1:]):
+            if icon.get("bullet") and not icon["text"].strip():
+                item["bullet"] = True                  # a bullet glyph placed apart (a tab) marks the text after it
+        items.extend(row_items)
     return [item for item in items if item["text"].strip()]
+
+
+def starts_with_icon(text: str) -> bool:
+    """Stop 2b: the first visible character is a bullet or an icon glyph (ICON_PATTERN: "•", "●", "▪", "◦", "➢",
+    "✓", "·", a private-use Word / Canva bullet, ...). strip_icons removes it from the text; the item keeps the fact."""
+    stripped = text.lstrip()
+    return bool(stripped) and bool(ICON_PATTERN.match(stripped))
 
 
 def _item(pieces: list[dict], words: bool) -> dict:
     box = (min(p["box"][0] for p in pieces), min(p["box"][1] for p in pieces),
            max(p["box"][2] for p in pieces), max(p["box"][3] for p in pieces))
-    text = strip_icons(_text_of(pieces, words)).strip()
+    raw = _text_of(pieces, words)
+    text = strip_icons(raw).strip()
     sizes = [p["size"] for p in pieces]
-    return {"text": text, "box": box, "size": median(sizes) if words else max(sizes)}  # OCR: word heights vary
+    item = {"text": text, "box": box, "size": median(sizes) if words else max(sizes)}  # OCR: word heights vary
+    if "block" in pieces[0]:
+        item["block"] = pieces[0]["block"]
+    if starts_with_icon(raw):
+        item["bullet"] = True                          # EXT-08 writes one bullet mark (outside the header)
+    return item
 
 
 def _same_row(a: dict, b: dict) -> bool:
@@ -157,14 +177,15 @@ def _same_row(a: dict, b: dict) -> bool:
 def pdf_page_layout(page) -> dict:
     """A text PDF page as items, from PyMuPDF's glyph boxes (get_text "rawdict"); horizontal text only."""
     pieces = []
-    for block in page.get_text("rawdict")["blocks"]:
+    for number, block in enumerate(page.get_text("rawdict")["blocks"]):
         for line in block.get("lines", []):
             if abs(line["dir"][1]) > 0.01:  # vertical or rotated text
                 continue
             for span in line["spans"]:
                 for glyph in span["chars"]:
                     if glyph["c"].strip():
-                        pieces.append({"text": glyph["c"], "box": tuple(glyph["bbox"]), "size": span["size"]})
+                        pieces.append({"text": glyph["c"], "box": tuple(glyph["bbox"]), "size": span["size"],
+                                       "block": number})  # item 90: the PDF text block (EXT-08's interleaving check)
     return {"width": page.rect.width, "height": page.rect.height, "items": items_from_pieces(pieces)}
 
 

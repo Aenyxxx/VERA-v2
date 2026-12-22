@@ -1,4 +1,5 @@
-"""Owner tool (item 83 Part C): print the canonical text NORMALIZE builds for one resume file, then the profile it gives.
+"""Owner tool (item 83 Part C): print the canonical text NORMALIZE builds for one resume file, then the profile it gives,
+then (item 90) the matching sections EXT-08 returns and which reading made them (canonical, or today's and why).
 
     node ../../scripts/run-py.mjs scripts/show_canonical.py <path to a PDF, DOCX, JPG or PNG>      (from apps/svc)
 
@@ -16,6 +17,7 @@ from fastapi import HTTPException  # noqa: E402
 
 from app.api.extract import _read_text  # noqa: E402
 from app.cleaners.text import normalize_whitespace  # noqa: E402
+from app.extractors.canonical_sections import read_sections  # noqa: E402
 from app.extractors.profile import build_profile  # noqa: E402
 from app.extractors.sections import split_sections  # noqa: E402
 from app.standardizers.resume import standardize_text  # noqa: E402
@@ -26,7 +28,7 @@ def show(filename: str, data: bytes) -> None:
     logging.disable(logging.CRITICAL)
     try:
         try:
-            raw_text, _, source, _, hints, canonical = _read_text(filename, data)
+            raw_text, _, source, _, hints, canonical, blocks = _read_text(filename, data)
         except HTTPException as error:
             print(f"Could not read the file: {error.detail}")
             return
@@ -36,6 +38,10 @@ def show(filename: str, data: bytes) -> None:
         print(canonical or "(none: the layout step did not run, so the profile reads the reader's text)")
         print("--- profile ---")
         print(json.dumps(build_profile(cleaned, sections, hints, canonical), indent=2, ensure_ascii=False))
+        matching, reading = read_sections(sections, raw_text, blocks, docx=source == "docx")
+        print(f"--- matching sections ({reading}) ---")
+        for name, body in matching.items():
+            print(f"[{name}]\n{body}")
     finally:
         logging.disable(logging.NOTSET)
 

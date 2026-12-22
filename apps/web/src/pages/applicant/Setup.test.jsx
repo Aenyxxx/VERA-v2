@@ -807,6 +807,32 @@ describe("decisions 45 / 66: the resume's jobs on the review step", () => {
     expect(body.jobs[1]).toEqual({ ...CASHIER, startMonth: "2020-01" });
   });
 
+  it("item 90: blank fields VERA left (title, start, end) and a future month are listed on Confirm by name; a blank end is never a current job; nothing is sent", async () => {
+    const blank = { jobTitle: "", employer: "ClayGo", startMonth: "", endMonth: "", reasonForLeaving: null, reasonDetail: null, duties: "486 hours" };
+    const future = { jobTitle: "Bagger", employer: "SM", startMonth: "2045-01", endMonth: null, reasonForLeaving: "still_employed", reasonDetail: null, duties: null };
+    const user = await review({ jobs: [blank, future] });
+    const jobsList = screen.getByRole("list", { name: "Jobs" });
+    const [first, second] = within(jobsList).getAllByRole("listitem");
+    expect(first).toHaveAttribute("aria-label", "ClayGo");
+    expect(within(first).queryByText(/Present|Still employed here/)).not.toBeInTheDocument();
+    // Stop 2b: the blank months say so in words (before: an empty line); a future month shows as read
+    expect(within(first).getByText("Dates not found. Please add them.")).toBeInTheDocument();
+    expect(within(second).getByText("Jan 2045 – Present")).toBeInTheDocument();
+    expect(jobsList.textContent).not.toMatch(/Invalid|NaN|undefined|…/);
+    await user.click(screen.getByRole("button", { name: "Confirm profile" }));
+    await waitFor(() => expect(alertText()).toMatch(
+      /^Some fields are invalid: Work history 1: Job title, Work history 1: Start month, Work history 1: End month, Work history 2: Start month/,
+    ));
+    expect(screen.queryByRole("dialog", { name: "Declaration" })).not.toBeInTheDocument();
+    expect(api.post).toHaveBeenCalledTimes(1); // only the parse
+
+    // the blank end opens with "I still work here" unticked and the end month asked for
+    await user.click(within(screen.getByRole("alert")).getByRole("button", { name: "Work history 1: End month" }));
+    const edit = await screen.findByRole("dialog", { name: "Edit job" });
+    expect(within(edit).getByRole("checkbox", { name: /I still work here/ })).not.toBeChecked();
+    expect(within(edit).getByText("Enter the end month, or tick I still work here")).toBeInTheDocument();
+  });
+
   it("item 88: a 400's fields join the list (labels only) and stand beside their fields; a job entry opens its dialog; fixed entries go", async () => {
     const user = await review({ jobs: [BARISTA, CASHIER] });
     await completeAddress(user);

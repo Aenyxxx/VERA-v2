@@ -12,6 +12,7 @@ import { JobsEditor } from "@/features/employment/JobsEditor";
 import { jobName, jobsNotCarried } from "@/features/employment/schemas";
 import { SkillChips } from "@/features/extracted/SkillChips";
 import { useParseResume } from "@/features/profile/api";
+import { checkReview, INVALID_FIELDS_MESSAGE, issueLabel } from "@/features/profile/fields";
 import { CaptureCheck } from "@/features/resume/CaptureCheck";
 import { RESUME_UPLOAD } from "@/lib/files";
 
@@ -56,6 +57,8 @@ function FewerJobsWarning({ reviewed }) {
  * Decision 66: after the Capture check, a review step: the new file's skills (chips) and jobs (JobsEditor, with the
  * reasons for leaving carried over) are corrected here, because this is the only place they change after Setup. The
  * reviewed jobs replace the Employment history; "Use this resume" sends { skills, jobs } once.
+ * Item 90: a job VERA read with a blank (or future) month or title is listed by name first, as Setup's Confirm does
+ * ("Some fields are invalid: Work history 1: Start month"), and nothing is sent until it is fixed.
  * Decision 49: Use this resume asks first. The parent remounts the dialog (key) each time it opens.
  */
 export function ReplaceResumeDialog({ open, onOpenChange }) {
@@ -66,8 +69,11 @@ export function ReplaceResumeDialog({ open, onOpenChange }) {
   const [checked, setChecked] = useState(false); // the Capture check was passed
   const [skills, setSkills] = useState(null); // the chips as corrected (null = as read)
   const [jobs, setJobs] = useState(null); // the jobs as reviewed (null = as read)
+  const [showIssues, setShowIssues] = useState(false); // item 90: Use this resume was pressed with fields to fix
   const reviewing = Boolean(parsed) && (checked || !parsed.capture); // an older API answer has no capture
   const confirm = useConfirmedSubmit(confirmReplace);
+  // item 90: the browser's check of the reviewed jobs and skills (the API's rules, fields.js), names only
+  const issues = reviewing ? checkReview({ jobs: jobs ?? parsed.jobs, skills: skills ?? parsed.skills }) : [];
 
   function startOver() {
     replace.reset();
@@ -75,6 +81,7 @@ export function ReplaceResumeDialog({ open, onOpenChange }) {
     setChecked(false);
     setSkills(null);
     setJobs(null);
+    setShowIssues(false);
   }
 
   function confirmReplace() {
@@ -179,6 +186,12 @@ export function ReplaceResumeDialog({ open, onOpenChange }) {
           </div>
         )}
 
+        {showIssues && issues.length > 0 && (
+          <p role="alert" className="rounded-md bg-error-soft px-3 py-2 text-body text-error">
+            {INVALID_FIELDS_MESSAGE}: {issues.map(issueLabel).join(", ")}
+          </p>
+        )}
+
         {replace.error && (
           <p role="alert" className="rounded-md bg-error-soft px-3 py-2 text-body text-error">
             {replace.error.message}
@@ -194,7 +207,11 @@ export function ReplaceResumeDialog({ open, onOpenChange }) {
           <Button type="button" variant="secondary" disabled={busy} onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button type="button" disabled={!reviewing || busy} onClick={() => confirm.ask(parsed)}>
+          <Button
+            type="button"
+            disabled={!reviewing || busy}
+            onClick={() => (issues.length > 0 ? setShowIssues(true) : confirm.ask(parsed))}
+          >
             {replace.isPending && <Loader2 className="animate-spin" aria-hidden="true" />}
             Use this resume
           </Button>

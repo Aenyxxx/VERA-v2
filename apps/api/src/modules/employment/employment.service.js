@@ -6,8 +6,10 @@ import {
   employmentSummary,
   isYearMonth,
   jobContentChanged,
+  jobsChangedFromFile,
   manilaYearMonth,
 } from "@vera/shared";
+import { z } from "zod";
 
 import { pool } from "../../db/pool.js";
 import { withTransaction } from "../../db/tx.js";
@@ -25,6 +27,7 @@ import {
   replaceGapNotes,
   updateJobReasons,
 } from "./employment.repository.js";
+import { reviewJobsSchema } from "./employment.schemas.js";
 
 const NO_PROFILE = "Your profile is not set up yet.";
 export const GAP_GONE = "This gap is no longer in your history. Review the gaps and save again.";
@@ -95,15 +98,30 @@ export async function saveEmployment({ userId, jobs, gapNotes, evidence = {} }) 
 }
 
 /**
- * Decision 45 / 66: the svc's workHistory (EXT-07) as jobs, the way Setup and Replace resume show them for review and
- * the server compares them. Text is cut to the limits; an entry with unusable months is skipped. A current job is
- * "Still employed here"; a previous job starts without a reason.
+ * Item 90: an extraction from svc 1.6.0 or later. Its jobs may have a blank month ("", never a current job) or a
+ * month after this month (kept, so the review flags it: owner Option A), and filling a blank is not an edit (owner
+ * Q3). Drafts read by 1.5.0 or before are handled exactly as before.
  */
-export function jobsFromResume(workHistory, thisMonth = manilaYearMonth()) {
+export function fromItem90(extractorVersion) {
+  const [major, minor] = String(extractorVersion ?? "").split(".").map(Number);
+  return major > 1 || (major === 1 && minor >= 6);
+}
+
+/**
+ * Decision 45 / 66: the svc's workHistory (EXT-07) as jobs, the way Setup and Replace resume show them for review and
+ * the server compares them. Text is cut to the limits; an entry with unusable months is skipped. A current job (end
+ * null: "Present") is "Still employed here"; a previous job starts without a reason. Item 90 (`item90`, a 1.6.0
+ * extraction): a blank month ("") is kept blank, never a current job, and a future month is kept for the review to
+ * flag; a reversed range is still skipped.
+ */
+export function jobsFromResume(workHistory, thisMonth = manilaYearMonth(), { item90 = false } = {}) {
+  const month = (value) => isYearMonth(value) || (item90 && value === "");
   const entries = (Array.isArray(workHistory) ? workHistory : []).slice(0, L.jobs).filter((entry) => {
+    const start = entry?.start;
     const end = entry?.end ?? null;
-    if (!isYearMonth(entry?.start) || entry.start > thisMonth) return false;
-    return end === null || (isYearMonth(end) && end >= entry.start && end <= thisMonth);
+    if (!month(start) || (end !== null && !month(end))) return false;
+    if (start && end && end < start) return false;
+    return item90 || (start <= thisMonth && (end === null || end <= thisMonth)); // before 1.6.0: no future month
   });
   const cut = (value, max) => String(value ?? "").trim().slice(0, max);
   return entries.map((entry) => ({
@@ -111,7 +129,7 @@ export function jobsFromResume(workHistory, thisMonth = manilaYearMonth()) {
     employer: cut(entry.employer, L.employer),
     startMonth: entry.start,
     endMonth: entry.end ?? null,
-    reasonForLeaving: entry.end ? null : REASON_FOR_LEAVING.STILL_EMPLOYED,
+    reasonForLeaving: (entry.end ?? null) === null ? REASON_FOR_LEAVING.STILL_EMPLOYED : null,
     reasonDetail: null,
     duties: cut(entry.duties, L.duties) || null,
   }));
@@ -136,11 +154,17 @@ export function carryReasons(jobs, savedJobs = []) {
  * Decision 66: the jobs a confirm or replace saves, from what the applicant reviewed (`jobs`; absent = the file as
  * read). `workHistoryEdited` (for prepareVersion / MAT-01) = the reviewed job content differs from the file's jobs;
  * reasons and order do not count (jobContentChanged), so a review left as read keeps the file's own experience text.
+ * Item 90 (a 1.6.0 extraction, `extractorVersion`): filling a field the file left blank is not an edit
+ * (jobsChangedFromFile, owner Q3), so the matching keeps the file's text; and with `saving`, a file's jobs saved as
+ * read must be complete (a blank or future month → 400 naming "jobs.N.startMonth", as a reviewed list would get).
  */
-export function reviewedJobs({ workHistory, jobs, savedJobs = [] }) {
-  const fileJobs = jobsFromResume(workHistory);
+export function reviewedJobs({ workHistory, jobs, savedJobs = [], extractorVersion = null, saving = false }) {
+  const item90 = fromItem90(extractorVersion);
+  const fileJobs = jobsFromResume(workHistory, manilaYearMonth(), { item90 });
   const reviewed = carryReasons(jobs ?? fileJobs, savedJobs);
-  return { fileJobs, reviewed, workHistoryEdited: jobContentChanged(fileJobs, reviewed) };
+  if (item90 && saving && jobs === undefined) z.object({ jobs: reviewJobsSchema }).parse({ jobs: reviewed });
+  const workHistoryEdited = item90 ? jobsChangedFromFile(fileJobs, reviewed) : jobContentChanged(fileJobs, reviewed);
+  return { fileJobs, reviewed, workHistoryEdited };
 }
 
 /**
@@ -167,8 +191,11 @@ export async function writeReviewedJobs(client, applicantId, { reviewed, fileJob
   return reviewed.length;
 }
 
-/** true when every previous job has a leaving reason (a current job always has one); null when there are no jobs. */
+/**
+ * true when every previous job has a leaving reason (a current job, end null, always has one); null when there are no
+ * jobs. Item 90: a blank end ("") is not a current job, so it needs its reason too.
+ */
 export function reasonsComplete(jobs) {
   if (!jobs.length) return null;
-  return jobs.every((job) => !job.endMonth || LEAVING_REASONS.includes(job.reasonForLeaving));
+  return jobs.every((job) => job.endMonth === null || LEAVING_REASONS.includes(job.reasonForLeaving));
 }

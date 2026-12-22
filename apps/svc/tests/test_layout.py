@@ -20,9 +20,12 @@ from app.extractors.layout import (
     split_contact_items,
     strip_icons,
 )
+from app.extractors.canonical_sections import read_sections
 from app.extractors.profile import build_profile
 from app.extractors.sections import split_sections
+from app.extractors.work_history import extract_work_history
 from app.main import app
+from app.standardizers.resume import standardize_text
 from tests.resume_fixtures import ALL_FIXTURES, MATCH_INPUT, extract
 from tests.test_ocr import needs_tesseract
 
@@ -266,6 +269,7 @@ def test_g3_still_pairs_every_label_of_its_personal_data():
 
 # ------------------------------------------------------------------ hints can never break an upload
 PERSONAL = ("firstName", "middleName", "lastName", "email", "contactNumber", "birthdate", "addressLine", "barangay")
+LAYOUT_READERS = {"pdf_page_layout", "ocr_page_layout"}   # item 90: EXT-08's blocks are built from these layouts
 
 
 @pytest.mark.parametrize(
@@ -288,9 +292,19 @@ def test_a_failing_hint_reader_gives_the_profile_without_hints(key, reader, monk
     monkeypatch.setattr(extract_api, reader, broken)
     caplog.set_level(logging.DEBUG)
     body = extract(client, auth_headers, key)                                          # still 200 (extract asserts it)
-    for field in (*MATCH_INPUT, "ocr", "pageCount", "source"):
-        assert body[field] == normal[field]
-    assert body["profile"] == build_profile(normalize_whitespace(body["rawText"]), body["sections"])  # no hints
+    cleaned = normalize_whitespace(body["rawText"])
+    reader_sections = split_sections(standardize_text(cleaned))
+    if reader in LAYOUT_READERS:
+        # item 90: no page layout, so no EXT-08 blocks: the sections are today's reading (the reader's text)
+        todays = read_sections(reader_sections, body["rawText"], None)[0]
+        assert body["sections"] == todays
+        assert body["workHistory"] == extract_work_history(todays.get("experience", ""))
+        for field in ("rawText", "standardizedText", "ocr", "pageCount", "source"):
+            assert body[field] == normal[field]
+    else:
+        for field in (*MATCH_INPUT, "ocr", "pageCount", "source"):                     # EXT-08 never needs the hints
+            assert body[field] == normal[field]
+    assert body["profile"] == build_profile(cleaned, reader_sections)                  # no hints
     ours = [record.getMessage() for record in caplog.records if record.name == "app.api.extract"]
     assert ours == ["layout hints skipped: RuntimeError"]                              # once, the class name only
     values = [str(ALL_FIXTURES[key][4][field]) for field in PERSONAL if len(str(ALL_FIXTURES[key][4][field])) > 2]
@@ -302,6 +316,41 @@ def test_without_a_failure_nothing_is_logged(auth_headers, caplog):
     caplog.set_level(logging.DEBUG)
     extract(client, auth_headers, "G3")
     assert [record for record in caplog.records if record.name == "app.api.extract"] == []
+
+
+# ------------------------------------------------------------------ item 90: rows and text blocks
+def row_piece(text: str, x: float, top: float, bottom: float, block: int | None = None) -> dict:
+    found = {"text": text, "box": (x, top, x + 40, bottom), "size": bottom - top}
+    return found if block is None else {**found, "block": block}
+
+
+def test_a_tall_piece_of_another_column_no_longer_chains_two_lines_of_one_column():
+    """H1's follow-up: "alpha" and "gamma" are two lines of the left column; "beta", a taller line of the right column,
+    overlaps both. A piece joins a row only when it overlaps the row's FIRST piece, so the two lines stay apart."""
+    pieces = [row_piece("alpha", 0, 100, 110), row_piece("beta", 300, 100, 122), row_piece("gamma", 0, 111, 121)]
+    assert [item["text"] for item in items_from_pieces(pieces, words=True)] == ["alpha", "beta", "gamma"]
+
+
+def test_one_line_of_mixed_sizes_stays_one_row():
+    pieces = [row_piece("Cash", 0, 100, 112), row_piece("handling", 45, 102, 110)]
+    assert [item["text"] for item in items_from_pieces(pieces, words=True)] == ["Cash handling"]
+
+
+def test_an_item_keeps_the_text_block_of_its_first_piece():
+    pieces = [row_piece("Store", 0, 100, 110, block=3), row_piece("Crew", 45, 100, 110, block=3),
+              row_piece("2021", 300, 100, 110, 7)]
+    assert [(item["text"], item.get("block")) for item in items_from_pieces(pieces, words=True)] == [
+        ("Store Crew", 3), ("2021", 7)]
+    assert "block" not in items_from_pieces([row_piece("Cash", 0, 100, 110)], words=True)[0]
+
+
+def test_a_pdf_page_layout_numbers_its_text_blocks():
+    pdf = fitz.open(stream=ALL_FIXTURES["G3"][2](), filetype="pdf")
+    items = pdf_page_layout(pdf[0])["items"]
+    pdf.close()
+    labels = next(item for item in items if item["text"] == "Date of Birth")
+    value = next(item for item in items if item["text"] == "August 9, 1999")
+    assert isinstance(labels["block"], int) and labels["block"] != value["block"]   # two text boxes, two blocks
 
 
 # ------------------------------------------------------------------ the icon pattern's source

@@ -5,6 +5,10 @@ it. The same PDFs must now give byte-identical text, sections, profile, years an
 and therefore the same /match scores.
 Item 83 (Dec 16, 2026) changed only the golden `profile`, on purpose and by hand (Title Case names; the barangay out of
 addressLine; + barangay, zipCode); every other compared field is still the pre-decision-43 snapshot.
+Item 90 (EXT-08, approved Dec 22, 2026): the golden file is NOT regenerated, but its two_column.pdf `sections` no longer
+is what /extract returns: the sidebar's CONTACT heading now starts a `personal` section, so the contact lines leave
+`header` (TWO_COLUMN_ITEM90 below). Skills, experience, education, references, certifications, work history, years,
+warnings, profile, rawText and the scores are unchanged; one_column.pdf is identical in every field.
 """
 import json
 
@@ -24,11 +28,32 @@ def test_the_snapshot_covers_both_resumes():
     assert GOLDEN_DATA["two_column.pdf"]["pageCount"] == 2
 
 
+# Item 90: the two sections of two_column.pdf that move on purpose (old values: the golden file).
+TWO_COLUMN_ITEM90 = {
+    "header": "ANA REYES",
+    "personal": "Email: ana.reyes@example.com\nMobile: 0918-765-4321\nMalolos, Bulacan",
+}
+
+
+def expected(name: str) -> dict:
+    golden = GOLDEN_DATA[name]
+    if name != "two_column.pdf":
+        return golden
+    return {**golden, "sections": {**golden["sections"], **TWO_COLUMN_ITEM90}}
+
+
+def test_item_90_overrides_only_the_header_of_the_two_column_golden():
+    golden = GOLDEN_DATA["two_column.pdf"]["sections"]
+    assert golden["header"] == "ANA REYES\nCONTACT\nEmail: ana.reyes@example.com\nMobile: 0918-765-4321\nMalolos, Bulacan"
+    assert "personal" not in golden
+    assert set(expected("two_column.pdf")["sections"]) - set(golden) == {"personal"}
+
+
 @pytest.mark.parametrize("name", sorted(RESUMES))
 def test_text_pdf_extraction_is_byte_identical_to_before(name, auth_headers):
     now = snapshot(client, auth_headers)[name]
     for key in COMPARED:
-        assert now[key] == GOLDEN_DATA[name][key], f"{name}: {key} changed"
+        assert now[key] == expected(name)[key], f"{name}: {key} changed"
     assert now["rawText"].encode("utf-8") == GOLDEN_DATA[name]["rawText"].encode("utf-8")   # byte for byte
 
 

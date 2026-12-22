@@ -41,7 +41,12 @@ export async function confirmProfile({ userId, profile, skills = null, jobs, evi
   if (!draft) throw businessRule("Upload your resume first.");
 
   const applicantId = randomUUID();
-  const { fileJobs, reviewed, workHistoryEdited } = reviewedJobs({ workHistory: draft.extraction?.workHistory, jobs });
+  const { fileJobs, reviewed, workHistoryEdited } = reviewedJobs({
+    workHistory: draft.extraction?.workHistory,
+    jobs,
+    extractorVersion: draft.extraction?.extractorVersion, // item 90: a 1.6.0 draft (blanks; filling one is no edit)
+    saving: true,
+  });
   const plan = await prepareVersion(null, {
     kind: DATA_VERSION_KIND.UPLOAD,
     resumeSections: draft.extraction?.sections ?? {},

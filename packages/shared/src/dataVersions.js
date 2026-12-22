@@ -60,6 +60,37 @@ export function jobContentChanged(previousJobs, nextJobs) {
   return content(previousJobs) !== content(nextJobs);
 }
 
+const FILLABLE = ["jobTitle", "employer", "startMonth", "endMonth"];
+
+/**
+ * Item 90 (owner Q3, Dec 22, 2026): true when the reviewed jobs are NOT the file's jobs with only blanks filled in.
+ * A blank is a field the extraction left empty (""): filling a title, an employer, a start or an end month (including
+ * "I still work here" for a blank end) is not an edit. Changing or clearing a value the file had, adding or removing a
+ * job, and any change to the duties (filling empty duties too) is. One edit anywhere = the whole list; the order does
+ * not count. Each reviewed job is paired with one file job by augmenting paths (a bipartite matching): at most n³
+ * steps, never a search that explodes. Used only by the review right after an upload of a 1.6.0 extraction (Setup
+ * confirm, Replace resume); the My Profile save and edit versions keep the strict jobContentChanged.
+ */
+export function jobsChangedFromFile(fileJobs, reviewedJobs) {
+  const file = listOf(fileJobs);
+  const reviewed = listOf(reviewedJobs);
+  if (file.length !== reviewed.length) return true;
+  const fits = (fileJob, job) =>
+    norm(fileJob?.duties) === norm(job?.duties) &&
+    FILLABLE.every((k) => fileJob?.[k] === "" || norm(fileJob?.[k]) === norm(job?.[k]));
+  const candidates = file.map((fileJob) => reviewed.flatMap((job, j) => (fits(fileJob, job) ? [j] : [])));
+  const pairedWith = new Array(reviewed.length).fill(-1); // reviewed index -> file index
+  const pair = (i, seen) =>
+    candidates[i].some((j) => {
+      if (seen[j]) return false;
+      seen[j] = true;
+      if (pairedWith[j] !== -1 && !pair(pairedWith[j], seen)) return false;
+      pairedWith[j] = i;
+      return true;
+    });
+  return !file.every((_, i) => pair(i, new Array(reviewed.length).fill(false)));
+}
+
 const jobLine = (job) => {
   const period = `${formatYearMonth(job.startMonth)} – ${job.endMonth ? formatYearMonth(job.endMonth) : "Present"}`;
   return `${[job.jobTitle, job.employer].filter(Boolean).join(" · ")} (${period})`;

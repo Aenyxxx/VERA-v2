@@ -255,6 +255,41 @@ def test_page_one_columns_start_in_the_header_and_page_two_continues_the_section
         "Packer - Northline"]
 
 
+# ------------------------------------------------------------------ item 90: rows, job dates and the blocks' columns
+def test_a_row_is_anchored_on_its_first_item_so_two_lines_of_one_column_never_chain():
+    """A tall item of the other column overlaps two lines of one column: they stay two rows (H1's follow-up)."""
+    items = [item(30, 100, 120, 110, "alpha"), item(300, 100, 400, 122, "beta"), item(30, 111, 120, 121, "gamma")]
+    rows = pdf_blocks([page(items)])[0]["rows"]
+    assert [[i["text"] for i in row] for row in rows] == [["alpha", "beta"], ["gamma"]]
+
+
+def test_a_date_column_beside_a_two_column_page_is_read_across():
+    """Right-aligned job dates on a page EXT-01 would cut into columns: the dates stay on the rows of their jobs."""
+    left = [item(40, 100 + 40 * i, 280, 112 + 40 * i, f"Store Crew - Branch {i} of the big supermarket chain") for i in range(6)]
+    duties = [item(40, 115 + 40 * i, 280, 127 + 40 * i, "Arranged items on shelves and counted stock") for i in range(6)]
+    dates = [item(460, 100 + 40 * i, 560, 112 + 40 * i, f"Jan 20{10 + i} - Dec 20{11 + i}") for i in range(6)]
+    assert _split(page(left + duties + dates)) is None
+
+
+def test_a_job_table_is_read_across():
+    """Rows of dates | title, company | duties (J4) are never cut into columns."""
+    rows = [(f"20{10 + i}-20{12 + i}", f"Cashier, Shop {i}", f"Handled cash and gave correct change {i}") for i in range(4)]
+    items = [it for i, (d, t, w) in enumerate(rows) for it in (
+        item(40, 120 + 20 * i, 90, 132 + 20 * i, d), item(150, 120 + 20 * i, 260, 132 + 20 * i, t),
+        item(330, 120 + 20 * i, 520, 132 + 20 * i, w))]
+    items.append(item(40, 60, 200, 80, "LEA C. SANTOS", 20))
+    assert _split(page(items)) is None
+    texts = [[i["text"] for i in row] for row in pdf_blocks([page(items)])[0]["rows"]]
+    assert texts[1] == ["2010-2012", "Cashier, Shop 0", "Handled cash and gave correct change 0"]
+
+
+def test_each_block_says_its_page_and_its_column():
+    blocks = pdf_blocks([sidebar_page(), page([item(50, 60, 250, 72, "Packer - Northline")])])
+    # the main column (right) starts higher than the sidebar (left), so it is read first, as EXT-01 does
+    assert [(b["page"], b["column"], b["lead"]) for b in blocks] == [(0, "right", True), (0, "left", True),
+                                                                     (1, None, False)]
+
+
 # ------------------------------------------------------------------ Word files
 def test_docx_label_rows_pair_across_cells_and_join_a_value_of_several_paragraphs():
     rows = [[["BEA RAMOS"]], [["PERSONAL INFORMATION"]],
@@ -320,6 +355,8 @@ def test_show_canonical_prints_the_canonical_text_and_profile_and_logs_or_writes
     assert "--- canonical text (pdf_text) ---" in printed and "--- profile ---" in printed
     assert "Present Address: Purok 2, Brgy. Lourdes, Angeles City, Pampanga" in printed
     assert '"lastName": "Garcia"' in printed
+    assert "--- matching sections (canonical) ---" in printed                  # item 90: EXT-08's sections
+    assert "[skills]\nCash handling, Customer service, POS system" in printed
     assert caplog.records == []
     assert os.listdir(tmp_path) == []
     assert logging.root.manager.disable == logging.NOTSET                     # logging is back on afterwards

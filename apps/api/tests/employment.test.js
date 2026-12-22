@@ -29,9 +29,8 @@ const { withTransaction } = await import("../src/db/tx.js");
 const { supabaseAdmin } = await import("../src/lib/supabaseAdmin.js");
 const { matchResume } = await import("../src/lib/svcClient.js");
 const { app } = await import("../src/app.js");
-const { carryReasons, jobsFromResume, reasonsComplete, reviewedJobs, writeReviewedJobs, WORK_HISTORY_LOCKED } = await import(
-  "../src/modules/employment/employment.service.js"
-);
+const { carryReasons, fromItem90, jobsFromResume, reasonsComplete, reviewedJobs, writeReviewedJobs, WORK_HISTORY_LOCKED } =
+  await import("../src/modules/employment/employment.service.js");
 
 const APPLICANT_ID = "22222222-2222-2222-2222-222222222222";
 const JOB_1 = "33333333-3333-4333-8333-333333333331";
@@ -497,6 +496,107 @@ describe("decision 66: the resume's jobs (jobsFromResume), carried reasons and t
     const { fileJobs, reviewed } = reviewedJobs({ workHistory: undefined });
     expect(await writeReviewedJobs(client, APPLICANT_ID, { reviewed, fileJobs })).toBe(0);
     expect(client.query).not.toHaveBeenCalled();
+  });
+});
+
+describe("item 90: jobs from a 1.6.0 extraction (blank months, future months, filling a blank)", () => {
+  const BLANK = { title: "Store Operations Intern", employer: "ClayGo", start: "", end: "", duties: "486 hours" };
+  const NO_EMPLOYER = { title: "Cashier", employer: "", start: "2020-01", end: "2023-12", duties: "" };
+  const FUTURE = { title: "Bagger", employer: "SM", start: "2045-01", end: null, duties: "" }; // a '45 two-digit year
+  const ENTRIES = [BLANK, { ...NO_EMPLOYER, end: "" }, FUTURE,
+    { title: "Reversed", employer: "X", start: "2020-05", end: "2020-01", duties: "" },
+    { title: "Bad", employer: "X", start: "March 2020", end: null, duties: "" }];
+  const row = (job) => [job.jobTitle, job.employer, job.startMonth, job.endMonth, job.reasonForLeaving];
+  const read = (overrides = {}) => ({ jobTitle: "Store Operations Intern", employer: "ClayGo", startMonth: "", endMonth: "",
+    reasonForLeaving: null, reasonDetail: null, duties: "486 hours", ...overrides });
+
+  it("fromItem90: extractions of 1.6.0 and later only", () => {
+    expect(["1.6.0", "1.6.2", "1.10.0", "2.0.0"].map(fromItem90)).toEqual([true, true, true, true]);
+    expect(["1.5.0", "1.0.0", null, undefined, "", "abc"].map(fromItem90)).toEqual([false, false, false, false, false, false]);
+  });
+
+  it("jobsFromResume (1.6.0): a blank month stays blank and is never a current job; a future month is kept to be flagged (Option A); reversed and unreadable months are still skipped", () => {
+    expect(jobsFromResume(ENTRIES, "2026-12", { item90: true }).map(row)).toEqual([
+      ["Store Operations Intern", "ClayGo", "", "", null],
+      ["Cashier", "", "2020-01", "", null],                     // a blank end: not "Still employed here"
+      ["Bagger", "SM", "2045-01", null, "still_employed"],      // end null = Present: a current job
+    ]);
+  });
+
+  it("the same entries read as 1.5.0 or before: blank and future months skipped exactly as before", () => {
+    expect(jobsFromResume(ENTRIES, "2026-12")).toEqual([]);
+    expect(jobsFromResume([NO_EMPLOYER], "2026-12").map(row)).toEqual([["Cashier", "", "2020-01", "2023-12", null]]);
+  });
+
+  it("reasonsComplete: a blank end is not a current job, so it needs its reason; a current job (null) never does", () => {
+    expect(reasonsComplete([{ endMonth: "", reasonForLeaving: null }])).toBe(false);
+    expect(reasonsComplete([{ endMonth: null, reasonForLeaving: "still_employed" }])).toBe(true);
+    expect(reasonsComplete([{ endMonth: "2023-12", reasonForLeaving: "other" }])).toBe(true);
+  });
+
+  it.each([
+    ["the start and end months filled", [read({ startMonth: "2024-06", endMonth: "2024-08" })]],
+    ["'I still work here' for a blank end", [read({ startMonth: "2024-06", endMonth: null, reasonForLeaving: "still_employed" })]],
+    ["a reason added", [read({ startMonth: "2024-06", endMonth: "2024-08", reasonForLeaving: "end_of_contract" })]],
+  ])("1.6.0: only blanks filled (%s) is not an edit", (_label, jobs) => {
+    expect(reviewedJobs({ workHistory: [BLANK], jobs, extractorVersion: "1.6.0" }).workHistoryEdited).toBe(false);
+  });
+
+  it.each([
+    ["a title VERA read changed", [read({ jobTitle: "Store Intern", startMonth: "2024-06", endMonth: "2024-08" })]],
+    ["an employer VERA read cleared", [read({ employer: "", startMonth: "2024-06", endMonth: "2024-08" })]],
+    ["the duties changed", [read({ duties: "486 hours\nStocked shelves" })]],
+    ["a job added", [read(), read({ jobTitle: "Bagger", startMonth: "2023-01", endMonth: "2023-05", duties: null })]],
+    ["the job removed", []],
+  ])("1.6.0: %s is an edit", (_label, jobs) => {
+    expect(reviewedJobs({ workHistory: [BLANK], jobs, extractorVersion: "1.6.0" }).workHistoryEdited).toBe(true);
+  });
+
+  it("filling empty duties is an edit (it adds matching content); filling an empty employer is not (1.6.0)", () => {
+    const cashier = { jobTitle: "Cashier", employer: "", startMonth: "2020-01", endMonth: "2023-12", reasonForLeaving: null, reasonDetail: null, duties: null };
+    expect(reviewedJobs({ workHistory: [NO_EMPLOYER], jobs: [{ ...cashier, duties: "Handled cash" }], extractorVersion: "1.6.0" })
+      .workHistoryEdited).toBe(true);
+    expect(reviewedJobs({ workHistory: [NO_EMPLOYER], jobs: [{ ...cashier, employer: "Kabayan Mart" }], extractorVersion: "1.6.0" })
+      .workHistoryEdited).toBe(false);
+  });
+
+  it("a 1.5.0 draft is read exactly as before: filling its empty employer is still an edit", () => {
+    const cashier = { jobTitle: "Cashier", employer: "Kabayan Mart", startMonth: "2020-01", endMonth: "2023-12", reasonForLeaving: null, reasonDetail: null, duties: null };
+    expect(reviewedJobs({ workHistory: [NO_EMPLOYER], jobs: [cashier], extractorVersion: "1.5.0" }).workHistoryEdited).toBe(true);
+    expect(reviewedJobs({ workHistory: [NO_EMPLOYER], jobs: [cashier] }).workHistoryEdited).toBe(true);
+  });
+
+  it("saving a 1.6.0 file's jobs as read (no review sent) with a blank month → a 400 naming each field; parsing never refuses", () => {
+    let error;
+    try {
+      reviewedJobs({ workHistory: [BLANK], extractorVersion: "1.6.0", saving: true });
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error?.issues.map((issue) => issue.path.join("."))).toEqual(["jobs.0.startMonth", "jobs.0.endMonth"]);
+    expect(reviewedJobs({ workHistory: [BLANK], extractorVersion: "1.6.0" }).reviewed.map((j) => j.startMonth)).toEqual([""]);
+    expect(() => reviewedJobs({ workHistory: [NO_EMPLOYER], extractorVersion: "1.5.0", saving: true })).not.toThrow();
+  });
+});
+
+describe("item 90: My Profile still refuses any job content change, a filled blank too (409, decision 66)", () => {
+  const NO_EMPLOYER = { employmentId: JOB_2, jobTitle: "Sales Clerk", employer: "", startMonth: "2020-01", endMonth: "2021-12",
+    reasonForLeaving: "other", reasonDetail: null, duties: null, source: "resume" };
+
+  it.each([
+    ["the empty employer filled", { employer: "Puregold" }],
+    ["the empty duties filled", { duties: "Stocked shelves" }],
+  ])("%s → 409, nothing written", async (_label, overrides) => {
+    state.jobs = [SAVED[0], NO_EMPLOYER];
+    const res = await put({ jobs: [keep(SAVED[0]), keep(NO_EMPLOYER, overrides)], gapNotes: [], declarationAccepted: true });
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: { code: "CONFLICT", message: WORK_HISTORY_LOCKED } });
+    expect(writes()).toEqual([]);
+  });
+
+  it("the same jobs sent back unchanged → 200", async () => {
+    state.jobs = [SAVED[0], NO_EMPLOYER];
+    expect((await put({ jobs: [keep(SAVED[0]), keep(NO_EMPLOYER)], gapNotes: [], declarationAccepted: true })).status).toBe(200);
   });
 });
 

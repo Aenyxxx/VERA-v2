@@ -6,7 +6,14 @@ JobStreet-style PDF, a header photo with a one-line contact strip, a scanned bio
 Every file is built in memory from the code below; nothing is written to disk and no resume file is committed. The
 expected profile of each fixture is written next to it. tests/test_extraction_accuracy.py asserts them.
 Owner-reported patterns (made-up values, never a real resume) go in OWNER_FIXTURES as H1, H2, ... (Part C: H1–H10).
-ALL_FIXTURES = F + G (what the Part A snapshot covers); EVERY_FIXTURE = F + G + H.
+Item 90 (Part C Phase 2): J_FIXTURES J1–J16 are skills and work-history layouts (sidebars, tables, right-aligned dates,
+company lines, categories, unusual headings, internship / OJT, page breaks, scans, nested DOCX tables, unclear columns);
+EXPECTED holds what a careful reader would put in the skills and job fields of every fixture (F + G + H + J).
+ALL_FIXTURES = F + G (what the Part A snapshot covers); EVERY_FIXTURE = F + G + H + J (the 42 of the approved score
+table). Stop 2b: K_FIXTURES K1–K12 (bullets, duty lines, side-by-side references and skills, a plain page 2, an OJT in
+three lines, date forms) with K_EXPECTED; WITH_K = all 54 (tests/test_bullets_duties_dates.py). Fix diff:
+L_FIXTURES L1–L8 (company endings, place lines, titles holding a company word, bulleted job lines; PDF and DOCX) with
+L_EXPECTED; WITH_L = all 62 (tests/test_work_history_headers.py).
 
 Run this file (from apps/svc, with the venv) to print the per-field accuracy over the fixtures and the matching score of
 each fixture against two fake vacancies (real SBERT when the model is cached; nothing is downloaded):
@@ -247,14 +254,17 @@ def text_box(lines: list[str]) -> str:
 _R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 
 
-def docx(body: str, header: str | None = None) -> bytes:
-    """header = the first section's default header (Word templates often put the name there, in a table)."""
+def docx(body: str, header: str | None = None, numbering: str | None = None) -> bytes:
+    """header = the first section's default header (Word templates often put the name there, in a table);
+    numbering = the content of word/numbering.xml (Word's bulleted and numbered lists)."""
     if header is not None:
         body += f'<w:sectPr xmlns:r="{_R}"><w:headerReference w:type="default" r:id="rIdH1"/></w:sectPr>'
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("[Content_Types].xml", "<Types/>")
         archive.writestr("word/document.xml", f'<?xml version="1.0" encoding="UTF-8"?><w:document {_NS}><w:body>{body}</w:body></w:document>')
+        if numbering is not None:
+            archive.writestr("word/numbering.xml", f'<?xml version="1.0" encoding="UTF-8"?><w:numbering {_NS}>{numbering}</w:numbering>')
         if header is not None:
             archive.writestr("word/header1.xml", f'<?xml version="1.0" encoding="UTF-8"?><w:hdr {_NS}>{header}</w:hdr>')
             archive.writestr("word/_rels/document.xml.rels", (
@@ -892,8 +902,570 @@ H_PART_B = {
                    "21 Luna Street", "Tabun", "Angeles City", "Pampanga", "", "college_graduate"),
 }
 
+def two_column_scan_png() -> bytes:
+    """J11: a scan (1000 × 1300 px) of a two-column resume: skills in a left sidebar, the work history on the right."""
+    image = Image.new("RGB", (1000, 1300), "white")
+    draw = ImageDraw.Draw(image)
+    big, small, side = (ImageFont.load_default(size=30), ImageFont.load_default(size=20),
+                        ImageFont.load_default(size=22))
+    draw.text((420, 60), "ARNEL B. QUIZON", fill="black", font=big)
+    for y, line in ((150, "SKILLS"), (185, "Cash handling"), (215, "Inventory"), (245, "Customer service"),
+                    (300, "LANGUAGES"), (335, "English, Filipino")):
+        draw.text((40, y), line, fill="black", font=side)
+    for y, line in ((150, "WORK EXPERIENCE"), (185, "Cashier - Kabayan Mart"), (215, "May 2021 - April 2024"),
+                    (245, "- Handled cash payments at the counter"), (275, "- Balanced the cash drawer"),
+                    (330, "EDUCATION"), (365, "Holy Angel University"), (395, "Bachelor of Science in Accountancy")):
+        draw.text((420, y), line, fill="black", font=small)
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def scanned_dense_pdf() -> bytes:
+    """J16: J15's page as a scan (rendered at 200 dpi, then an image-only PDF page read by OCR)."""
+    page_pdf = fitz.open(stream=dense_text_pdf(1), filetype="pdf")
+    image = page_pdf[0].get_pixmap(dpi=200).tobytes("png")
+    page_pdf.close()
+    return image_pdf([image])
+
+
+def nested_table_docx() -> bytes:
+    """J12: a Word layout table: skills in the left cell; the work history in the right cell as a nested table
+    (dates | title - company), which EXT-06 reads twice."""
+    left = "".join(p(line) for line in ["SKILLS", "Cash handling", "Customer service", "POS system"])
+    right = (p("WORK EXPERIENCE")
+             + table([["March 2021 - June 2024", "Cashier - Kabayan Mart"],
+                      ["July 2019 - February 2021", "Bagger - ClayGo"]])
+             + p("EDUCATION") + p("Bulacan State University"))
+    return docx(p("JOANA B. CRUZ", 20) + p("0917 300 4040 | joana.cruz@example.com")
+                + "<w:tbl>" + cells(left, right) + "</w:tbl>")
+
+
+# Item 90 (Part C Phase 2): skills and work history layouts, made-up values (key -> title, file, builder, OCR, profile)
+J_FIXTURES = {
+    "J1": ("left sidebar with skills (narrow, stored order interleaved), experience on the right", "resume.pdf",
+           lambda: placed_pdf([
+               (200, 60, "MARA T. LOPEZ", 22), (30, 110, "CONTACT", 10), (200, 82, "Cashier", 12),
+               (30, 126, "0917 111 2020", 8.5), (200, 115, "WORK EXPERIENCE", 11),
+               (30, 139, "mara.lopez@example.com", 8.5),
+               (200, 131, "Cashier - Kabayan Mart\nJune 2021 - May 2024\n- Handled cash and card payments\n"
+                          "- Balanced the cash drawer every shift", 9.5),
+               (30, 165, "SKILLS", 10),
+               (200, 200, "Bagger - ClayGo\nJanuary 2019 - May 2021\n- Packed groceries for customers", 9.5),
+               (30, 181, "Cash handling\nCustomer service\nPOS system\nInventory", 8.5),
+               (200, 260, "EDUCATION", 11),
+               (200, 276, "Bulacan State University\nBachelor of Science in Business Administration", 9.5),
+           ]), False, None),
+    "J2": ("right sidebar with skills and languages (stored order interleaved)", "resume.pdf", lambda: placed_pdf([
+        (40, 60, "DANTE R. MORALES", 22), (410, 110, "SKILLS", 10), (40, 82, "Store Crew", 12),
+        (410, 126, "Stock counting\nShelf arrangement\nCustomer service", 8.5), (40, 115, "WORK EXPERIENCE", 11),
+        (410, 175, "LANGUAGES", 10),
+        (40, 131, "Store Crew - ClayGo\nMarch 2022 - Present\n- Stocked and arranged items on shelves\n"
+                  "- Kept the store clean", 9.5),
+        (410, 191, "English, Filipino", 8.5),
+        (40, 200, "Utility Staff - Kabayan Mart\nJuly 2020 - February 2022\n- Cleaned the aisles and the stockroom",
+         9.5),
+        (40, 260, "EDUCATION", 11), (40, 276, "Bocaue National High School\nSenior High School - TVL Strand", 9.5),
+    ]), False, None),
+    "J3": ("job title left, dates right-aligned on the same line, employer below ('06/2021 - Present', 'Jan 2020 to "
+           "Mar 2021'; the second job's dates stored first)", "resume.pdf", lambda: placed_pdf([
+               (50, 60, "IRENE D. CASTRO", 20), (50, 100, "WORK EXPERIENCE", 12),
+               (50, 120, "Cashier", 10.5), (430, 120, "06/2021 - Present", 9.5), (50, 134, "Kabayan Mart", 10),
+               (50, 148, "- Processed cash and card payments", 10),
+               (430, 175, "Jan 2020 to Mar 2021", 9.5), (50, 175, "Sales Clerk", 10.5),
+               (50, 189, "Metro Hypermarket", 10), (50, 203, "- Assisted customers on the sales floor", 10),
+               (50, 235, "SKILLS", 12), (50, 251, "Cash handling, Customer service, POS system", 10),
+               (50, 280, "EDUCATION", 12), (50, 296, "Malolos National High School", 10),
+           ]), False, None),
+    "J4": ("experience in a table: dates | title, company | duties ('2019-2021' year-only dates)", "resume.pdf",
+           lambda: placed_pdf([
+               (40, 60, "LEA C. SANTOS", 20), (40, 100, "WORK EXPERIENCE", 12),
+               (40, 120, "2019-2021", 9.5), (150, 120, "Cashier, Kabayan Mart", 9.5),
+               (330, 120, "Handled cash and gave correct change", 9.5),
+               (40, 140, "2017-2019", 9.5), (150, 140, "Bagger, ClayGo", 9.5),
+               (330, 140, "Packed groceries for customers", 9.5),
+               (40, 160, "2016-2017", 9.5), (150, 160, "Utility Staff, Kabayan Mart", 9.5),
+               (330, 160, "Cleaned the store every morning", 9.5),
+               (40, 195, "SKILLS", 12), (40, 211, "Cash handling, Customer service, Packing", 10),
+               (40, 240, "EDUCATION", 12), (40, 256, "Baliuag National High School", 10),
+           ]), False, None),
+    "J5": ("company line first, then the title, then the dates", "resume.pdf", lambda: text_pdf([
+        "PAULO M. REYES", "WORK EXPERIENCE", "Kabayan Mart", "Cashier", "January 2021 - December 2023",
+        "- Handled cash payments", "- Issued receipts", "ClayGo", "Store Crew", "March 2019 - December 2020",
+        "- Stocked the shelves", "EDUCATION", "Bocaue National High School", "SKILLS", "Cash handling, Stock counting",
+    ]), False, None),
+    "J6": ("two roles under one company", "resume.pdf", lambda: text_pdf([
+        "RICA V. SORIANO", "WORK EXPERIENCE", "Kabayan Mart", "Cashier", "June 2022 - Present",
+        "- Handled cash and card payments", "Bagger", "January 2020 - May 2022", "- Packed groceries for customers",
+        "EDUCATION", "Malolos National High School", "SKILLS", "Cash handling, Customer service, Packing",
+    ]), False, None),
+    "J7": ("skills grouped by category (a generic label and two skill labels) and in a 3-column grid", "resume.pdf",
+           lambda: placed_pdf([
+               (50, 60, "GINO P. TAN", 20), (50, 95, "SKILLS", 12),
+               (50, 111, "Computer Skills: MS Excel, MS Word\nMicrosoft Office: PowerPoint, Outlook\n"
+                         "Customer service: complaints, returns", 10),
+               (50, 160, "Cash handling", 10), (220, 160, "Inventory", 10), (390, 160, "Shelf arrangement", 10),
+               (50, 175, "Stock counting", 10), (220, 175, "Packing", 10), (390, 175, "Product display", 10),
+               (50, 205, "WORK EXPERIENCE", 12),
+               (50, 221, "Store Crew - ClayGo\nApril 2021 - March 2024\n- Arranged items on shelves", 10),
+               (50, 275, "EDUCATION", 12), (50, 291, "Bocaue National High School", 10),
+           ]), False, None),
+    "J8": ("unusual headings: Employment Record, Areas of Expertise, and an unknown 'Where I Studied'", "resume.pdf",
+           lambda: text_pdf([
+               "PAOLO S. RIVERA", "Employment Record", "Cashier - Kabayan Mart", "April 2021 - March 2024",
+               "- Handled cash payments", "Areas of Expertise", "Cash handling, Customer service", "Where I Studied",
+               "Holy Angel University",
+           ]), False, None),
+    "J9": ("internship under its own heading (hours only), OJT under Education, work immersion, internship words "
+           "inside duties", "resume.pdf", lambda: text_pdf([
+               "NICOLE A. GARCIA", "Fresh graduate looking for a cashier job.", "WORK EXPERIENCE",
+               "Sales Clerk - Metro Hypermarket", "December 2023 - February 2024",
+               "- Assisted the OJT coordinator with the schedules", "EDUCATION", "Bulacan State University",
+               "Bachelor of Science in Business Administration", "OJT: Kabayan Mart - Cashier Trainee",
+               "January 2024 - March 2024", "- Handled cash at the counter", "Work Immersion - ClayGo", "INTERNSHIP",
+               "Store Operations Intern - ClayGo", "486 hours", "TRAININGS AND SEMINARS", "Food Safety Seminar, 2023",
+               "Trained intern staff on the POS", "SKILLS", "Cash handling, Customer service",
+           ]), False, None),
+    "J10": ("a job continuing on page 2; two-digit years with an apostrophe (\"Jan. '22 - Present\")", "resume.pdf",
+            lambda: placed_pdf([(72, 72, "\n".join([
+                "BEA L. MANALO", "WORK EXPERIENCE", "Cashier - Kabayan Mart", "Jan. '22 - Present",
+                "- Handled cash payments", "- Issued receipts", "Bagger - ClayGo", "Jan. '20 - Dec. '21",
+                "- Packed groceries"]), 10)], [(72, 72, "\n".join([
+                    "- Carried groceries to the parking area", "- Kept the bagging area clean", "EDUCATION",
+                    "Bocaue National High School", "SKILLS", "Cash handling, Packing"]), 10)]), False, None),
+    "J11": ("scanned two-column resume (OCR): skills sidebar on the left", "resume.pdf",
+            lambda: image_pdf([two_column_scan_png()]), True, None),
+    "J12": ("DOCX: a layout table, the work history in a nested table (read twice by EXT-06)", "resume.docx",
+            nested_table_docx, False, None),
+    "J13": ("two columns over two pages: a skills sidebar continued on page 2, a job continued on page 2",
+            "resume.pdf", lambda: placed_pdf([
+                (200, 60, "LEO M. BAUTISTA", 22), (30, 110, "CONTACT", 10), (30, 126, "0918 202 3030", 8.5),
+                (30, 139, "leo.bautista@example.com", 8.5), (30, 170, "SKILLS", 10),
+                (30, 186, "Cash handling\nInventory\nCustomer service", 8.5),
+                (200, 110, "WORK EXPERIENCE", 11),
+                (200, 126, "Cashier - Kabayan Mart\nApril 2022 - Present\n- Handled cash and card payments\n"
+                           "- Balanced the cash drawer", 9.5),
+                (200, 195, "Bagger - ClayGo\nJune 2019 - March 2022\n- Packed groceries for customers", 9.5),
+            ], [
+                (30, 60, "Stock counting", 8.5), (30, 90, "Packing", 8.5), (30, 120, "Shelf arrangement", 8.5),
+                (200, 60, "- Carried groceries to the parking area\n- Kept the bagging area clean", 9.5),
+                (200, 100, "EDUCATION", 11),
+                (200, 116, "Bulacan State University\nBachelor of Science in Business Administration", 9.5),
+            ]), False, None),
+    "J14": ("short duties without bullets or final periods; title and company on their own lines; one job without "
+            "a company line", "resume.pdf", lambda: text_pdf([
+                "ROWENA S. DIAZ", "WORK EXPERIENCE", "Cashier", "Kabayan Mart", "January 2022 - December 2024",
+                "Assisted customers", "Counted the cash drawer", "Bagger", "ClayGo", "March 2020 - December 2021",
+                "Packed groceries", "Assisted customers", "Utility Staff", "June 2018 - February 2020",
+                "Cleaned the warehouse", "EDUCATION", "Malolos National High School", "SKILLS",
+                "Customer service, Packing",
+            ]), False, None),
+    "J15": ("a short contact sidebar NORMALIZE cannot separate from the main column (each in one text block): the "
+            "reader's text is used", "resume.pdf", lambda: dense_text_pdf(1), False, None),
+    "J16": ("J15 as a scanned page (OCR): the same unseparated columns", "resume.pdf", scanned_dense_pdf, True, None),
+}
+
+# Item 90: what a careful reader would put in each field (skills as chips; jobs as title, employer, start, end).
+# J values that the rules leave blank on purpose (never guess) are still the TRUE values here, so a blank counts as
+# a miss in the accuracy table.
+KM, CG = "Kabayan Mart", "ClayGo"
+EXPECTED = {
+    "F1": (["Cash handling", "POS system", "Customer service"], [("Cashier", KM, "2021-03", "2024-06")]),
+    "F2": (["Stock counting", "Customer service", "Inventory"], [("Store Crew", CG, "2022-06", "2025-05")]),
+    "F3": (["Cash handling", "Customer service", "POS system"], [("Cashier", "Puregold", "2020-01", "2023-12")]),
+    "F4": (["Stock counting", "Inventory", "Customer service"],
+           [("Store Crew", CG, "2021-06", "2024-05"), ("Sales Clerk", "Metro Hypermarket", "2018-01", "2021-04")]),
+    "F5": (["Inventory", "Stock counting", "Forklift operation"],
+           [("Warehouse Helper", "Northline Logistics", "2019-02", "2022-03")]),
+    "F6": (["POS system", "Cash handling", "Data entry"], [("Cashier", "Northpoint Supermarket", "2022-07", "2025-08")]),
+    "F7": (["Customer service", "Cash handling"], [("Service Crew", "Burger Hub", "2023-05", "2025-04")]),
+    "G1": (["Cash handling", "Customer service", "Inventory"], [("Sales Associate", KM, "2021-03", "2024-06")]),
+    "G2": (["Customer service", "Cash handling", "Inventory"],
+           [("Sales Associate", "Marikina Shoe Center", "2020-05", "2024-04")]),
+    "G3": (["Cash handling", "Customer service", "POS system"], [("Cashier", KM, "2021-07", "2024-06")]),
+    "G4": (["Inventory", "Forklift operation", "Packing"],
+           [("Warehouse Staff", "Northline Logistics", "2020-01", "2024-02")]),
+    "G5": (["Customer service", "Packing", "Cash handling"], [("Bagger", KM, "2022-04", "2025-03")]),
+    "G6": (["Stock counting", "Customer service", "Inventory"], [("Store Crew", CG, "2021-01", "2024-12")]),
+    "G7": (["Cash handling", "Customer service", "Drink preparation"], [("Barista", "Kape Tayo", "2022-02", "2025-01")]),
+    "G8": (["Inventory", "Forklift operation"], [("Warehouse Helper", "Northline Logistics", "2019-06", "2023-05")]),
+    "G9": (["Cash handling", "Customer service", "POS system"], [("Cashier", KM, "2020-08", "2024-07")]),
+    "H1": (["Inventory", "Forklift", "Packing"],
+           [("Warehouse Associate", "Kabayan Mart Distribution", "2020-04", "2024-03"),
+            ("Warehouse Helper", "Northline Logistics", "2017-06", "2020-03")]),
+    "H2": (["Cash handling", "POS system", "Customer service"],
+           [("Cashier", KM, "2019-05", "2024-04"), ("Bagger", KM, "2017-06", "2019-04")]),
+    "H3": (["Customer service", "Cash handling", "Inventory"],
+           [("Sales Associate", "Robinsons Department Store", "2020-08", "2024-07")]),
+    "H4": (["Forklift operation", "Inventory", "Loading"],
+           [("Forklift Operator", "Northline Logistics", "2019-03", "2024-02")]),
+    "H5": (["Customer service", "Cash handling"], [("Service Crew", "Burger Hub", "2019-07", "2023-06")]),
+    "H6": (["Product promotion", "Customer service"], [("Promodiser", KM, "2021-01", "2024-12")]),
+    "H7": (["Driving", "Customer service", "Record keeping"], [("Messenger", "Quickline Couriers", "2018-03", "2023-02")]),
+    "H8": (["Stock counting", "Customer service", "Inventory"],
+           [("Store Crew", CG, "2021-03", "2024-02"), ("Sales Clerk", "Metro Hypermarket", "2018-06", "2021-02")]),
+    "H9": (["Data entry", "Filing", "MS Excel"], [("Office Clerk", "Valenzuela Hardware", "2020-06", "2024-05")]),
+    "H10": (["Drink preparation", "Cash handling"], [("Barista", "Kape Tayo", "2020-06", "2024-05")]),
+    "J1": (["Cash handling", "Customer service", "POS system", "Inventory"],
+           [("Cashier", KM, "2021-06", "2024-05"), ("Bagger", CG, "2019-01", "2021-05")]),
+    "J2": (["Stock counting", "Shelf arrangement", "Customer service"],
+           [("Store Crew", CG, "2022-03", None), ("Utility Staff", KM, "2020-07", "2022-02")]),
+    "J3": (["Cash handling", "Customer service", "POS system"],
+           [("Cashier", KM, "2021-06", None), ("Sales Clerk", "Metro Hypermarket", "2020-01", "2021-03")]),
+    "J4": (["Cash handling", "Customer service", "Packing"],
+           [("Cashier", KM, "2019-01", "2020-12"), ("Bagger", CG, "2017-01", "2018-12"),
+            ("Utility Staff", KM, "2016-01", "2016-12")]),
+    "J5": (["Cash handling", "Stock counting"],
+           [("Cashier", KM, "2021-01", "2023-12"), ("Store Crew", CG, "2019-03", "2020-12")]),
+    "J6": (["Cash handling", "Customer service", "Packing"],
+           [("Cashier", KM, "2022-06", None), ("Bagger", KM, "2020-01", "2022-05")]),
+    "J7": (["MS Excel", "MS Word", "Microsoft Office", "PowerPoint", "Outlook", "Customer service", "complaints",
+            "returns", "Cash handling", "Inventory", "Shelf arrangement", "Stock counting", "Packing", "Product display"],
+           [("Store Crew", CG, "2021-04", "2024-03")]),
+    "J8": (["Cash handling", "Customer service"], [("Cashier", KM, "2021-04", "2024-03")]),
+    "J9": (["Cash handling", "Customer service"],
+           [("Sales Clerk", "Metro Hypermarket", "2023-12", "2024-02"), ("Cashier Trainee", KM, "2024-01", "2024-03"),
+            ("Store Operations Intern", CG, "", "")]),
+    "J10": (["Cash handling", "Packing"], [("Cashier", KM, "2022-01", None), ("Bagger", CG, "2020-01", "2021-12")]),
+    "J11": (["Cash handling", "Inventory", "Customer service"], [("Cashier", KM, "2021-05", "2024-04")]),
+    "J12": (["Cash handling", "Customer service", "POS system"],
+            [("Cashier", KM, "2021-03", "2024-06"), ("Bagger", CG, "2019-07", "2021-02")]),
+    "J13": (["Cash handling", "Inventory", "Customer service", "Stock counting", "Packing", "Shelf arrangement"],
+            [("Cashier", KM, "2022-04", None), ("Bagger", CG, "2019-06", "2022-03")]),
+    "J14": (["Customer service", "Packing"],
+            [("Cashier", KM, "2022-01", "2024-12"), ("Bagger", CG, "2020-03", "2021-12"),
+             ("Utility Staff", "", "2018-06", "2020-02")]),
+    "J15": (["Inventory", "Cash handling", "Customer service"],
+            [("Store Crew", f"Branch {job}", f"20{10 + job % 10}-01", f"20{11 + job % 10}-12") for job in range(1, 16)]),
+}
+EXPECTED["J16"] = EXPECTED["J15"]
+
 ALL_FIXTURES = {**FIXTURES, **G_FIXTURES}                # what the Part A snapshot covers (F + G)
-EVERY_FIXTURE = {**ALL_FIXTURES, **OWNER_FIXTURES}        # F + G + H (Part C)
+EVERY_FIXTURE = {**ALL_FIXTURES, **OWNER_FIXTURES, **J_FIXTURES}   # F + G + H (Part C) + J (item 90)
+
+
+# ------------------------------------------------------------------ Stop 2b (item 90): K fixtures
+# Bullets ("•" and others, Word lists, private-use bullets), duty lines that must never be a title or an employer,
+# references and skills side by side, a plain page 2 after two columns, an OJT entry in three lines, date forms.
+# Made-up values. Kept apart from EVERY_FIXTURE (the 42 fixtures of the approved score table); WITH_K = both.
+BULLET = "•"
+
+
+def _bullet_to_private_use(pdf) -> None:
+    """Map the "•" glyph to U+F0B7 in every ToUnicode map, as Word's Symbol-font bullets and Canva's icon bullets
+    extract (a private-use character)."""
+    for xref in range(1, pdf.xref_length()):
+        if not pdf.xref_is_stream(xref):
+            continue
+        cmap = pdf.xref_stream(xref)
+        if b"beginbfrange" not in cmap and b"beginbfchar" not in cmap:
+            continue
+        codes = []
+
+        def split(match):
+            low, high, first = (int(part, 16) for part in match.groups())
+            if not first <= 0x2022 <= first + high - low:
+                return match.group(0)
+            code = low + 0x2022 - first
+            codes.append(code)
+            parts = [f"<{low:04x}> <{code - 1:04x}> <{first:04x}>"] if code > low else []
+            parts += [f"<{code + 1:04x}> <{high:04x}> <{0x2023:04x}>"] if code < high else []
+            return "\n".join(parts) or f"<{code:04x}> <{code:04x}> <f0b7>"
+
+        text = re.sub(r"<([0-9a-f]{4})> <([0-9a-f]{4})> <([0-9a-f]{4})>", split, cmap.decode("latin-1"))
+        text = re.sub(r"(<[0-9a-f]{4}>) <2022>\n", r"\1 <f0b7>\n", text)
+        if codes:
+            text = text.replace("endcmap", "".join(f"1 beginbfchar\n<{c:04x}> <f0b7>\nendbfchar\n" for c in codes)
+                                + "endcmap")
+        pdf.update_stream(xref, text.encode("latin-1"))
+
+
+def glyph_pdf(*pages: list[tuple], private_use: bool = False) -> bytes:
+    """One PDF page per list of (x, y, lines, size) items, each line placed on its own (14 points apart for size 10).
+    The font is PyMuPDF's built-in CJK fallback font, which keeps bullet glyphs ("•", "●", "▪", "◦", "✓"; Helvetica
+    writes every bullet as "·"). A line starting with "\t•" has its bullet placed apart, as a tab or a Word list
+    places it (two items on one row). private_use: "•" extracts as U+F0B7."""
+    pdf = fitz.open()
+    for items in pages:
+        page = pdf.new_page()
+        page.insert_font(fontname="glyphs", fontbuffer=fitz.Font("cjk").buffer)
+        for x, y, lines, size in items:
+            for n, line in enumerate(lines.split("\n")):
+                top = y + n * size * 1.4
+                if line.startswith("\t"):
+                    page.insert_text((x, top), line[1], fontsize=size, fontname="glyphs")
+                    page.insert_text((x + 3 * size, top), line[2:].strip(), fontsize=size, fontname="glyphs")
+                else:
+                    page.insert_text((x, top), line, fontsize=size, fontname="glyphs")
+    pdf.subset_fonts()
+    if private_use:
+        _bullet_to_private_use(pdf)
+    data = pdf.tobytes(garbage=3, deflate=True)
+    pdf.close()
+    return data
+
+
+# Word's lists: numId 1 = a bulleted list (numFmt "bullet"), numId 2 = a numbered list (numFmt "decimal")
+LIST_NUMBERING = ('<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/>'
+                  '<w:lvlText w:val=""/></w:lvl></w:abstractNum>'
+                  '<w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/>'
+                  '<w:lvlText w:val="%1."/></w:lvl></w:abstractNum>'
+                  '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>'
+                  '<w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num>')
+
+
+def listed(text: str, num_id: int = 1) -> str:
+    """A paragraph of a Word list (numPr): the bullet or number is drawn by Word and is not in the text."""
+    return (f'<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="{num_id}"/></w:numPr></w:pPr>'
+            f'<w:r><w:t xml:space="preserve">{escape(text)}</w:t></w:r></w:p>')
+
+
+def paragraphs(*lines: str) -> str:
+    return "".join(p(line) for line in lines)
+
+
+# The duty lines the owner named (Stop 2b): never a title, an employer, a job or a moved internship entry.
+OWNER_DUTIES = ("Maintained store cleanliness", "Restocked store shelves", "Cleaned food area", "Managed bank deposits",
+                "Assisted intern training, scheduling and payroll", "Managed OJT students, staff and stocks")
+US, NL = "United Supermarket", "Northline Logistics"
+K_FIXTURES = {
+    "K1": ("'•' bullets; title, company, dates; the second job's bullets placed apart (a tab)", "resume.pdf",
+           lambda: glyph_pdf([
+               (72, 60, "ALMA R. DIZON", 18), (72, 84, "0917 555 0101 | alma.dizon@example.com", 9),
+               (72, 115, "WORK EXPERIENCE", 12),
+               (72, 135, f"Cashier\nKabayan Mart\nJune 2021 - May 2024\n{BULLET} Maintained store cleanliness\n"
+                         f"{BULLET} Restocked store shelves\n{BULLET} Handled cash and card payments", 10),
+               (72, 225, f"Bagger\nUnited Supermarket\nJanuary 2019 - May 2021\n\t{BULLET} Packed groceries for "
+                         f"customers\n\t{BULLET} Carried bags to the parking area", 10),
+               (72, 305, "SKILLS", 12), (72, 321, "Cash handling, Customer service, POS system", 10),
+               (72, 350, "EDUCATION", 12), (72, 366, "Malolos National High School", 10),
+           ]), False, None),
+    "K2": ("DOCX: '•' typed before each duty; company, title, dates", "resume.docx", lambda: docx(paragraphs(
+        "BENJIE C. ORTEGA", "0918 555 0202 | benjie.ortega@example.com", "WORK EXPERIENCE",
+        "Kabayan Mart", "Kitchen Helper", "March 2022 - Present", f"{BULLET}\tCleaned food area",
+        f"{BULLET}\tPrepared the ingredients for the cooks", US, "Cashier", "June 2019 - February 2022",
+        f"{BULLET}\tManaged bank deposits", f"{BULLET}\tBalanced the cash drawer", "SKILLS",
+        "Food preparation, Cash handling, Customer service", "EDUCATION", "Bulacan State University")),
+        False, None),
+    "K3": ("'•' bullets; dates first, then title, then company", "resume.pdf", lambda: glyph_pdf([
+        (72, 60, "CARLA M. VILLANUEVA", 18), (72, 84, "0919 555 0303 | carla.villanueva@example.com", 9),
+        (72, 115, "WORK EXPERIENCE", 12),
+        (72, 135, f"April 2022 - Present\nStore Crew\nClayGo Store\n{BULLET} Restocked store shelves\n"
+                  f"{BULLET} Assisted customers on the floor\nMay 2019 - March 2022\nMerchandiser\nPuregold Price Club\n"
+                  f"{BULLET} Arranged products on the display racks", 10),
+        (72, 290, "SKILLS", 12), (72, 306, "Stock counting, Shelf arrangement, Inventory", 10),
+        (72, 335, "EDUCATION", 12), (72, 351, "Bocaue National High School", 10),
+    ]), False, None),
+    "K4": ("DOCX: a real Word bulleted list (numPr) for duties and skills, a numbered list for trainings",
+           "resume.docx", lambda: docx(
+               paragraphs("DIEGO L. PASCUAL", "0920 555 0404 | diego.pascual@example.com", "WORK EXPERIENCE",
+                          f"Warehouse Helper - {NL}", "August 2020 - July 2024")
+               + listed("Loaded and unloaded delivery trucks") + listed("Counted stocks every week")
+               + paragraphs("Utility Staff", "Kabayan Mart", "January 2018 - June 2020")
+               + listed("Cleaned the stockroom and the aisles")
+               + p("TRAININGS") + listed("Forklift Safety Seminar, 2021", num_id=2)
+               + p("SKILLS") + listed("Inventory") + listed("Forklift operation") + listed("Loading")
+               + paragraphs("EDUCATION", "Baliuag National High School"), numbering=LIST_NUMBERING), False, None),
+    "K5": ("Canva-style private-use bullets (U+F0B7) for duties and skills; contact icons in the header",
+           "resume.pdf", lambda: glyph_pdf([
+               (72, 60, "ELENA P. RAMOS", 18), (72, 84, "☎ 0921 555 0505", 9),
+               (72, 98, "✉ elena.ramos@example.com", 9), (72, 125, "WORK EXPERIENCE", 12),
+               (72, 145, f"Sales Associate\nRobinsons Department Store\nJuly 2021 - June 2024\n{BULLET} Assisted "
+                         f"customers in choosing products\n{BULLET} Maintained store cleanliness\nCashier\nKabayan Mart\n"
+                         f"March 2019 - June 2021\n{BULLET} Handled cash and card payments", 10),
+               (72, 290, "SKILLS", 12),
+               (72, 306, f"{BULLET} Customer service\n{BULLET} Cash handling\n{BULLET} Product knowledge", 10),
+               (72, 360, "EDUCATION", 12), (72, 376, "Malolos National High School", 10),
+           ], private_use=True), False, None),
+    "K6": ("character references side by side (two people, four lines each)", "resume.pdf", lambda: placed_pdf([
+        (72, 60, "FELIPE G. SANTOS", 18), (72, 84, "0922 555 0606 | felipe.santos@example.com", 9),
+        (72, 115, "WORK EXPERIENCE", 12),
+        (72, 135, "Cashier - Kabayan Mart\nMay 2021 - April 2024\n- Handled cash and card payments\n"
+                  "- Issued receipts", 10),
+        (72, 205, "SKILLS", 12), (72, 221, "Cash handling, POS system, Customer service", 10),
+        (72, 250, "EDUCATION", 12), (72, 266, "Malolos National High School", 10),
+        (72, 300, "CHARACTER REFERENCES", 12),
+        (72, 320, "Ma. Teresa Cruz\nStore Manager\nKabayan Mart\n0917 555 1111", 9),
+        (320, 320, "Jose P. Lim\nHR Officer\nClayGo\n0918 555 2222", 9),
+    ]), False, None),
+    "K7": ("skills in three columns of four lines", "resume.pdf", lambda: placed_pdf([
+        (72, 60, "GEMMA L. TORRES", 18), (72, 84, "0923 555 0707 | gemma.torres@example.com", 9),
+        (72, 115, "SKILLS", 12),
+        (72, 135, "Cash handling\nCustomer service\nPOS system\nInventory", 10),
+        (240, 135, "Stock counting\nShelf arrangement\nPacking\nProduct display", 10),
+        (408, 135, "MS Excel\nMS Word\nData entry\nFiling", 10),
+        (72, 210, "WORK EXPERIENCE", 12),
+        (72, 230, "Store Crew - ClayGo\nJune 2021 - May 2024\n- Arranged items on shelves", 10),
+        (72, 285, "EDUCATION", 12), (72, 301, "Bocaue National High School", 10),
+    ]), False, None),
+    "K8": ("two columns on page 1 (the sidebar read last), a plain page 2 continuing the job", "resume.pdf",
+           lambda: glyph_pdf([
+               (200, 60, "HECTOR V. LUNA", 20),
+               (200, 110, "WORK EXPERIENCE", 11),
+               (200, 126, f"Cashier - Kabayan Mart\nApril 2022 - Present\n{BULLET} Handled cash and card payments\n"
+                          f"{BULLET} Balanced the cash drawer", 9.5),
+               (200, 196, f"Bagger - ClayGo\nJune 2019 - March 2022\n{BULLET} Packed groceries for customers", 9.5),
+               (30, 120, "SKILLS", 10), (30, 136, "Cash handling\nInventory\nCustomer service", 8.5),
+               (30, 190, "LANGUAGES", 10), (30, 206, "English, Filipino", 8.5),
+           ], [
+               (72, 72, f"{BULLET} Carried groceries to the parking area\n{BULLET} Kept the bagging area clean\n"
+                        "EDUCATION\nBulacan State University", 10),
+           ]), False, None),
+    "K9": ("'•' bullets; an OJT under Education in three lines (Intern / company, town / dates)", "resume.pdf",
+           lambda: glyph_pdf([
+               (72, 60, "IRIS D. AQUINO", 18), (72, 84, "0924 555 0909 | iris.aquino@example.com", 9),
+               (72, 115, "WORK EXPERIENCE", 12),
+               (72, 135, f"Store Crew - ClayGo\nSeptember 2023 - Present\n{BULLET} Restocked store shelves", 10),
+               (72, 185, "EDUCATION", 12),
+               (72, 205, f"Bulacan State University\nBachelor of Science in Business Administration\nIntern\n"
+                         f"Kabayan Mart, Malolos\nJune 2023 - August 2023\n{BULLET} Assisted the cashiers during "
+                         f"peak hours\n{BULLET} Counted the stocks every week", 10),
+               (72, 320, "SKILLS", 12), (72, 336, "Cash handling, Stock counting, Customer service", 10),
+           ]), False, None),
+    "K10": ("DOCX: plain duty lines (no bullets) incl. the owner's six duties; a lone company line above year-only "
+            "dates", "resume.docx", lambda: docx(paragraphs(
+                "JUDY A. NAVARRO", "0925 555 1010 | judy.navarro@example.com", "WORK EXPERIENCE",
+                "Cashier", "Kabayan Mart", "February 2021 - January 2024", *OWNER_DUTIES[:4],
+                "Bagger", US, "March 2019 - January 2021", *OWNER_DUTIES[4:],
+                "Kabayan Mart", "2016 - 2018", "Sorted the deliveries",
+                "SKILLS", "Cash handling, Customer service, Packing", "EDUCATION", "Malolos National High School")),
+            False, None),
+    "K11": ("'•' bullets; misspelled and Filipino months, months of one year, 'Presently'", "resume.pdf",
+            lambda: glyph_pdf([
+                (72, 60, "KEVIN S. REYES", 18), (72, 84, "0926 555 1111 | kevin.reyes@example.com", 9),
+                (72, 115, "WORK EXPERIENCE", 12),
+                (72, 135, f"Cashier\nKabayan Mart\nFebuary 2016 - Septmber 2016\n{BULLET} Handled cash payments\n"
+                          f"Bagger\nClayGo\nMarso 2017 - Mayo 2017\n{BULLET} Packed groceries\n"
+                          f"Store Crew\n{US}\nJanuary - March 2018\n{BULLET} Arranged items on shelves\n"
+                          f"Stock Clerk\n{NL}\nNovember - February 2019\n{BULLET} Counted the stocks\n"
+                          f"Sales Associate\nRobinsons Department Store\nJul 2023 - Presently\n"
+                          f"{BULLET} Assisted customers", 10),
+                (72, 440, "SKILLS", 12), (72, 456, "Cash handling, Customer service, Stock counting", 10),
+                (72, 485, "EDUCATION", 12), (72, 501, "Malolos National High School", 10),
+            ]), False, None),
+    "K12": ("DOCX: '•' bullets; full dates with days, 'Jan, 2020', numeric dates, 'Currently', 'Jan 20 - Dec 21'",
+            "resume.docx", lambda: docx(paragraphs(
+                "LORNA B. FLORES", "0927 555 1212 | lorna.flores@example.com", "WORK EXPERIENCE",
+                "Cashier - Kabayan Mart", "January 5, 2020 - March 3, 2021", f"{BULLET} Handled cash payments",
+                "Bagger - ClayGo", "5 April 2021 - 30 June 2021", f"{BULLET} Packed groceries",
+                f"Store Crew - {US}", "Aug, 2021 - Dec, 2021", f"{BULLET} Arranged items on shelves",
+                f"Stock Clerk - {NL}", "01/05/2022 - 03/03/2022", f"{BULLET} Counted the stocks",
+                "Utility Staff - Kabayan Mart", "25/04/2022 - 30/06/2022", f"{BULLET} Cleaned the aisles",
+                "Merchandiser - Puregold Price Club", "Jan 2023 - Currently", f"{BULLET} Arranged the displays",
+                "Helper - ClayGo", "Jan 20 - Dec 21", f"{BULLET} Carried boxes to the stockroom",
+                "SKILLS", "Cash handling, Shelf arrangement, Stock counting", "EDUCATION", "Bulacan State University")),
+            False, None),
+}
+
+# What a careful reader would put in the fields (as EXPECTED: a blank the rules leave on purpose still counts as a miss)
+K_EXPECTED = {
+    "K1": (["Cash handling", "Customer service", "POS system"],
+           [("Cashier", KM, "2021-06", "2024-05"), ("Bagger", US, "2019-01", "2021-05")]),
+    "K2": (["Food preparation", "Cash handling", "Customer service"],
+           [("Kitchen Helper", KM, "2022-03", None), ("Cashier", US, "2019-06", "2022-02")]),
+    "K3": (["Stock counting", "Shelf arrangement", "Inventory"],
+           [("Store Crew", "ClayGo Store", "2022-04", None), ("Merchandiser", "Puregold Price Club", "2019-05", "2022-03")]),
+    "K4": (["Inventory", "Forklift operation", "Loading"],
+           [("Warehouse Helper", NL, "2020-08", "2024-07"), ("Utility Staff", KM, "2018-01", "2020-06")]),
+    "K5": (["Customer service", "Cash handling", "Product knowledge"],
+           [("Sales Associate", "Robinsons Department Store", "2021-07", "2024-06"), ("Cashier", KM, "2019-03", "2021-06")]),
+    "K6": (["Cash handling", "POS system", "Customer service"], [("Cashier", KM, "2021-05", "2024-04")]),
+    "K7": (["Cash handling", "Customer service", "POS system", "Inventory", "Stock counting", "Shelf arrangement",
+            "Packing", "Product display", "MS Excel", "MS Word", "Data entry", "Filing"],
+           [("Store Crew", CG, "2021-06", "2024-05")]),
+    "K8": (["Cash handling", "Inventory", "Customer service"],                 # languages are no skill chips (J2)
+           [("Cashier", KM, "2022-04", None), ("Bagger", CG, "2019-06", "2022-03")]),
+    "K9": (["Cash handling", "Stock counting", "Customer service"],
+           [("Store Crew", CG, "2023-09", None), ("Intern", "Kabayan Mart, Malolos", "2023-06", "2023-08")]),
+    "K10": (["Cash handling", "Customer service", "Packing"],
+            [("Cashier", KM, "2021-02", "2024-01"), ("Bagger", US, "2019-03", "2021-01"), ("", KM, "2016-01", "2017-12")]),
+    "K11": (["Cash handling", "Customer service", "Stock counting"],
+            [("Cashier", KM, "2016-02", "2016-09"), ("Bagger", CG, "2017-03", "2017-05"),
+             ("Store Crew", US, "2018-01", "2018-03"), ("Stock Clerk", NL, "2018-11", "2019-02"),
+             ("Sales Associate", "Robinsons Department Store", "2023-07", None)]),
+    "K12": (["Cash handling", "Shelf arrangement", "Stock counting"],
+            [("Cashier", KM, "2020-01", "2021-03"), ("Bagger", CG, "2021-04", "2021-06"),
+             ("Store Crew", US, "2021-08", "2021-12"), ("Stock Clerk", NL, "2022-01", "2022-03"),
+             ("Utility Staff", KM, "2022-04", "2022-06"), ("Merchandiser", "Puregold Price Club", "2023-01", None),
+             ("Helper", CG, "2020-01", "2021-12")]),
+}
+WITH_K = {**EVERY_FIXTURE, **K_FIXTURES}
+
+
+# ------------------------------------------------------------------ item 90 fix diff: L fixtures (EXT-07 headers)
+# Company endings, place lines above the dates, titles that hold a company word, bulleted job lines and dated duty
+# lines; each list of lines as a PDF (L odd: the bullet-keeping font) and as a DOCX (L even: "•" typed). Made up.
+_L_TITLES = [("Food Attendant", "Jollytime Foods"), ("Bank Teller", "Bayan Savings Bank"),
+             ("Hotel Receptionist", "Manila Bay Hotel"), ("Store Keeper", "Kabayan Mart"),
+             ("School Teacher", "Malolos Learning Center"), ("Market Vendor", "Bocaue Public Market"),
+             ("Pharmacy Aide", "Botika ng Bayan Pharmacy"), ("Logistics Coordinator", NL),
+             ("Shop Attendant", "ClayGo Shop"), ("Food Handler", "Kape Tayo Cafe"),
+             ("Department Head", "Robinsons Department Store")]
+L_LINES = {
+    "endings": ["MILA R. CORPUZ", "0928 555 1313 | mila.corpuz@example.com", "WORK EXPERIENCE",
+                "Cashier", "Puregold Price Club, Inc.", "June 2021 - May 2024", f"{BULLET} Handled cash and card payments",
+                "Kabayan Mart Inc.", "Cashier", "March 2019 - May 2021", f"{BULLET} Balanced the cash drawer",
+                "Data Encoder", "ABC Trading Corp.", "January 2017 - February 2019", f"{BULLET} Encoded the daily sales",
+                "SKILLS", "Cash handling, Data entry, Customer service", "EDUCATION", "Malolos National High School"],
+    "places": ["NOEL P. SANTIAGO", "0929 555 1414 | noel.santiago@example.com", "WORK EXPERIENCE",
+               "Cashier", "Kabayan Mart", "Quezon City", "June 2021 - May 2024", f"{BULLET} Handled cash and card payments",
+               f"{BULLET} Issued receipts",
+               "Cashier - Kabayan Mart", "Malolos, Bulacan", "March 2019 - May 2021", f"{BULLET} Balanced the cash drawer",
+               "Bagger", "ClayGo", "Makati City, Metro Manila", "January 2017 - February 2019",
+               f"{BULLET} Packed groceries for customers",
+               f"Store Crew - {US}", "San Rafael, Talavera", "June 2015 - December 2016",
+               f"{BULLET} Arranged items on shelves",
+               "Utility Staff - Kabayan Mart", "Brgy. San Jose, Malolos", "January 2014 - May 2015",
+               f"{BULLET} Cleaned the aisles",
+               "SKILLS", "Cash handling, Customer service, Packing", "EDUCATION", "Bulacan State University"],
+    "titles": ["OSCAR M. DELA PAZ", "0930 555 1515 | oscar.delapaz@example.com", "SKILLS",
+               "Customer service, Cash handling, Inventory", "EDUCATION", "Bulacan State University", "WORK EXPERIENCE",
+               *[line for n, (title, company) in enumerate(_L_TITLES)
+                 for line in ((title, company) if n % 2 == 0 else (company, title))
+                 + (f"January {2009 + n} - June {2009 + n}", f"{BULLET} Served the customers")]],
+    "bulleted": ["PAULA S. ROXAS", "0931 555 1616 | paula.roxas@example.com", "WORK EXPERIENCE",
+                 f"{BULLET} Cashier - SM (Jan 2020 - Dec 2021)", f"{BULLET} Handled cash and card payments",
+                 f"{BULLET} Promoted in March 2021 - June 2021 as team leader",
+                 f"{BULLET} Bagger - ClayGo (Jan 2018 - Dec 2019)", f"{BULLET} Packed groceries for customers",
+                 "Transferred in May 2019 - June 2019 to the Malolos branch",
+                 "SKILLS", "Cash handling, Packing, Customer service", "EDUCATION", "Malolos National High School"],
+}
+
+
+def _l_pdf(kind: str) -> bytes:
+    return glyph_pdf([(72, 60, "\n".join(L_LINES[kind]), 9)])
+
+
+def _l_docx(kind: str) -> bytes:
+    return docx(paragraphs(*L_LINES[kind]))
+
+
+L_FIXTURES = {}
+for _n, (_kind, _title) in enumerate([("endings", "company endings (Inc., Corp.)"),
+                                      ("places", "place lines above the dates (known and unknown)"),
+                                      ("titles", "11 job titles that hold a company word"),
+                                      ("bulleted", "bulleted job lines with dates; dated duty lines")]):
+    L_FIXTURES[f"L{2 * _n + 1}"] = (f"{_title}, PDF", "resume.pdf", lambda kind=_kind: _l_pdf(kind), False, None)
+    L_FIXTURES[f"L{2 * _n + 2}"] = (f"{_title}, DOCX", "resume.docx", lambda kind=_kind: _l_docx(kind), False, None)
+
+_L_EXPECTED = {
+    "endings": (["Cash handling", "Data entry", "Customer service"],
+                [("Cashier", "Puregold Price Club, Inc.", "2021-06", "2024-05"),
+                 ("Cashier", "Kabayan Mart Inc.", "2019-03", "2021-05"),
+                 ("Data Encoder", "ABC Trading Corp.", "2017-01", "2019-02")]),
+    "places": (["Cash handling", "Customer service", "Packing"],
+               [("Cashier", KM, "2021-06", "2024-05"), ("Cashier", KM, "2019-03", "2021-05"),
+                ("Bagger", CG, "2017-01", "2019-02"), ("Store Crew", US, "2015-06", "2016-12"),
+                ("Utility Staff", KM, "2014-01", "2015-05")]),
+    "titles": (["Customer service", "Cash handling", "Inventory"],
+               [(title, company, f"{2009 + n}-01", f"{2009 + n}-06") for n, (title, company) in enumerate(_L_TITLES)]),
+    "bulleted": (["Cash handling", "Packing", "Customer service"],
+                 [("Cashier", "SM", "2020-01", "2021-12"), ("Bagger", CG, "2018-01", "2019-12")]),
+}
+L_EXPECTED = {key: _L_EXPECTED[kind] for key, kind in zip(L_FIXTURES, [k for k in _L_EXPECTED for _ in (0, 1)])}
+L_PLACES = ("Quezon City", "Malolos, Bulacan", "Makati City, Metro Manila", "San Rafael, Talavera",
+            "Brgy. San Jose, Malolos")   # kept in the duties of their job
+WITH_L = {**WITH_K, **L_FIXTURES}
 
 
 def extract(client, headers, key: str) -> dict:
@@ -915,21 +1487,68 @@ def scores(client, headers, sections: dict) -> dict:
     return result
 
 
+def pair_jobs(expected: list[tuple], got: list[tuple]) -> tuple[list, int]:
+    """Item 90: each expected job paired with the produced job sharing the most of (title, employer, start, end), each
+    produced job used once -> ([(expected, produced or None)], number of produced jobs left over)."""
+    pairs, used = [], set()
+    for want in expected:
+        best, best_n = None, 0
+        for k, job in enumerate(got):
+            n = sum(a == b for a, b in zip(want, job))
+            if k not in used and n > best_n:
+                best, best_n = k, n
+        if best is not None:
+            used.add(best)
+        pairs.append((want, got[best] if best is not None else None))
+    return pairs, len(got) - len(used)
+
+
+def work_accuracy(bodies: dict) -> dict:
+    """Item 90: skills and job fields right over the fixtures that have EXPECTED values (counts only)."""
+    totals = {"skills": [0, 0], "extra skills": [0, 0], "title": [0, 0], "employer": [0, 0], "start": [0, 0],
+              "end": [0, 0], "extra jobs": [0, 0]}
+    for key, body in bodies.items():
+        if key not in EXPECTED:
+            continue
+        want_chips, want_jobs = EXPECTED[key]
+        chips = set(_skill_chips(body["sections"].get("skills", "")))
+        totals["skills"][0] += len(set(want_chips) & chips)
+        totals["skills"][1] += len(want_chips)
+        totals["extra skills"][0] += len(chips - set(want_chips))
+        got = [(j["title"], j["employer"], j["start"], j["end"]) for j in body["workHistory"]]
+        pairs, extra = pair_jobs(want_jobs, got)
+        totals["extra jobs"][0] += extra
+        for want, job in pairs:
+            for i, field in enumerate(("title", "employer", "start", "end")):
+                totals[field][0] += job is not None and job[i] == want[i]
+                totals[field][1] += 1
+    return totals
+
+
+def _skill_chips(skills_text: str) -> list[str]:
+    from app.matchers.algorithm import _lines
+    return _lines(skills_text, split_commas=True) if skills_text else []
+
+
 def report(client, headers, keys, with_scores: bool = True) -> None:
     """Per-field accuracy over the fixtures, then each fixture's matching scores. Names, counts and scores only."""
     right = dict.fromkeys(PROFILE_KEYS, 0)
     bodies = {key: extract(client, headers, key) for key in keys}
-    for key, body in bodies.items():
+    with_profile = [key for key in keys if EVERY_FIXTURE[key][4] is not None]   # J fixtures: skills and jobs only
+    for key in with_profile:
         expected = EVERY_FIXTURE[key][4]
-        missed = [field for field in PROFILE_KEYS if body["profile"].get(field, "") != expected[field]]
+        missed = [field for field in PROFILE_KEYS if bodies[key]["profile"].get(field, "") != expected[field]]
         for field in PROFILE_KEYS:
             right[field] += field not in missed
         print(f"{key}  {len(PROFILE_KEYS) - len(missed):2d}/{len(PROFILE_KEYS)}  missed: {', '.join(missed) or '-'}")
     print("\nfield            right")
     for field in PROFILE_KEYS:
-        print(f"{field:16s} {right[field]}/{len(keys)}")
+        print(f"{field:16s} {right[field]}/{len(with_profile)}")
     total = sum(right.values())
-    print(f"{'TOTAL':16s} {total}/{len(keys) * len(PROFILE_KEYS)}")
+    print(f"{'TOTAL':16s} {total}/{len(with_profile) * len(PROFILE_KEYS)}")
+    print("\nskills and work history (item 90)")
+    for field, (n, of) in work_accuracy(bodies).items():
+        print(f"{field:16s} {n}/{of}" if of else f"{field:16s} {n}")
     if with_scores:
         print("\nfixture  " + "  ".join(f"{name} (match / skills / experience)" for name in JOBS))
         for key, body in bodies.items():

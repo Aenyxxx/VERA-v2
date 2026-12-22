@@ -112,7 +112,11 @@ export async function parseResume({ userId, email, file, fileType = RESUME_TYPES
     await removeFiles(BUCKET, [previous.filePath]).catch(() => logger.warn("old resume draft file not removed"));
   }
 
-  const { reviewed: jobs } = reviewedJobs({ workHistory: extraction.workHistory, savedJobs: await savedJobsOf(userId, replacing) });
+  const { reviewed: jobs } = reviewedJobs({
+    workHistory: extraction.workHistory,
+    savedJobs: await savedJobsOf(userId, replacing),
+    extractorVersion: extraction.extractorVersion, // item 90: blank and future months kept for the review to flag
+  });
   const result = {
     warnings: extraction.warnings ?? [],
     fileName: file.originalname,
@@ -150,6 +154,8 @@ export async function replaceResume(userId, { skills = null, jobs } = {}) {
     workHistory: draft.extraction?.workHistory,
     jobs,
     savedJobs: await listJobs(applicantId),
+    extractorVersion: draft.extraction?.extractorVersion, // item 90: a 1.6.0 draft (blanks; filling one is no edit)
+    saving: true,
   });
   // Decision 44: the new file is a data version (upload); skills and jobs left as read = the file's own text as
   // matching input. An application still in waiting_pool / shortlisted is recomputed and switches to this resume

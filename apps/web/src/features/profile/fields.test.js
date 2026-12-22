@@ -3,6 +3,8 @@
 // the job they were about.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { toReviewForm } from "@/features/employment/schemas";
+
 import { checkReview, issueTarget, reviewIssues } from "./fields";
 
 const JOB = (jobTitle, startMonth = "2020-01", endMonth = "2023-12") => ({ jobTitle, employer: "Kabayan Mart", startMonth, endMonth, reasonForLeaving: null, reasonDetail: null, duties: null });
@@ -55,6 +57,17 @@ describe("checkReview and reviewIssues", () => {
     expect(reviewIssues({ details, sent, jobs: [b, { ...c, duties: "Short" }], skills: [] })).toEqual([]); // c edited
     expect(reviewIssues({ details, sent, jobs: [a, b], skills: [] })).toEqual([]); // c removed
     expect(reviewIssues({ details, sent, jobs: [a, b, c], skills: [] })[0].blocking).toBe(false);
+  });
+
+  it("item 90: blank fields VERA left (title, start, end) and a future month are named; a blank end is never a current job", () => {
+    const blank = { jobTitle: "", employer: "ClayGo", startMonth: "", endMonth: "", reasonForLeaving: null, reasonDetail: null, duties: "486 hours" };
+    expect(toReviewForm(blank)).toMatchObject({ current: false, endMonth: "", startMonth: "" });
+    expect(toReviewForm({ ...blank, endMonth: null })).toMatchObject({ current: true });
+    expect(labels(reviewIssues({ jobs: [blank, JOB("Bagger", "2045-01", null)] }))).toEqual([
+      "Work history 1: Job title", "Work history 1: Start month", "Work history 1: End month", "Work history 2: Start month",
+    ]);
+    // filled in, the same job passes the browser's check (the API takes it the same way)
+    expect(checkReview({ jobs: [{ ...blank, jobTitle: "Store Operations Intern", startMonth: "2024-06", endMonth: "2024-08" }] })).toEqual([]);
   });
 
   it("a skills entry from the server stays while the chips are the ones sent; the browser and the server naming the same field give one entry", () => {

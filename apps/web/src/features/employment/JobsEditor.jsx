@@ -16,7 +16,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 
-import { periodText } from "./period";
+import { reviewPeriodText } from "./period";
 import { entryNames, fromReviewForm, jobName, reviewJobSchema, toReviewForm } from "./schemas";
 
 function Field({ id, label, required = false, error, className, children }) {
@@ -206,7 +206,7 @@ export function JobsEditor({ jobs, onChange, disabled = false, ref }) {
               >
                 <div className="flex min-w-0 flex-col gap-1">
                   <p className="font-semibold text-heading">{name || names[index].label}</p>
-                  <p className="text-body-sm text-muted-foreground">{periodText(job)}</p>
+                  <p className="text-body-sm text-muted-foreground">{reviewPeriodText(job)}</p>
                   <p className="text-body-sm">
                     <span className="text-muted-foreground">Reason for leaving: </span>
                     {reason ? <span className="text-heading">{reason}</span> : <span className="text-muted-foreground">Not given yet</span>}

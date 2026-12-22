@@ -15,6 +15,8 @@ Two stages:
 
 Phase 1 (EXTRACTOR_VERSION 1.5.0): only the personal fields read this text (profile.build_profile). The text, sections,
 work history, years and scores of the matching are computed before and apart from it.
+Phase 2 (item 90, 1.6.0): EXT-08 (canonical_sections.py) reads the same blocks of rows (pdf_blocks), every line as
+read, for the matching sections; the personal text above is unchanged.
 """
 from __future__ import annotations
 
@@ -180,7 +182,7 @@ def _rows(items: list[dict]) -> list[list[dict]]:
     """Items that overlap vertically by half (layout._same_row) are one visual row, read left to right."""
     rows: list[list[dict]] = []
     for item in sorted(items, key=lambda i: ((i["box"][1] + i["box"][3]) / 2, i["box"][0])):
-        if rows and any(_same_row(other, item) for other in rows[-1]):
+        if rows and _same_row(rows[-1][0], item):  # item 90: the row's first item (no chaining through a tall item)
             rows[-1].append(item)
         else:
             rows.append([item])
@@ -230,6 +232,42 @@ def _sidebar_split(items: list[dict], width: float) -> float | None:
     return best[1] if best else None
 
 
+def _has_date_column(items: list[dict], width: float) -> bool:
+    """Item 90: some empty vertical strip (≥ 2% of the width) has, on one side, at least 2 items that are mostly date
+    ranges: a table's date column or right-aligned job dates, which belong to the rows beside them."""
+    narrow = [item for item in items if item["box"][2] - item["box"][0] < WIDE_ITEM * width]
+    spans = sorted((item["box"][0], item["box"][2]) for item in narrow)
+    if not spans:
+        return False
+    merged = [list(spans[0])]
+    for start, end in spans[1:]:
+        if start <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    for (_, left_end), (right_start, _) in zip(merged, merged[1:]):
+        if right_start - left_end < SIDEBAR_GAP * width:
+            continue
+        for side in _sides(narrow, (left_end + right_start) / 2):
+            dates = sum(bool(DATE_RANGE_RE.search(item["text"])) for item in side)
+            if dates >= 2 and dates >= DATE_COLUMN * len(side):
+                return True
+    return False
+
+
+def _is_job_table(items: list[dict], split: float) -> bool:
+    """Item 90: at least 2 visual rows that each hold a date range and 2 more items with letters, on both sides of the
+    split: a job table (dates | title and company | duties). A sidebar line beside a date never makes 3 items."""
+    rows = 0
+    for row in _rows(items):
+        dates = [item for item in row if DATE_RANGE_RE.search(item["text"])]
+        others = [item for item in row if item not in dates and any(c.isalpha() for c in item["text"])]
+        left, right = _sides(row, split)
+        if dates and len(others) >= 2 and left and right:
+            rows += 1
+    return rows >= 2
+
+
 def _is_label_label(text: str) -> bool:
     return label_of(text) is not None and heading_of(text) is None
 
@@ -248,8 +286,12 @@ def _split(page: dict) -> float | None:
     if not items:
         return None
     split = _column_split(page)
+    if split is not None and (_has_date_column(items, page["width"]) or _is_job_table(items, split)):
+        split = None  # item 90: a column of job dates or a job table (dates | title | duties) is read across
     if split is None:
         split = _sidebar_split(items, page["width"])
+        if split is not None and _is_job_table(items, split):
+            split = None  # item 90: a job table is never a sidebar either
     if split is not None and _is_label_table(items, split):
         return None
     return split
@@ -268,19 +310,23 @@ def _page_blocks(page: dict, split: float | None) -> list[tuple[str, list[dict]]
     middle = (min(item["box"][1] for item in rest) + max(item["box"][3] for item in rest)) / 2
     head = [item for item in full if (item["box"][1] + item["box"][3]) / 2 < middle]
     tail = [item for item in full if (item["box"][1] + item["box"][3]) / 2 >= middle]
-    columns = sorted((side for side in _sides(rest, split) if side), key=lambda side: min(i["box"][1] for i in side))
-    return [("head", head), *(("column", column) for column in columns), ("tail", tail)]
+    left, right = _sides(rest, split)
+    columns = sorted((("left", left), ("right", right)), key=lambda c: min((i["box"][1] for i in c[1]), default=1e9))
+    return [("head", head), *((side, column) for side, column in columns if column), ("tail", tail)]
 
 
 def pdf_blocks(pages: list[dict]) -> list[dict]:
     """Blocks of rows for a PDF or an image (the layout pages of layout.pdf_page_layout / ocr_page_layout). On page 1
     the head and each column are lead blocks (their lines before their first heading are the header); the tail and the
-    blocks of later pages continue the section before them, as a page break does."""
+    blocks of later pages continue the section before them, as a page break does. Item 90: each block also says its
+    page and its column ("left" / "right", or None for a one-column page, a head or a tail), so EXT-08 can continue a
+    section in the same column."""
     blocks = []
     for number, page in enumerate(pages):
         for kind, items in _page_blocks(page, _split(page)):
             if items:
-                blocks.append({"rows": _rows(items), "lead": number == 0 and kind != "tail"})
+                blocks.append({"rows": _rows(items), "lead": number == 0 and kind != "tail", "page": number,
+                               "column": kind if kind in ("left", "right") else None})
     return blocks
 
 

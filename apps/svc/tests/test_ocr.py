@@ -328,7 +328,22 @@ def test_a_sure_first_reading_is_kept_alone(fake_tesseract):
     text, words, layout = ocr_page(portrait())
     assert text == "AUTO"
     assert [config for config, _ in fake_tesseract["calls"]] == ["--psm 3"] and fake_tesseract["osd_calls"] == 0
-    assert layout == {"width": 1600, "height": 2000, "words": [{"text": "AUTO", "box": (10, 20, 130, 50), "size": 30}]}
+    # item 90: each layout word also carries Tesseract's block number (EXT-08's interleaving check); the text is unchanged
+    assert layout == {"width": 1600, "height": 2000,
+                      "words": [{"text": "AUTO", "box": (10, 20, 130, 50), "size": 30, "block": 1}]}
+
+
+def test_each_layout_word_keeps_its_tesseract_block_and_the_text_is_unchanged(monkeypatch):
+    """Item 90 (EXT-05, flagged): the block number goes to the layout words only (EXT-08's interleaving check)."""
+    data = {"text": ["", "SKILLS", "Cash", "", "Cashier"], "conf": ["-1", "95", "94", "-1", "93"],
+            "block_num": [1, 1, 1, 2, 2], "par_num": [1, 1, 1, 1, 1], "line_num": [1, 1, 2, 1, 1],
+            "left": [0, 10, 10, 0, 400], "top": [0, 20, 60, 0, 20], "width": [0, 90, 60, 0, 100],
+            "height": [0, 30, 30, 0, 30]}
+    monkeypatch.setattr(pytesseract, "image_to_data", lambda image, lang, config, output_type: data)
+    text, words, layout = ocr_page(portrait())
+    assert text == "SKILLS\nCash\nCashier"
+    assert [(w["text"], w["line"]) for w in words] == [("SKILLS", 1), ("Cash", 2), ("Cashier", 3)]
+    assert [(w["text"], w["block"]) for w in layout["words"]] == [("SKILLS", 1), ("Cash", 1), ("Cashier", 2)]
 
 
 def test_a_low_confidence_page_is_read_as_one_block_and_the_surer_reading_wins(fake_tesseract):

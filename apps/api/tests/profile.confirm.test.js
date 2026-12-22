@@ -406,3 +406,60 @@ describe("decision 66: the jobs reviewed at Setup", () => {
     expect(withTransaction).not.toHaveBeenCalled();
   });
 });
+
+describe("item 90: a 1.6.0 draft at Setup (blank fields; filling one is not an edit)", () => {
+  const SECTIONS = { skills: "Cash handling", experience: "Store Operations Intern - ClayGo\n486 hours\nCashier\nJan 2020 - Dec 2023" };
+  const workHistory = [
+    { title: "Store Operations Intern", employer: "ClayGo", start: "", end: "", duties: "486 hours" },
+    { title: "Cashier", employer: "", start: "2020-01", end: "2023-12", duties: "" },
+  ];
+  const draftOf = (extractorVersion) => ({ ...DRAFT, extraction: { ...DRAFT.extraction, extractorVersion, sections: SECTIONS, workHistory } });
+  const INTERN = { jobTitle: "Store Operations Intern", employer: "ClayGo", startMonth: "2024-06", endMonth: "2024-08", reasonForLeaving: null, reasonDetail: null, duties: "486 hours" };
+  const CASHIER = { jobTitle: "Cashier", employer: "Kabayan Mart", startMonth: "2020-01", endMonth: "2023-12", reasonForLeaving: null, reasonDetail: null, duties: null };
+  const versionInsert = () => txClient.query.mock.calls.find(([sql]) => sql.includes("insert into public.applicant_data_version"));
+
+  function useDraft(extractorVersion) {
+    vi.clearAllMocks();
+    supabaseAdmin.auth.getUser.mockResolvedValue({ data: { user: { id: USER_ID } }, error: null });
+    pool.query.mockImplementation(fakeQueries({ draft: draftOf(extractorVersion) }));
+    txClient.query.mockImplementation(confirmTx);
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-12T04:00:00Z"));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("only the blanks filled (the intern's months, the cashier's employer) → the matching text is the file's, byte for byte", async () => {
+    useDraft("1.6.0");
+    const res = await confirm({ ...PROFILE, jobs: [INTERN, CASHIER] });
+    expect(res.status).toBe(201);
+    const [, , , , snapshot, matchSections] = versionInsert()[1];
+    expect(matchSections).toBe(JSON.stringify(SECTIONS));
+    expect(JSON.parse(snapshot).matchBasis).toEqual({ skills: "resume", experience: "resume" });
+  });
+
+  it("a value VERA read changed → the reviewed jobs become the experience text (as before)", async () => {
+    useDraft("1.6.0");
+    const res = await confirm({ ...PROFILE, jobs: [{ ...INTERN, jobTitle: "Store Intern" }, CASHIER] });
+    expect(res.status).toBe(201);
+    expect(JSON.parse(versionInsert()[1][4]).matchBasis).toEqual({ skills: "resume", experience: "jobs" });
+  });
+
+  it("no jobs sent (an older client) with a blank month → 400 naming each field; nothing moved or written", async () => {
+    useDraft("1.6.0");
+    const res = await confirm();
+    expect(res.status).toBe(400);
+    expect(res.body.error.details.map((d) => d.path)).toEqual(["jobs.0.startMonth", "jobs.0.endMonth"]);
+    expect(storage.moveFile).not.toHaveBeenCalled();
+    expect(withTransaction).not.toHaveBeenCalled();
+  });
+
+  it("a 1.5.0 draft confirms exactly as before: filling its empty employer is an edit of the work history", async () => {
+    useDraft("1.5.0");
+    const res = await confirm({ ...PROFILE, jobs: [CASHIER] }); // the blank-month entry was never a job in 1.5.0
+    expect(res.status).toBe(201);
+    expect(JSON.parse(versionInsert()[1][4]).matchBasis).toEqual({ skills: "resume", experience: "jobs" });
+  });
+});

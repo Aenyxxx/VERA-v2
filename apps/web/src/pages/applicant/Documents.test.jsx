@@ -596,6 +596,31 @@ describe("decision 66: Replace resume reviews the new file's skills and jobs", (
     expect(within(dialog).queryByText(/Jobs not in this list will be removed/)).not.toBeInTheDocument();
   });
 
+  it("item 90: a blank or future month VERA left is listed by name on Use this resume, and nothing is sent until it is fixed", async () => {
+    const blank = { jobTitle: "Store Operations Intern", employer: "ClayGo", startMonth: "", endMonth: "", reasonForLeaving: null, reasonDetail: null, duties: "486 hours" };
+    const future = { ...CASHIER, startMonth: "2045-01", endMonth: null, reasonForLeaving: "still_employed", reasonDetail: null };
+    api.post.mockImplementation(async (path) => {
+      if (path === "/applicant/resume/parse") return { ...PARSED, jobs: [blank, future] };
+      if (path === "/applicant/resume/replace") return { ...RESUME, resumeId: "r2", fileName: "Juan_2026.pdf" };
+      throw new Error(`unexpected ${path}`);
+    });
+    const user = userEvent.setup();
+    const dialog = await openReview(user);
+    const jobsList = within(dialog).getByRole("list", { name: "Jobs" });
+    const [intern] = within(jobsList).getAllByRole("listitem");
+    expect(within(intern).queryByText(/Present|Still employed here/)).not.toBeInTheDocument(); // a blank end is no current job
+    // Stop 2b: the blank months say so in words (before: an empty line), never Invalid / NaN / undefined / a bare dash
+    expect(within(intern).getByText("Dates not found. Please add them.")).toBeInTheDocument();
+    expect(jobsList.textContent).not.toMatch(/Invalid|NaN|undefined|…/);
+
+    await user.click(within(dialog).getByRole("button", { name: "Use this resume" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Some fields are invalid: Work history 1: Start month, Work history 1: End month, Work history 2: Start month",
+    );
+    expect(screen.queryByRole("dialog", { name: "Replace your resume?" })).not.toBeInTheDocument();
+    expect(replaceCalls()).toHaveLength(0);
+  });
+
   it("a 409 from the replace stays in the dialog", async () => {
     api.post.mockImplementation(async (path) => {
       if (path === "/applicant/resume/parse") return PARSED;

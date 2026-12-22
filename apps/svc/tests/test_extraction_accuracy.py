@@ -9,6 +9,8 @@
    (tests/fixtures/extraction_part_a.json). The OCR'd ones are pinned (flagged): F7 identical; F3 and G8 only a header /
    personal line; G5 (a phone photo Part A could not read) now has its experience section.
 5. Rule 9: reading the resumes logs and prints nothing personal; the layout hints are never returned.
+7. Item 90 (EXT-08): F4, G1, G2, G3, G4, G6 and G7 move exactly the listed sections against Part A; their new values,
+   and those of every other fixture that changes on purpose, are in tests/test_canonical_sections.py.
 6. Part C (NORMALIZE, the canonical text for the personal fields): the owner-reported patterns H1–H10 are read in full;
    labels are rewritten only in the applicant's own details and only when the whole label is known; a NORMALIZE error
    gives the Part B profile and one log line with the class name only; NORMALIZE is skipped when the hints fail. (The
@@ -25,8 +27,8 @@ from app.cleaners.text import normalize_whitespace
 from app.extractors.profile import build_profile
 from app.main import app
 from tests.resume_fixtures import (
-    ALL_FIXTURES, BEFORE, EVERY_FIXTURE, FIXED_TODAY, FIXTURES, G_FIXTURES, H_PART_B, KNOWN_MISSES, MATCH_INPUT,
-    OWNER_FIXTURES, PART_A, PROFILE_KEYS, extract, fixed_today, report, scores,
+    ALL_FIXTURES, BEFORE, EVERY_FIXTURE, FIXED_TODAY, FIXTURES, G_FIXTURES, H_PART_B, J_FIXTURES, KNOWN_MISSES,
+    MATCH_INPUT, OWNER_FIXTURES, PART_A, PROFILE_KEYS, extract, fixed_today, report, scores,
 )
 from tests.test_ocr import needs_tesseract
 from tests.test_text_pdf_identity import word_overlap_similarity  # noqa: F401 (a pytest fixture)
@@ -34,8 +36,15 @@ from tests.test_text_pdf_identity import word_overlap_similarity  # noqa: F401 (
 client = TestClient(app)
 BEFORE_DATA = json.loads(BEFORE.read_text(encoding="utf-8"))
 PART_A_DATA = json.loads(PART_A.read_text(encoding="utf-8"))
-UNCHANGED = ["F1", "F2", "F4", "F5", "F7"]  # Part B: F3 moved to its own flagged test (OCR cleanup)
+UNCHANGED = ["F1", "F2", "F5", "F7"]  # Part B: F3 moved to its own flagged test (OCR cleanup); item 90: F4 below
+SAME_SCORES = ["F1", "F2", "F4", "F5", "F7"]  # item 90: F4's header / personal sections moved, its scores did not
 NOT_OCR = [key for key in ALL_FIXTURES if not ALL_FIXTURES[key][3]]
+# Item 90 (EXT-08, approved Dec 22, 2026): the sections each fixture moves against the Part A snapshot (their new values
+# are written out in tests/test_canonical_sections.py); work history, warnings and years move only for G6.
+ITEM90_MOVED = {"F4": ["header", "personal"], "G1": ["header", "personal", "skills", "summary"], "G2": ["header"],
+                "G3": ["personal"], "G4": ["header"], "G6": ["experience", "header", "other", "skills", "summary"],
+                "G7": ["header"], "G9": ["references"]}   # G9: Stop 2b (references read by row, not unclear)
+PART_A_KEPT = [key for key in NOT_OCR if key not in ITEM90_MOVED]
 
 
 def fixture_param(key: str):
@@ -75,7 +84,7 @@ def test_the_matching_input_is_unchanged(key, auth_headers):
         assert now[field] == BEFORE_DATA[key][field], f"{key}: {field} changed"
 
 
-@pytest.mark.parametrize("key", [fixture_param(key) for key in UNCHANGED])
+@pytest.mark.parametrize("key", [fixture_param(key) for key in SAME_SCORES])
 def test_the_scores_are_unchanged(key, auth_headers, word_overlap_similarity):  # noqa: F811
     now = scores(client, auth_headers, extract(client, auth_headers, key)["sections"])
     before = scores(client, auth_headers, BEFORE_DATA[key]["sections"])
@@ -105,11 +114,24 @@ def test_f6_text_boxes_are_read_once_on_their_own_lines(auth_headers):
 
 
 # ------------------------------------------------------------------ Part B: the matching input against Part A
-@pytest.mark.parametrize("key", NOT_OCR)
+@pytest.mark.parametrize("key", PART_A_KEPT)
 def test_part_b_leaves_the_matching_input_of_text_pdfs_and_docx_byte_identical(key, auth_headers):
     now = extract(client, auth_headers, key)
     for field in MATCH_INPUT:
         assert now[field] == PART_A_DATA[key][field], f"{key}: {field} changed"
+
+
+@pytest.mark.parametrize("key", list(ITEM90_MOVED))
+def test_item_90_moves_only_these_sections_against_part_a(key, auth_headers):
+    """Flagged (EXT-08): exactly the listed sections move; rawText and standardizedText never do; the work history,
+    warnings and years move only for G6 (its Career history is found)."""
+    now, before = extract(client, auth_headers, key), PART_A_DATA[key]
+    moved = sorted(name for name in set(now["sections"]) | set(before["sections"])
+                   if now["sections"].get(name) != before["sections"].get(name))
+    assert moved == ITEM90_MOVED[key]
+    assert now["rawText"] == before["rawText"] and now["standardizedText"] == before["standardizedText"]
+    others = ("workHistory", "warnings", "yearsExperience")
+    assert [field for field in others if now[field] != before[field]] == (list(others) if key == "G6" else [])
 
 
 @needs_tesseract
@@ -171,7 +193,7 @@ def test_the_layout_hints_are_never_returned(auth_headers):
     body = extract(client, auth_headers, "G3")
     assert set(body) == {"pageCount", "source", "ocr", "rawText", "standardizedText", "sections", "skillsText",
                          "experienceText", "yearsExperience", "profile", "workHistory", "warnings", "extractorVersion"}
-    assert body["extractorVersion"] == "1.5.0"
+    assert body["extractorVersion"] == "1.6.0"                                    # item 90 (was 1.5.0)
     assert "Date of Birth: August 9, 1999" not in json.dumps(body)  # a paired hint line is not in the response
 
 
@@ -213,7 +235,7 @@ OWNER_KEYS = [owner_param(key) for key in OWNER_FIXTURES]
 
 def test_the_owner_patterns_are_h1_to_h10_and_their_part_b_profiles_are_kept():
     assert list(OWNER_FIXTURES) == list(H_PART_B) == [f"H{n}" for n in range(1, 11)]
-    assert set(EVERY_FIXTURE) == set(ALL_FIXTURES) | set(OWNER_FIXTURES)
+    assert set(EVERY_FIXTURE) == set(ALL_FIXTURES) | set(OWNER_FIXTURES) | set(J_FIXTURES)   # item 90: + J1–J16
     # Part C changes at least one personal field of every H fixture except H8 (JobStreet), which Part B already read
     assert [key for key in OWNER_FIXTURES if H_PART_B[key] == OWNER_FIXTURES[key][4]] == ["H8"]
 
