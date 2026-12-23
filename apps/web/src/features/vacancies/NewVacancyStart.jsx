@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 
 import { PageHeader } from "@/components/shared/PageHeader";
+import { ScrollBox } from "@/components/shared/ScrollBox";
 import { SkillGrid } from "@/components/shared/SkillGrid";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -18,6 +19,14 @@ import { cn } from "@/lib/utils";
 const MANAGE_TEMPLATES = "/admin/settings?tab=job-roles";
 const monthYear = new Intl.DateTimeFormat("en-PH", { month: "short", year: "numeric", timeZone: "Asia/Manila" });
 const monthDay = new Intl.DateTimeFormat("en-PH", { month: "short", day: "numeric", timeZone: "Asia/Manila" });
+
+// Item 91: the list and the preview scroll inside their own cards (the shared ScrollBox), so step 1 fits the screen.
+// The max heights are the screen minus what sits around each box at lg+ (header 56 + main padding 48 + page header 68
+// + footer 51 = 223 px; Templates card chrome 216 px → 28rem, preview card chrome 173 px + one wrapped line → 27rem),
+// never below 10rem. Below lg the list fits under the sticky header (18rem) and the preview keeps its natural height
+// (the page scrolls, as before). overscroll-contain is for these two boxes only: item 86's skill boxes keep chaining.
+const LIST_BOX = "max-h-[max(10rem,calc(100dvh-18rem))] lg:max-h-[max(10rem,calc(100dvh-28rem))] overscroll-contain";
+const PREVIEW_BOX = "lg:max-h-[max(10rem,calc(100dvh-27rem))] lg:overscroll-contain";
 
 /** "Closed Oct 30" for a closed posting, otherwise its status label ("Active", "Filled", …). */
 function postingState(p) {
@@ -64,9 +73,11 @@ function ChoiceList({ label, query, empty, children }) {
   }
   if (children.length === 0) return <p className="text-body-sm text-muted-foreground">{empty}</p>;
   return (
-    <ul aria-label={label} className="flex flex-col gap-2">
-      {children}
-    </ul>
+    <ScrollBox label={label} slot="choice-scroll" className={LIST_BOX}>
+      <ul aria-label={label} className="flex flex-col gap-2">
+        {children}
+      </ul>
+    </ScrollBox>
   );
 }
 
@@ -277,16 +288,19 @@ export function NewVacancyStart({ jobRoles, onStart }) {
               <p className="text-body font-semibold text-heading">
                 {chosen.kind === "template" ? "From template" : "From past posting"}: {chosen.title}
               </p>
-              <dl>
-                <PreviewRow
-                  label="Company"
-                  note={chosen.kind === "template" ? "Not in the template. Choose a company." : "Not copied. Choose a company."}
-                />
-                {fields.map(([label, value]) => (
-                  <PreviewRow key={label} label={label} value={value} />
-                ))}
-                <PreviewRow label="Slots needed" note="Enter for this vacancy." />
-              </dl>
+              {/* item 91: a new choice gets a new box, so its preview starts at the top */}
+              <ScrollBox key={`${chosen.kind}-${chosen.id}`} label="Vacancy preview fields" slot="preview-scroll" className={PREVIEW_BOX}>
+                <dl>
+                  <PreviewRow
+                    label="Company"
+                    note={chosen.kind === "template" ? "Not in the template. Choose a company." : "Not copied. Choose a company."}
+                  />
+                  {fields.map(([label, value]) => (
+                    <PreviewRow key={label} label={label} value={value} />
+                  ))}
+                  <PreviewRow label="Slots needed" note="Enter for this vacancy." />
+                </dl>
+              </ScrollBox>
               <div className="flex justify-end">
                 <Button onClick={go}>
                   Continue to vacancy form

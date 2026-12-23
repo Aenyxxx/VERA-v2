@@ -1,7 +1,7 @@
 // Decision 51 (p14): New vacancy, step 1 (templates, past postings, preview, Start blank) and step 2 (the vacancy form,
 // filled). Runs the real VacancyEdit page and VacancyForm against a mocked API. The company and slots are never filled.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -471,5 +471,164 @@ describe("decision 68: Save and send for approval on a new vacancy", () => {
     expect(api.post.mock.calls.map(([path]) => path)).toEqual(["/admin/vacancies"]);
     expect(router.state.location.pathname).toBe("/admin/vacancies/new");
     expect(screen.getByRole("button", { name: "Save and send for approval" })).toBeEnabled();
+  });
+});
+
+// Item 91: on New vacancy step 1 the template / past posting list and the preview scroll inside their own cards (the
+// shared ScrollBox), so the page does not. jsdom applies no CSS: the classes are checked here, the built CSS (valid
+// calc, print wins) in the item 91 diff header.
+describe("item 91: step 1's list and preview scroll inside their own cards", () => {
+  const LIST_BOX = [
+    "max-h-[max(10rem,calc(100dvh-18rem))]",
+    "lg:max-h-[max(10rem,calc(100dvh-28rem))]",
+    "overscroll-contain",
+  ];
+  // ScrollBox's base: its own scroll, and on paper it opens up (item 86)
+  const BASE = ["overflow-y-auto", "overflow-x-hidden", "print:max-h-none", "print:overflow-visible", "print:mask-none"];
+
+  function overflow(box, { scrollHeight, clientHeight, scrollTop }) {
+    for (const [key, value] of Object.entries({ scrollHeight, clientHeight, scrollTop })) {
+      Object.defineProperty(box, key, { configurable: true, value });
+    }
+    fireEvent.scroll(box);
+  }
+
+  function expectOutside(box) {
+    const card = screen.getByRole("region", { name: "Templates" });
+    expect(card).toContainElement(box);
+    for (const el of [
+      screen.getByRole("heading", { name: "Templates", level: 2 }),
+      screen.getByRole("link", { name: "Manage templates" }),
+      screen.getByRole("tablist", { name: "Start from" }),
+      screen.getByRole("searchbox"),
+      screen.getByRole("button", { name: "Start blank" }),
+    ]) {
+      expect(box).not.toContainElement(el);
+    }
+  }
+
+  it("the template list scrolls inside its own box (max height from the screen, overscroll contained); title, tabs, search and buttons stay outside", async () => {
+    renderNew();
+    const list = await screen.findByRole("list", { name: "Job role templates" });
+    const box = screen.getByRole("group", { name: "Job role templates" });
+    expect(box).toContainElement(list);
+    expect(box).toHaveAttribute("data-slot", "choice-scroll");
+    expect(box).toHaveClass(...LIST_BOX, ...BASE);
+    expectOutside(box);
+    expect(box).not.toContainElement(screen.getByRole("button", { name: "Use this template" }));
+  });
+
+  it("the past posting list gets the same box", async () => {
+    const { user } = renderNew();
+    await user.click(await screen.findByRole("tab", { name: "Past postings" }));
+    const list = await screen.findByRole("list", { name: "Past postings" });
+    const box = screen.getByRole("group", { name: "Past postings" });
+    expect(box).toContainElement(list);
+    expect(box).toHaveAttribute("data-slot", "choice-scroll");
+    expect(box).toHaveClass(...LIST_BOX, ...BASE);
+    expectOutside(box);
+    expect(box).not.toContainElement(screen.getByRole("button", { name: "Use this template" })); // "Use this posting" once one is chosen
+    expect(screen.queryByRole("group", { name: "Job role templates" })).not.toBeInTheDocument();
+  });
+
+  it("a short list keeps its natural height (no Tab stop, no fade); a long one can be focused and fades until its end; an empty result shows no box", async () => {
+    const { user } = renderNew();
+    await screen.findByRole("list", { name: "Job role templates" });
+    const box = screen.getByRole("group", { name: "Job role templates" });
+    expect(box).not.toHaveAttribute("tabindex");
+    expect(box.className).not.toMatch(/mask-image/);
+
+    overflow(box, { scrollHeight: 900, clientHeight: 300, scrollTop: 0 });
+    expect(box).toHaveAttribute("tabindex", "0"); // keyboard: Tab to the box, arrow keys scroll it
+    expect(box.className).toMatch(/mask-image/);
+    overflow(box, { scrollHeight: 900, clientHeight: 300, scrollTop: 600 });
+    expect(box.className).not.toMatch(/mask-image/); // at the end: the last choice is never covered
+    expect(box).toHaveAttribute("tabindex", "0");
+
+    await user.click(screen.getByRole("tab", { name: "Past postings" }));
+    await screen.findByRole("list", { name: "Past postings" });
+    await user.type(screen.getByRole("searchbox", { name: "Search past postings" }), "crew");
+    expect(await screen.findByText("No earlier vacancy matches \"crew\".")).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Past postings" })).not.toBeInTheDocument();
+    expect(document.querySelector('[data-slot="choice-scroll"]')).toBeNull();
+  });
+
+  it("loading and a failed list show no box", async () => {
+    const base = api.get.getMockImplementation();
+    let fail;
+    api.get.mockImplementation((path) => {
+      if (path.startsWith("/admin/vacancy-templates?")) return new Promise((_resolve, reject) => (fail = reject));
+      return base(path);
+    });
+    renderNew();
+    await screen.findByRole("heading", { name: "New vacancy", level: 1 });
+    expect(screen.getByRole("region", { name: "Templates" }).querySelector('[aria-busy="true"]')).not.toBeNull();
+    expect(document.querySelector('[data-slot="choice-scroll"]')).toBeNull();
+    fail(new Error("Server unavailable"));
+    expect(await screen.findByText(/The list could not be loaded/)).toBeInTheDocument();
+    expect(document.querySelector('[data-slot="choice-scroll"]')).toBeNull();
+  });
+
+  it("the preview scrolls inside its own box from lg (natural height below: the phone page scrolls as before); the skills box inside keeps item 86's rule; a new choice starts at the top", async () => {
+    const { user } = renderNew();
+    await user.click(await screen.findByRole("button", { name: /Cashier · standard/ }));
+    const from = await screen.findByText("From template: Cashier · standard");
+    const box = screen.getByRole("group", { name: "Vacancy preview fields" });
+    expect(box).toHaveAttribute("data-slot", "preview-scroll");
+    expect(box).toHaveClass("lg:max-h-[max(10rem,calc(100dvh-27rem))]", "lg:overscroll-contain", ...BASE);
+    const own = box.className.split(/\s+/);
+    expect(own.filter((c) => c.startsWith("max-h-"))).toEqual([]); // below lg: no max height
+    expect(own).not.toContain("overscroll-contain");
+    expect(box).not.toHaveAttribute("tabindex");
+    expect(screen.getByRole("region", { name: "Vacancy preview" })).toContainElement(box);
+    expect(box).not.toContainElement(from);
+    expect(box).not.toContainElement(screen.getByRole("button", { name: "Continue to vacancy form" }));
+    expect(box).not.toContainElement(screen.getByText("8 fields filled"));
+    expect(box).toContainElement(screen.getByText("Not in the template. Choose a company."));
+    expect(box).toContainElement(screen.getByText("Enter for this vacancy."));
+    const skills = screen.getByRole("list", { name: "Required skills" });
+    expect(box).toContainElement(skills);
+    const skillBox = skills.closest('[data-slot="skill-scroll"]');
+    expect(skillBox).toHaveClass("max-h-64");
+    expect(skillBox.className).not.toMatch(/overscroll/); // item 86: skill boxes keep scroll chaining
+
+    overflow(box, { scrollHeight: 1200, clientHeight: 400, scrollTop: 0 });
+    expect(box).toHaveAttribute("tabindex", "0");
+
+    // t1 → v1 → t1 again (cached, no loading state between): a new box each time
+    await user.click(screen.getByRole("tab", { name: "Past postings" }));
+    await user.click(await screen.findByRole("button", { name: /Cashier · Kabayan Mart/ }));
+    await screen.findByText("From past posting: Cashier");
+    const postingBox = screen.getByRole("group", { name: "Vacancy preview fields" });
+    expect(postingBox).not.toBe(box);
+    await user.click(screen.getByRole("tab", { name: "Job role" }));
+    await user.click(await screen.findByRole("button", { name: /Cashier · standard/ }));
+    await screen.findByText("From template: Cashier · standard");
+    expect(screen.getByRole("group", { name: "Vacancy preview fields" })).not.toBe(postingBox);
+  });
+
+  it("choosing an item inside the box still fills the form as before (template and past posting)", async () => {
+    const { user } = renderNew();
+    const templates = await screen.findByRole("group", { name: "Job role templates" });
+    await user.click(within(templates).getByRole("button", { name: /Cashier · standard/ }));
+    expect(within(templates).getByRole("button", { name: /Cashier · standard/ })).toHaveAttribute("aria-pressed", "true");
+    await screen.findByText("From template: Cashier · standard");
+    await user.click(screen.getByRole("button", { name: "Use this template" }));
+    expect(await screen.findByRole("heading", { name: "Create job vacancy", level: 1 })).toBeInTheDocument();
+    expect(screen.getByLabelText("Job role")).toHaveValue("r1");
+    expect(screen.getByLabelText("Job title")).toHaveValue("Cashier");
+    expect(screen.getByLabelText("Company")).toHaveValue("");
+    expect(within(screen.getByRole("list", { name: "Chosen skills" })).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "Cash handling",
+    ]);
+
+    await user.click(screen.getByRole("button", { name: "Back to templates" }));
+    await user.click(await screen.findByRole("tab", { name: "Past postings" }));
+    const postings = await screen.findByRole("group", { name: "Past postings" });
+    await user.click(within(postings).getByRole("button", { name: /Cashier · Kabayan Mart/ }));
+    await user.click(await screen.findByRole("button", { name: "Continue to vacancy form" }));
+    expect(await screen.findByLabelText("Job title")).toHaveValue("Store Crew (Bocaue)");
+    expect(screen.getByLabelText("Job role")).toHaveValue("r2");
+    expect(screen.getByLabelText("Slots needed")).toHaveValue(1);
   });
 });
