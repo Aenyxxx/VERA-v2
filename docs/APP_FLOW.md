@@ -10,11 +10,11 @@
 ### 1.1 Public
 | Route | Screen | Notes |
 |---|---|---|
-| `/login` | Login | email/password, remember me, forgot password, Google, link to sign up |
+| `/login` | Login | email/password, remember me, forgot password, Google, link to sign up *(v2, item 93: **Forgot password?** under the form; after a reset the page says "Password changed. Please sign in with your new password."; Google still not shown)* |
 | `/signup` | Applicant sign-up | email, password, confirm, privacy consent *(v2, decision 42: **Create account** opens the Data Privacy Notice and Consent pop-up, then the 6-digit code)* |
 | `/signup/verify` | Enter 6-digit code | resend code (60 s cooldown) *(v2, decision 41: built as the code step inside `/signup`, no separate route)* |
-| `/forgot-password` | Request reset link | |
-| `/reset-password` | Set new password | opened from the email link |
+| `/forgot-password` | Request reset link | *(v2, items 93 + 94: built as one page with three steps (email → 6-digit code, "The code expires in 5 minutes." → new password + confirm); admin and applicant accounts only; a signed-in visitor goes home, like `/login`)* |
+| `/reset-password` | Set new password | opened from the email link *(v2, item 93: not built; the new password is the third step of `/forgot-password`, no link)* |
 | `/auth/callback` | OAuth / email link landing | resolves session, then role redirect |
 
 ### 1.2 Applicant (`role = applicant`)
@@ -90,6 +90,12 @@ sequenceDiagram
 
 ### 2.3 Forgot password
 `/forgot-password` → `auth.resetPasswordForEmail(email, { redirectTo: <origin>/reset-password })` → email link → `/reset-password` → `auth.updateUser({ password })` → `/login`.
+
+*v2, items 93 + 94 (Dec 24, 2026; FINAL_DESIGN_DECISIONS rows 93 / 94), as built (the browser calls no Supabase method for a reset):*
+1. **Email** → `POST /api/auth/password-reset/request { email }`. The API reads the account: unknown → "No account uses this email."; HR / client → "Your password is managed by the admin. Please contact the admin."; inactive or sign-up never finished → "Please contact the admin."; admin / applicant, active → Supabase emails a 6-digit code → "We sent a code to {email}."
+2. **Code** ("The code expires in 5 minutes."; Resend 60 s after each send; "Wrong email? Start over" → 1) → `POST …/verify { email, code }`: the account is checked again; the API checks the code, ends the recovery session at once and returns a one-time ticket (10 min, one per account); wrong / expired → "The code is wrong or has expired. Check it, or send a new code."
+3. **New password + Confirm password** (the sign-up rule; no "Save password?" dialog, decision 49) → `POST …/save { ticket, password, confirmPassword }`: the account is checked again; the password is set and every session of the account ends → `/login` with "Password changed. Please sign in with your new password." An expired ticket → "This reset has expired. Please start again." → 1.
+A lost connection at any step: the item 87 message, the step and its values stay, nobody signed out. Leaving after step 2 signs nobody in.
 
 ---
 
