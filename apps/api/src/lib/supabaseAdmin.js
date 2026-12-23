@@ -35,3 +35,15 @@ export const supabaseAdmin = createClient(env.SUPABASE_URL, env.SUPABASE_SECRET_
   auth: { persistSession: false, autoRefreshToken: false },
   global: { fetch: timedFetch },
 });
+
+/**
+ * Items 93 + 94: a new Auth client for one password-reset step (send the code, check it). verifyOtp keeps the session
+ * it gets inside the client that called it, so it never runs on supabaseAdmin (whose storage and database calls would
+ * then carry that user's token). This client stores nothing, refreshes nothing and is dropped after the step.
+ */
+export function newAuthClient() {
+  return createClient(env.SUPABASE_URL, env.SUPABASE_SECRET_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, flowType: "implicit" },
+    global: { fetch: timedFetch },
+  });
+}

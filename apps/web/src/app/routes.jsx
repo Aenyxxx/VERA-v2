@@ -9,6 +9,7 @@ import { ApplicantLayout } from "@/layouts/ApplicantLayout";
 import { AuthLayout } from "@/layouts/AuthLayout";
 import { ClientLayout } from "@/layouts/ClientLayout";
 import AuthCallback from "@/pages/auth/AuthCallback";
+import ForgotPassword from "@/pages/auth/ForgotPassword";
 import Login from "@/pages/auth/Login";
 import SignUp from "@/pages/auth/SignUp";
 import Dashboard from "@/pages/applicant/Dashboard";
@@ -57,6 +58,7 @@ export const routes = [
         children: [
           { path: "/login", element: <Login /> },
           { path: "/signup", element: <SignUp /> },
+          { path: "/forgot-password", element: <ForgotPassword /> }, // items 93 + 94 (admin and applicant accounts)
         ],
       },
       { path: "/auth/callback", element: <AuthCallback /> },

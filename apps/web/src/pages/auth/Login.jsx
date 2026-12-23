@@ -1,10 +1,15 @@
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 
 import logo from "@/assets/images/logo.png";
 import { LoginForm } from "@/features/auth/LoginForm";
 
-// Google sign-in and Forgot password are deferred (ROADMAP §6), so they are not shown.
+const PASSWORD_CHANGED = "Password changed. Please sign in with your new password.";
+
+// Google sign-in is deferred (ROADMAP §6), so it is not shown. Items 93 + 94: Forgot password? opens /forgot-password,
+// which comes back here with state.passwordChanged after a reset.
 export default function Login() {
+  const location = useLocation();
+
   return (
     <div className="w-full max-w-[440px] rounded-xl bg-card p-6 shadow-card ring-1 ring-border/80 sm:p-8">
       <div className="mb-6 flex flex-col items-center text-center">
@@ -13,7 +18,19 @@ export default function Login() {
         <p className="mt-1 text-body-lg font-medium text-text">Virtual Employment and Recruitment Assistant</p>
       </div>
 
+      {location.state?.passwordChanged && (
+        <p role="status" className="mb-4 rounded-md bg-success-soft px-3 py-2 text-body text-success">
+          {PASSWORD_CHANGED}
+        </p>
+      )}
+
       <LoginForm />
+
+      <p className="mt-4 text-center text-body">
+        <Link to="/forgot-password" className="font-semibold text-primary hover:underline">
+          Forgot password?
+        </Link>
+      </p>
 
       <p className="mt-6 text-center text-body text-muted-foreground">
         Don&apos;t have an account?{" "}

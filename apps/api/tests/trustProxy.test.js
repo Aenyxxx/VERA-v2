@@ -28,6 +28,7 @@ const { supabaseAdmin } = await import("../src/lib/supabaseAdmin.js");
 const { app, TRUST_PROXY } = await import("../src/app.js");
 const { applyLimitStore } = await import("../src/modules/applications/applications.routes.js");
 const { callbackLimitStore } = await import("../src/modules/calendar/calendar.routes.js");
+const { resetRequestLimitStore } = await import("../src/modules/password-reset/password-reset.routes.js");
 
 const VISITOR_A = "203.0.113.10";
 const VISITOR_B = "198.51.100.20";
@@ -50,6 +51,8 @@ const parse = (forwardedFor) =>
   request(app).post("/api/applicant/resume/parse").set("Authorization", "Bearer t").set("X-Forwarded-For", forwardedFor).send({});
 const callback = (forwardedFor) =>
   request(app).get("/api/admin/integrations/google/callback").query({ code: "c", state: "guess" }).set("X-Forwarded-For", forwardedFor);
+// Items 93 + 94: the Forgot password steps with an empty body (the limiter counts it, then validation answers 400).
+const reset = (step, forwardedFor) => request(app).post(`/api/auth/password-reset/${step}`).set("X-Forwarded-For", forwardedFor).send({});
 const consent = (forwardedFor) => {
   const req = request(app).patch("/api/applicant/consents/talent-pool").set("Authorization", "Bearer t").send({ optIn: true });
   return forwardedFor === undefined ? req : req.set("X-Forwarded-For", forwardedFor);
@@ -75,10 +78,12 @@ describe("trust proxy = loopback (item T)", () => {
     const applied = await apply(VISITOR_A);
     const parsed = await parse(VISITOR_A);
     const called = await callback(VISITOR_A);
+    const resets = [await reset("request", VISITOR_A), await reset("verify", VISITOR_A), await reset("save", VISITOR_A)];
     expect(applied.status).toBe(400); // passed the limiter, refused by validation
     expect(parsed.status).toBe(400); // "Choose your resume file to upload."
     expect(called.status).toBe(302); // the callback always redirects
-    for (const res of [applied, parsed, called]) expect(keyOf(res)).toBe(partitionKey(VISITOR_A));
+    for (const res of resets) expect(res.status).toBe(400); // items 93 + 94: passed each limiter, refused by validation
+    for (const res of [applied, parsed, called, ...resets]) expect(keyOf(res)).toBe(partitionKey(VISITOR_A));
     expect(erlCodes(errorSpy)).toEqual([]);
     expect(erlCodes(warnSpy)).toEqual([]);
   });
@@ -106,6 +111,7 @@ describe("trust proxy = loopback (item T)", () => {
     beforeEach(() => {
       applyLimitStore.resetAll();
       callbackLimitStore.resetAll();
+      resetRequestLimitStore.resetAll();
     });
 
     it("two forwarded visitors get separate keys: A is stopped at 21, B and a direct request still pass", async () => {
@@ -137,6 +143,18 @@ describe("trust proxy = loopback (item T)", () => {
       expect(other.status).toBe(302);
       expect(other.headers.location).not.toMatch(/too_many_attempts/);
       expect(keyOf(other)).toBe(partitionKey(VISITOR_B));
+    });
+
+    it("items 93 + 94: the Forgot password code limiter keys per visitor too (5 a minute each)", async () => {
+      for (let i = 0; i < 5; i += 1) expect((await reset("request", VISITOR_A)).status).toBe(400);
+      const stopped = await reset("request", VISITOR_A);
+      expect(stopped.status).toBe(429);
+      expect(stopped.body.error).toEqual({ code: "BUSINESS_RULE", message: "Too many tries. Wait a few minutes and try again." });
+      expect(keyOf(stopped)).toBe(partitionKey(VISITOR_A));
+      const other = await reset("request", VISITOR_B);
+      expect(other.status).toBe(400);
+      expect(keyOf(other)).toBe(partitionKey(VISITOR_B));
+      expect(other.headers.ratelimit).toMatch(/r=4;/); // B's own, untouched count
     });
 
     it("IPv6 visitors are keyed by their /56: same /56 shares a key, another /56 does not", async () => {

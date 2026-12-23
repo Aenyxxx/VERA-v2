@@ -1,14 +1,17 @@
 import { Loader2, MailCheck } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { supabase } from "@/lib/supabase";
 
-export const CODE_LENGTH = 6;
+import { CODE_LENGTH, CodeInput } from "./CodeInput";
+
+export { CODE_LENGTH };
 export const RESEND_COOLDOWN_SECONDS = 60;
 export const WRONG_CODE = "The code is wrong or has expired. Check it, or send a new code.";
+// Item 94: true once the owner sets Supabase's Email OTP Expiration to 300 s (sign-up and reset codes alike).
+export const CODE_EXPIRY_NOTE = "The code expires in 5 minutes.";
 
 function messageFor(error) {
   if (error.status === 429 || /rate limit/i.test(error.message)) return "Too many tries. Wait a few minutes and try again.";
@@ -18,7 +21,7 @@ function messageFor(error) {
 
 /**
  * Step 3 of sign-up (decision 41): the 6-digit code Supabase emails (Confirm signup template with {{ .Token }}).
- * Six one-digit boxes (typing moves on, pasting fills all), Verify → verifyOtp(type "signup") → signed in → /applicant
+ * Six one-digit boxes (CodeInput), Verify → verifyOtp(type "signup") → signed in → /applicant
  * (the guards send a new applicant to Setup). A code was just sent, so Resend waits 60 s, and again after each resend.
  */
 export function VerifyCodeStep({ email, onStartOver }) {
@@ -29,7 +32,6 @@ export function VerifyCodeStep({ email, onStartOver }) {
   const [verifying, setVerifying] = useState(false);
   const [resending, setResending] = useState(false);
   const [cooldown, setCooldown] = useState(RESEND_COOLDOWN_SECONDS);
-  const boxes = useRef([]);
 
   useEffect(() => {
     if (cooldown <= 0) return undefined;
@@ -38,13 +40,6 @@ export function VerifyCodeStep({ email, onStartOver }) {
   }, [cooldown]);
 
   const code = digits.join("");
-
-  function fill(index, text) {
-    const incoming = text.replace(/\D/g, "").slice(0, CODE_LENGTH - index).split("");
-    if (incoming.length === 0) return;
-    setDigits((current) => current.map((digit, i) => (i >= index && i < index + incoming.length ? incoming[i - index] : digit)));
-    boxes.current[Math.min(index + incoming.length, CODE_LENGTH - 1)]?.focus();
-  }
 
   async function verify(event) {
     event.preventDefault();
@@ -84,43 +79,10 @@ export function VerifyCodeStep({ email, onStartOver }) {
         <p className="text-body text-muted-foreground">
           Enter the 6-digit code we sent to <span className="font-semibold text-heading">{email}</span>.
         </p>
+        <p className="text-body-sm text-muted-foreground">{CODE_EXPIRY_NOTE}</p>
       </div>
 
-      <fieldset className="flex min-w-0 flex-col gap-2">
-        <legend className="sr-only">Verification code</legend>
-        <div className="flex justify-center gap-2">
-          {digits.map((digit, index) => (
-            <Input
-              key={index} // the six boxes never reorder
-              ref={(el) => {
-                boxes.current[index] = el;
-              }}
-              aria-label={`Digit ${index + 1} of ${CODE_LENGTH}`}
-              aria-invalid={Boolean(error)}
-              inputMode="numeric"
-              autoComplete={index === 0 ? "one-time-code" : "off"}
-              maxLength={CODE_LENGTH}
-              value={digit}
-              className="h-12 w-11 text-center font-heading text-section-title font-bold tabular"
-              onChange={(event) => {
-                const text = event.target.value;
-                if (text === "") {
-                  setDigits((current) => current.map((d, i) => (i === index ? "" : d)));
-                  return;
-                }
-                fill(index, text.slice(digit ? 1 : 0) || text);
-              }}
-              onPaste={(event) => {
-                event.preventDefault();
-                fill(0, event.clipboardData.getData("text"));
-              }}
-              onKeyDown={(event) => {
-                if (event.key === "Backspace" && !digit && index > 0) boxes.current[index - 1]?.focus();
-              }}
-            />
-          ))}
-        </div>
-      </fieldset>
+      <CodeInput digits={digits} setDigits={setDigits} invalid={Boolean(error)} />
 
       {error && (
         <p role="alert" className="rounded-md bg-error-soft px-3 py-2 text-body text-error">

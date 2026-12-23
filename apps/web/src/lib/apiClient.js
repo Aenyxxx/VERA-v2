@@ -35,6 +35,7 @@ const LONG_REQUESTS = [
   ["POST", /^\/admin\/client-accounts$/],
   ["PATCH", /^\/admin\/client-accounts\/[^/]+(\/status)?$/],
   ["PATCH", /^\/admin\/applicants\/[^/]+\/account$/],
+  ["POST", /^\/auth\/password-reset\/save$/], // items 93 + 94: the new password is an Auth admin write
 ];
 
 /** Item 87: the browser's limit for one request (every upload, and LONG_REQUESTS, get the long one). */

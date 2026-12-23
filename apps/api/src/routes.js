@@ -33,6 +33,7 @@ import { adminInvitationsRouter } from "./modules/invitations/invitations.routes
 import { jobRolesRouter } from "./modules/job-roles/job-roles.routes.js";
 import { meRouter } from "./modules/me/me.routes.js";
 import { notificationsRouter } from "./modules/notifications/notifications.routes.js";
+import { passwordResetRouter } from "./modules/password-reset/password-reset.routes.js";
 import { adminPhotoRouter, applicantPhotoRouter } from "./modules/photos/photos.routes.js";
 import { publicVacanciesRouter } from "./modules/public-vacancies/public-vacancies.routes.js";
 import { reapplyRulesRouter } from "./modules/reapply-rules/reapply-rules.routes.js";
@@ -50,6 +51,8 @@ import { vacanciesRouter } from "./modules/vacancies/vacancies.routes.js";
 export const routes = Router();
 
 routes.use("/health", healthRouter); // public
+// Items 93 + 94: Forgot password, public (nobody is signed in); the service checks role and status at every step.
+routes.use("/auth/password-reset", passwordResetRouter);
 routes.use("/me", meRouter);
 routes.use("/notifications", authenticate, requireRole(...Object.values(ROLES)), notificationsRouter); // every role, own feed only
 routes.use("/geo", authenticate, requireRole(...Object.values(ROLES)), geoRouter); // decision 46: PSGC lists, any signed-in role

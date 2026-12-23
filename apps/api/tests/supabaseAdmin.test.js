@@ -2,7 +2,16 @@
 // signal still works.
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { AUTH_ADMIN_WRITE_TIMEOUT_MS, AUTH_TIMEOUT_MS, FILE_TIMEOUT_MS, STORAGE_TIMEOUT_MS, timedFetch, timeoutFor } from "../src/lib/supabaseAdmin.js";
+import {
+  AUTH_ADMIN_WRITE_TIMEOUT_MS,
+  AUTH_TIMEOUT_MS,
+  FILE_TIMEOUT_MS,
+  newAuthClient,
+  STORAGE_TIMEOUT_MS,
+  supabaseAdmin,
+  timedFetch,
+  timeoutFor,
+} from "../src/lib/supabaseAdmin.js";
 
 const BASE = "https://test.supabase.co";
 
@@ -62,5 +71,31 @@ describe("timedFetch", () => {
     expect(signal.aborted).toBe(false);
     caller.abort();
     expect(signal.aborted).toBe(true);
+  });
+});
+
+describe("newAuthClient (items 93 + 94)", () => {
+  const session = { access_token: "recovery-access", refresh_token: "recovery-refresh", expires_in: 3600, token_type: "bearer", user: { id: "u1" } };
+
+  it("a new client each time, never supabaseAdmin, storing and refreshing nothing", () => {
+    const first = newAuthClient();
+    expect(first).not.toBe(newAuthClient());
+    expect(first).not.toBe(supabaseAdmin);
+    expect(first.auth.persistSession).toBe(false);
+    expect(first.auth.autoRefreshToken).toBe(false);
+    expect(first.auth.detectSessionInUrl).toBe(false);
+  });
+
+  it("checks a code through timedFetch (10 s), and the session it gets never reaches supabaseAdmin", async () => {
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(session), { status: 200, headers: { "Content-Type": "application/json" } })));
+    const { data, error } = await newAuthClient().auth.verifyOtp({ email: "admin@vera.test", token: "123456", type: "recovery" });
+    expect(error).toBeNull();
+    expect(data.session.access_token).toBe("recovery-access");
+    expect(String(fetch.mock.calls[0][0])).toBe(`${BASE}/auth/v1/verify`);
+    expect(timeout).toHaveBeenCalledWith(10_000);
+    const admin = await supabaseAdmin.auth.getSession();
+    expect(admin.data.session).toBeNull();
+    timeout.mockRestore();
   });
 });

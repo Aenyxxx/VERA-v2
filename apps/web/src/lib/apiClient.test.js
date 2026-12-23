@@ -147,6 +147,7 @@ describe("apiClient", () => {
     ["PATCH", "/admin/client-accounts/u1"],
     ["PATCH", "/admin/client-accounts/u1/status"],
     ["PATCH", "/admin/applicants/a1/account"],
+    ["POST", "/auth/password-reset/save"], // items 93 + 94: the new password (an Auth admin write)
   ])("item 87: %s %s gets the long limit (svc, Google, a long query, a download or an Auth admin write)", (method, path) => {
     expect(requestTimeoutFor(method, path, undefined)).toBe(LONG_REQUEST_TIMEOUT_MS);
   });
@@ -161,6 +162,8 @@ describe("apiClient", () => {
     ["GET", "/admin/email-log/export.csv"],
     ["GET", "/admin/users"],
     ["GET", "/admin/client-accounts"],
+    ["POST", "/auth/password-reset/request"], // items 93 + 94: an Auth call (10 s) and two reads
+    ["POST", "/auth/password-reset/verify"],
   ])("item 87: %s %s keeps the 60 s limit", (method, path) => {
     expect(requestTimeoutFor(method, path, undefined)).toBe(REQUEST_TIMEOUT_MS);
   });

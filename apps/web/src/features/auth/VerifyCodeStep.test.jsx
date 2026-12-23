@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/supabase", () => ({ supabase: { auth: { verifyOtp: vi.fn(), resend: vi.fn() } } }));
 
 const { supabase } = await import("@/lib/supabase");
-const { VerifyCodeStep, WRONG_CODE } = await import("./VerifyCodeStep");
+const { CODE_EXPIRY_NOTE, VerifyCodeStep, WRONG_CODE } = await import("./VerifyCodeStep");
 
 const onStartOver = vi.fn();
 
@@ -110,6 +110,12 @@ describe("VerifyCodeStep (decision 41)", () => {
     await seconds(60);
     expect(screen.getByRole("button", { name: "Resend code" })).toBeEnabled();
     expect(supabase.auth.resend).toHaveBeenCalledOnce();
+  });
+
+  it("item 94: the step says the code expires in 5 minutes", () => {
+    renderStep();
+    expect(CODE_EXPIRY_NOTE).toBe("The code expires in 5 minutes.");
+    expect(screen.getByText("The code expires in 5 minutes.")).toBeInTheDocument();
   });
 
   it("Wrong email? Start over goes back to the details", async () => {
