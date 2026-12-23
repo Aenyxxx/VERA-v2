@@ -1,14 +1,14 @@
 // Competency score sheet as a PDF (decision 56, p11): pdf-lib, A4, the standard Helvetica fonts. The same content as
 // the page (score-sheet.service.js); built on request, never stored.
 // - Every number is the stored one, printed with 2 decimals (A22); "Avg" is the 1-dp mean the service computed.
-// - Every string goes through the packet's safeText: the standard fonts encode WinAnsi only, so "Peña" prints as it is
-//   and a character outside WinAnsi prints "?" (e.g. "Nguyễn" → "Nguy?n"); a name never breaks the PDF.
-// - The photo is drawn top-right with the packet's drawPhoto (an unreadable image is left out, decision 48).
+// - Every string goes through safeText: the standard fonts encode WinAnsi only, so "Peña" prints as it is and a
+//   character outside WinAnsi prints "?" (e.g. "Nguyễn" → "Nguy?n"); a name never breaks the PDF.
+// - The photo is drawn top-right with drawPhoto (an unreadable image is left out, decision 48).
 // - A new page starts whenever the next block does not fit (up to 20 items per section and 30 jobs).
+// - Item 92: safeText, wrap and drawPhoto moved here unchanged from the removed endorsement packet (packet.js);
+//   appendResume puts the application's own resume after the sheet (the Download PDF file).
 import { formatYearMonth } from "@vera/shared";
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
-
-import { drawPhoto, safeText, wrap } from "../endorsements/packet.js";
 
 const A4 = [595.28, 841.89];
 const MARGIN = 50;
@@ -21,6 +21,58 @@ const BOX_GAP = 4;
 
 const manilaDate = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Manila", month: "short", day: "numeric", year: "numeric" });
 const manilaTime = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Manila", hour: "numeric", minute: "2-digit" });
+
+/**
+ * Text the standard PDF font cannot encode is replaced, character by character, with "?". pdf-lib's standard fonts
+ * encode WinAnsi only: "Peña" stays as it is (ñ is in WinAnsi), "Nguyễn" becomes "Nguy?n".
+ */
+export function safeText(font, text) {
+  return [...text]
+    .map((ch) => {
+      try {
+        font.encodeText(ch);
+        return ch;
+      } catch {
+        return "?";
+      }
+    })
+    .join("");
+}
+
+/** Greedy word wrap to the page width. */
+export function wrap(font, text, size, width) {
+  const out = [];
+  let line = "";
+  for (const word of text.split(" ")) {
+    const next = line ? `${line} ${word}` : word;
+    if (line && font.widthOfTextAtSize(next, size) > width) {
+      out.push(line);
+      line = word;
+    } else {
+      line = next;
+    }
+  }
+  if (line) out.push(line);
+  return out;
+}
+
+const PHOTO_BOX = 96; // pt (about 3.4 cm), top-right of the sheet
+
+/** Decision 48: the photo drawn top-right, scaled into the box; an unreadable image is skipped (no photo, no error). */
+export async function drawPhoto(doc, page, photo, { top, right }) {
+  if (!photo) return null;
+  let image;
+  try {
+    // A copy with its own ArrayBuffer: pdf-lib's JPEG reader ignores a Node Buffer's byteOffset in the shared pool.
+    const bytes = new Uint8Array(photo.bytes);
+    image = photo.type === "png" ? await doc.embedPng(bytes) : await doc.embedJpg(bytes);
+  } catch {
+    return null;
+  }
+  const { width, height } = image.scaleToFit(PHOTO_BOX, PHOTO_BOX);
+  page.drawImage(image, { x: right - width, y: top - height, width, height });
+  return top - height; // the lowest point of the photo
+}
 
 /** A stored score with 2 decimals (A22); "—" when there is none. */
 export const formatScore = (value) => (value == null ? "—" : Number(value).toFixed(2));
@@ -244,5 +296,44 @@ export async function buildScoreSheet(content, photo = null) {
     x += signWidths[index];
   }
 
-  return doc.save({ useObjectStreams: false }); // plain page objects, like the packet
+  return doc.save({ useObjectStreams: false }); // plain page objects: any PDF reader, and check-p2 can count pages
+}
+
+/**
+ * Item 92: the Download PDF = the sheet, then the application's own resume.
+ * - PDF: every page, each at its own size (a Letter page stays Letter after the A4 sheet).
+ * - JPG / PNG: one A4 page with the image fitted inside the margins, placed as stored (pdf-lib does not read EXIF
+ *   rotation, so a sideways phone photo stays sideways: a known limit).
+ * - An encrypted (password-protected) PDF is never copied (its pages can come out blank or garbled), and a file pdf-lib
+ *   cannot read adds nothing: the sheet's own bytes come back unchanged with the reason, so the file never holds part
+ *   of a resume.
+ * @param {Uint8Array} sheetBytes buildScoreSheet's bytes
+ * @param {{ bytes: Uint8Array|Buffer, type: "pdf"|"jpg"|"png" }} resume
+ * @returns {Promise<{ bytes: Uint8Array, added: boolean, reason?: "encrypted"|"unreadable", errorClass?: string|null }>}
+ */
+export async function appendResume(sheetBytes, resume) {
+  const notAdded = (reason, errorClass = null) => ({ bytes: sheetBytes, added: false, reason, errorClass });
+  try {
+    const doc = await PDFDocument.load(sheetBytes);
+    const bytes = new Uint8Array(resume.bytes); // a copy with its own ArrayBuffer (see drawPhoto)
+    if (resume.type === "pdf") {
+      // ignoreEncryption only so the flag can be read; an encrypted file's pages are never copied.
+      const pdf = await PDFDocument.load(bytes, { ignoreEncryption: true });
+      if (pdf.isEncrypted) return notAdded("encrypted");
+      const pages = await doc.copyPages(pdf, pdf.getPageIndices());
+      if (pages.length === 0) return notAdded("unreadable");
+      for (const page of pages) doc.addPage(page);
+    } else if (resume.type === "jpg" || resume.type === "png") {
+      const image = resume.type === "png" ? await doc.embedPng(bytes) : await doc.embedJpg(bytes);
+      const page = doc.addPage(A4);
+      const { width, height } = image.scaleToFit(A4[0] - MARGIN * 2, A4[1] - MARGIN * 2);
+      page.drawImage(image, { x: (A4[0] - width) / 2, y: A4[1] - MARGIN - height, width, height });
+    } else {
+      return notAdded("unreadable");
+    }
+    return { bytes: await doc.save({ useObjectStreams: false }), added: true };
+  } catch (error) {
+    // The class only (pdf-lib's PNG reader throws a plain string: its type is logged, never its text).
+    return notAdded("unreadable", error !== null && typeof error === "object" ? (error.constructor?.name ?? "Object") : typeof error);
+  }
 }

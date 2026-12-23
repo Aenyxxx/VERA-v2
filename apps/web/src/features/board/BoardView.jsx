@@ -1,15 +1,21 @@
 import { BOARD_COLUMN as C, BOARD_COLUMN_LABELS, BOARD_COLUMNS, boardColumnOf } from "@vera/shared";
 import { closestCenter, DndContext, DragOverlay, KeyboardSensor, PointerSensor, useSensor, useSensors } from "@dnd-kit/core";
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, ChevronDown, Printer, Search } from "lucide-react";
+import { AlertCircle, ChevronDown, Download, Loader2, Printer, Search } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Link } from "react-router-dom";
 import { toast } from "sonner";
 
 import { EmptyState } from "@/components/shared/EmptyState";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AccountDialog } from "@/features/applicants/AccountDialog";
@@ -23,6 +29,7 @@ import { stageCoordinates } from "@/features/board/keyboard";
 import { allowedTargets, closingActionsFor, resolveMove } from "@/features/board/moves";
 import { MoveToSheet } from "@/features/board/MoveToSheet";
 import { EarlyReapplyDialog } from "@/features/reapply/EarlyReapplyDialog";
+import { saveScoreSheet } from "@/features/score-sheet/api";
 import { formatDateTime } from "@/lib/format";
 import { BELOW_MD_QUERY, useMediaQuery } from "@/lib/useMediaQuery";
 import { cn } from "@/lib/utils";
@@ -80,21 +87,46 @@ function itemsById(endorsements) {
   );
 }
 
-/** Item 85: the List view's Printable page of every batch (an empty batch too), in one header menu. */
-function PrintableMenu({ vacancyId, endorsements }) {
+/**
+ * Item 85: one header menu for every batch (an empty batch too). Item 92 (owner, Dec 24): each batch lists its
+ * applicants' score sheet PDFs (the sheet, then the resume) instead of the batch's printable page, which stays in a
+ * card's Details and in the archived view. The entries are the batch items this page lists: everyone still with the
+ * client or deployed (not hired, training failed and removed applicants leave the page, decisions 37C / 39-3); each
+ * was evaluated before Notify, so each PDF downloads. One download at a time.
+ */
+function PrintableMenu({ endorsements }) {
+  const [busy, setBusy] = useState(false);
   if (!endorsements?.length) return null;
+
+  async function download(applicationId) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await saveScoreSheet(applicationId); // its own toasts
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger render={<Button type="button" variant="secondary" />}>
-        <Printer aria-hidden="true" />
+      <DropdownMenuTrigger render={<Button type="button" variant="secondary" aria-busy={busy || undefined} />}>
+        {busy ? <Loader2 className="animate-spin" aria-hidden="true" /> : <Printer aria-hidden="true" />}
         Printable pages
         <ChevronDown aria-hidden="true" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-72">
+      <DropdownMenuContent align="start" className="w-80">
         {endorsements.map((batch) => (
-          <DropdownMenuItem key={batch.endorsementId} render={<Link to={`/admin/endorsements/${vacancyId}/print/${batch.endorsementId}`} />}>
-            Endorsement sent {formatDateTime(batch.sentAt)}
-          </DropdownMenuItem>
+          <DropdownMenuGroup key={batch.endorsementId}>
+            <DropdownMenuLabel>Endorsement sent {formatDateTime(batch.sentAt)}</DropdownMenuLabel>
+            {batch.items.length === 0 && <DropdownMenuItem disabled>No applicants left in this batch</DropdownMenuItem>}
+            {batch.items.map((item) => (
+              <DropdownMenuItem key={item.itemId} disabled={busy} onClick={() => download(item.applicationId)}>
+                <Download aria-hidden="true" />
+                Score sheet PDF: {item.applicantName}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuGroup>
         ))}
       </DropdownMenuContent>
     </DropdownMenu>
@@ -234,7 +266,7 @@ export function BoardView({ vacancyId, endorsements }) {
 
   const header = (
     <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-      <PrintableMenu vacancyId={vacancyId} endorsements={endorsements} />
+      <PrintableMenu endorsements={endorsements} />
       <div className="relative w-full sm:ml-auto sm:w-72">
         <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-primary" aria-hidden="true" />
         <Input

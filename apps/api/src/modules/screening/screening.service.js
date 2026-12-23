@@ -153,7 +153,7 @@ export async function getApplicationForHr(applicationId) {
     reusedRatingsSource(pool, app.applicantId, applicationId),
     findEvaluationSummary(applicationId),
   ]);
-  const employment = await employmentOf(app.applicantId); // decision 45 (HR only; never the client packet)
+  const employment = await employmentOf(app.applicantId); // decision 45 (HR only; item 92: the packet is removed)
   const { filePath: _resumePath, ...resume } = resumeRow ?? {};
   // Decision 16: marks what the applicant sent with this application; verification is unchanged.
   const documents = currentDocuments.map((doc) => ({ ...doc, attachedWhenApplying: attachedIds.includes(doc.documentId) }));

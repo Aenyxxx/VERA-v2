@@ -1,7 +1,6 @@
 import { AlertCircle, ArrowLeft, CheckCircle2, ClipboardCheck, Download, Loader2, Printer } from "lucide-react";
 import { useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
-import { toast } from "sonner";
 
 import { EmptyState } from "@/components/shared/EmptyState";
 import { PhotoDisc } from "@/components/shared/PhotoDisc";
@@ -10,8 +9,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useApplicantPhotoUrl } from "@/features/applicants/api";
 import { useEvaluation } from "@/features/evaluations/api";
-import { downloadScoreSheet, useScoreSheet } from "@/features/score-sheet/api";
-import { saveFile } from "@/lib/apiClient";
+import { saveScoreSheet, useScoreSheet } from "@/features/score-sheet/api";
 import { formatDate, formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -92,6 +90,8 @@ function SheetContents({ sheet }) {
  * without the admin layout, like the printable endorsement, so Print shows only the sheet; Download PDF gets the same
  * content built by the API. Evaluations are final, so Edit ratings only shows while there is no evaluation yet and the
  * interview can be rated now.
+ * Item 92: Download PDF = the sheet, then the application's own resume (a Word resume as a second download; a resume
+ * that could not be added: a warning). It replaces the removed endorsement packet; Print stays the sheet only.
  */
 export default function ScoreSheet() {
   const { vacancyId, applicationId } = useParams();
@@ -123,9 +123,7 @@ export default function ScoreSheet() {
   async function download() {
     setDownloading(true);
     try {
-      saveFile(await downloadScoreSheet(applicationId));
-    } catch (error) {
-      toast.error(error.message);
+      await saveScoreSheet(applicationId); // its own toasts (item 92)
     } finally {
       setDownloading(false);
     }

@@ -3,7 +3,8 @@ import { REASON_FOR_LEAVING_LABELS, formatExperience, formatYearMonth } from "@v
 import { periodText } from "@/features/employment/period";
 
 /**
- * HR's view of the applicant's Employment history on the review sheet (decision 45; HR only, never the client packet):
+ * HR's view of the applicant's Employment history on the review sheet (decision 45; HR only; item 92: the packet is
+ * removed, and the score sheet PDF HR sends to the client shows the jobs of the data version at the first interview):
  * each job with its period and reason for leaving (+ detail), the total experience (merged months), the jobs listed,
  * and every gap of 2+ months between jobs with the applicant's note.
  */

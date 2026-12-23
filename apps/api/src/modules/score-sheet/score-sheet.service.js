@@ -1,5 +1,9 @@
 // Competency score sheet (decision 56, panel p11): one sheet per evaluated application, as a page (JSON) and a PDF.
-// - Internal (A16): HR and admin only; the client's name may show. Never sent to an applicant or put in the packet.
+// - Internal (A16): HR and admin only; the client's name may show. Never sent to an applicant.
+// - Item 92 (owner, Dec 24): the PDF is the score sheet, then the application's own resume (application.resume_id, the
+//   file the stored matching score was computed from; rule 5). It replaces the removed endorsement packet: HR sends
+//   this same file to the client outside VERA (no client route). A Word resume is not joined: the PDF says "word" in
+//   its X-Resume header and the page downloads the file as a second download (GET …/score-sheet/resume).
 // - Scores are the STORED ones (A22): matching, interview and final from final_evaluation (FIN-01 generated columns),
 //   each section's S from final_evaluation.section_scores (written by every evaluation, reuse and rematch accept),
 //   the weights from the vacancy (locked after publishing). Nothing here recomputes a score. The only arithmetic is
@@ -20,16 +24,18 @@ import {
 
 import { pool } from "../../db/pool.js";
 import { conflict, notFound } from "../../lib/errors.js";
+import { RESUME_TYPES } from "../../lib/fileTypes.js";
 import { logger } from "../../lib/logger.js";
 import { downloadFile } from "../../lib/storage.js";
 import { readEmploymentForSnapshot, readProfileCard } from "../data-versions/data-versions.repository.js";
-import { filePart } from "../endorsements/packet.js";
 import { listSourceRatings, ratedSections } from "../evaluations/evaluations.repository.js";
 import { PHOTO_BUCKET } from "../photos/photos.service.js";
 import { findVacancySectionWeights } from "../vacancies/vacancies.repository.js";
 
 import { findSheetApplication, findSheetVersion, findSourceInterview } from "./score-sheet.repository.js";
-import { buildScoreSheet } from "./scoreSheetPdf.js";
+import { appendResume, buildScoreSheet } from "./scoreSheetPdf.js";
+
+const RESUME_BUCKET = "resumes";
 
 export const AGENCY_NAME = "Confiable Manpower Solutions Inc.";
 export const SHEET_TITLE = "Competency Score Sheet";
@@ -37,6 +43,20 @@ export const SIGNATURE_LINES = Object.freeze(["Interviewer signature", "Date"]);
 
 const num = (value) => (value == null ? null : Number(value));
 const manilaDate = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Manila", month: "short", day: "numeric", year: "numeric" });
+
+/**
+ * "Dela Cruz" → "Dela-Cruz", "Peña" → "Pena"; only A–Z, a–z, 0–9 and "-" stay (the download file names). Item 92:
+ * moved here unchanged from the removed packet.js.
+ */
+export function filePart(text) {
+  const plain = String(text ?? "")
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .trim()
+    .replace(/\s+/g, "-")
+    .replace(/[^A-Za-z0-9-]/g, "");
+  return plain || "Applicant";
+}
 
 /** "CS-" + the first 8 hex digits of the application id, upper case: CS-1A2B3C4D. */
 export function sheetNumber(applicationId) {
@@ -222,17 +242,80 @@ async function sheetPhoto(app) {
   }
 }
 
-/** <LastName>_<FirstName>_<JobTitle>_ScoreSheet.pdf ("Peña" → "Pena", like the packet's name). */
+/** <LastName>_<FirstName>_<JobTitle>_ScoreSheet.pdf ("Peña" → "Pena"). */
 export function scoreSheetFileName({ lastName, firstName, position }) {
   return `${filePart(lastName)}_${filePart(firstName)}_${filePart(position)}_ScoreSheet.pdf`;
 }
 
-/** GET /api/admin/applications/:id/score-sheet.pdf — the same content as a PDF (pdf-lib), never stored. */
+/** Item 92: <LastName>_<FirstName>_<JobTitle>_Resume.<ext> (the Word resume's second download). */
+export function resumeFileName({ lastName, firstName, position }, ext) {
+  return `${filePart(lastName)}_${filePart(firstName)}_${filePart(position)}_Resume.${ext}`;
+}
+
+/** The resume type of a stored mime type (decision 43: PDF, DOCX, JPG, PNG), or null for anything else. */
+const resumeTypeOfMime = (mimeType) => Object.values(RESUME_TYPES).find((t) => t.mime === mimeType) ?? null;
+
+/**
+ * Item 92: a resume left out (of the PDF, or the second download). The log carries the id, the reason and the error
+ * class only: never a name, a file name, a path, a link or bytes.
+ */
+function resumeNotAdded(applicationId, reason, errorClass = null) {
+  logger.warn({ applicationId, reason, errorClass }, "score sheet: resume left out");
+  return "missing";
+}
+
+/**
+ * Item 92: the application's own resume file, or { reason, errorClass } when it cannot be read. A storage connection
+ * problem (503) is thrown: the whole download fails with the CONNECTION message (item 87), so HR can try again.
+ */
+async function readResume(app) {
+  try {
+    return { bytes: await downloadFile(RESUME_BUCKET, app.resumePath) };
+  } catch (error) {
+    if (error?.status === 503) throw error;
+    return { reason: "download_failed", errorClass: error?.constructor?.name ?? null };
+  }
+}
+
+/**
+ * GET /api/admin/applications/:id/score-sheet.pdf — the same content as a PDF (pdf-lib), then the resume (item 92);
+ * never stored. `resume`: "added" (in the PDF), "word" (a DOCX: the page downloads it separately) or "missing" (no file,
+ * a type other than PDF / JPG / PNG / DOCX, a failed download, an encrypted or unreadable file: the sheet alone).
+ */
 export async function getScoreSheetPdf(applicationId, now = new Date()) {
   const app = await evaluatedApplication(applicationId);
   const content = await sheetContent(app, now);
-  return {
-    fileName: scoreSheetFileName(content.applicant),
-    bytes: await buildScoreSheet(content, await sheetPhoto(app)),
-  };
+  const fileName = scoreSheetFileName(content.applicant);
+  const sheetBytes = await buildScoreSheet(content, await sheetPhoto(app));
+
+  const type = resumeTypeOfMime(app.resumeMimeType);
+  if (!app.resumePath) return { fileName, bytes: sheetBytes, resume: resumeNotAdded(app.applicationId, "no_file") };
+  if (!type) return { fileName, bytes: sheetBytes, resume: resumeNotAdded(app.applicationId, "unsupported_type") };
+  if (type === RESUME_TYPES.docx) return { fileName, bytes: sheetBytes, resume: "word" }; // not downloaded here
+
+  const file = await readResume(app);
+  if (!file.bytes) return { fileName, bytes: sheetBytes, resume: resumeNotAdded(app.applicationId, file.reason, file.errorClass) };
+  const joined = await appendResume(sheetBytes, { bytes: file.bytes, type: type.ext });
+  if (!joined.added) return { fileName, bytes: sheetBytes, resume: resumeNotAdded(app.applicationId, joined.reason, joined.errorClass) };
+  return { fileName, bytes: joined.bytes, resume: "added" };
+}
+
+/**
+ * Item 92: GET /api/admin/applications/:id/score-sheet/resume — the application's own resume file (the Word resume's
+ * second download; any of the 4 resume types is served). Missing file → 404; another stored type → 409; storage
+ * connection problem → 503. Named after the same data version as the sheet.
+ */
+export async function getScoreSheetResume(applicationId) {
+  const app = await evaluatedApplication(applicationId);
+  if (!app.resumePath) throw notFound("The resume file could not be found.");
+  const type = resumeTypeOfMime(app.resumeMimeType);
+  if (!type) throw conflict("This resume file type cannot be downloaded.");
+  const file = await readResume(app);
+  if (!file.bytes) {
+    resumeNotAdded(app.applicationId, file.reason, file.errorClass);
+    throw notFound("The resume file could not be found.");
+  }
+  const { profile } = await sourceVersion(app);
+  const names = { lastName: profile.lastName, firstName: profile.firstName, position: app.jobTitle };
+  return { fileName: resumeFileName(names, type.ext), mimeType: type.mime, bytes: file.bytes };
 }

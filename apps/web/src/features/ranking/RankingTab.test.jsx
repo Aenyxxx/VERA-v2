@@ -241,7 +241,7 @@ describe("Final ranking tab", () => {
     expect(api.post).toHaveBeenCalledTimes(0);
   });
 
-  it("decision 33: Download only on passed rows at passed or later (PACKET_STATUSES); never on did_not_pass or standby", async () => {
+  it("item 92: no Download (endorsement packet) on any row, whatever the status; every row keeps its Score sheet", async () => {
     data.ranking.push(
       entry({ rank: 6, applicationId: "f", applicantName: "Fe Go", status: "standby", finalScore: 75.05 }), // passed, then standby
       entry({ rank: 7, applicationId: "g", applicantName: "Gil Tan", status: "hired", finalScore: 75.01 }),
@@ -249,16 +249,15 @@ describe("Final ranking tab", () => {
     );
     renderTab();
     await rowOf("Ben Reyes");
-    expect(screen.getAllByRole("button", { name: /endorsement packet$/ }).map((b) => b.getAttribute("aria-label"))).toEqual([
-      "Download Ben Reyes's endorsement packet",
-      "Download Ana Cruz's endorsement packet",
-      "Download Cora Lim's endorsement packet",
-      "Download Eva Sy's endorsement packet", // awaiting confirmation
-      "Download Gil Tan's endorsement packet", // hired
-      "Download Hal Ong's endorsement packet", // not hired
-    ]);
-    expect(within(await rowOf("Dan Uy")).queryByRole("button", { name: /endorsement packet/ })).toBeNull(); // did not pass
-    expect(within(await rowOf("Fe Go")).queryByRole("button", { name: /endorsement packet/ })).toBeNull(); // standby
+    expect(screen.queryAllByRole("button", { name: /endorsement packet|download/i })).toEqual([]);
+    expect(screen.queryAllByRole("link", { name: /endorsement packet|download/i })).toEqual([]);
+    expect(screen.queryByText("Download")).not.toBeInTheDocument();
+    expect(screen.queryByText("Endorsement packet")).not.toBeInTheDocument(); // the column's sr-only header is gone
+    for (const name of ["Ben Reyes", "Ana Cruz", "Cora Lim", "Dan Uy", "Eva Sy", "Fe Go", "Gil Tan", "Hal Ong"]) {
+      const row = within(await rowOf(name));
+      expect(row.getByRole("link", { name: `Score sheet for ${name}` })).toBeInTheDocument();
+      expect(row.queryAllByRole("button").map((b) => b.textContent)).not.toContain("Download");
+    }
   });
 
   it("decision 56: every ranked (evaluated) row links to its score sheet, did_not_pass and reused included", async () => {
@@ -275,23 +274,16 @@ describe("Final ranking tab", () => {
     expect(within(await rowOf("Dan Uy")).getByRole("link", { name: "Score sheet for Dan Uy" })).toHaveTextContent("Score sheet");
   });
 
-  it("decision 33: Download saves the PDF from the route by application; an error is toasted", async () => {
+  it("item 92: the tab downloads nothing itself; a row's Score sheet opens the sheet (whose Download PDF has the resume)", async () => {
     const user = userEvent.setup();
-    const blob = new Blob(["%PDF-"], { type: "application/pdf" });
-    URL.createObjectURL = vi.fn(() => "blob:packet");
-    URL.revokeObjectURL = vi.fn();
-    api.download.mockResolvedValueOnce({ blob, filename: "Cruz_Ana_Cashier_Endorsement.pdf" });
     renderTab();
-    const button = await screen.findByRole("button", { name: "Download Ana Cruz's endorsement packet" });
-    expect(button).toHaveTextContent("Download");
-    await user.click(button);
-    expect(api.download).toHaveBeenCalledWith("/admin/applications/a/packet");
-    await vi.waitFor(() => expect(URL.createObjectURL).toHaveBeenCalledWith(blob));
-    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:packet");
-
-    api.download.mockRejectedValueOnce(new ApiError(409, "CONFLICT", "Only an applicant who passed the assessment can get an endorsement packet."));
-    await user.click(screen.getByRole("button", { name: "Download Ana Cruz's endorsement packet" }));
-    await vi.waitFor(() => expect(toast.error).toHaveBeenCalledWith("Only an applicant who passed the assessment can get an endorsement packet."));
+    await rowOf("Ana Cruz");
+    for (const button of screen.getAllByRole("button", { name: /^Score breakdown for / })) {
+      await user.click(button); // every other row button opens a dialog, never a file
+      await user.keyboard("{Escape}");
+    }
+    expect(api.download).not.toHaveBeenCalled();
+    expect(screen.getByRole("link", { name: "Score sheet for Ana Cruz" })).toHaveAttribute("href", "/admin/interviews/v1/a/score-sheet");
   });
 
   it("a too-short body is caught before sending", async () => {

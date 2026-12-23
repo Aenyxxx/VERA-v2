@@ -7,7 +7,9 @@ import { pool } from "../../db/pool.js";
 /**
  * The application with its stored evaluation and matching, the applicant's account email and photo path, and the
  * first interview of THIS application (min created_at, the same expression as changedAfterInterviewSql).
- * fe.* is null when the application has no evaluation yet.
+ * fe.* is null when the application has no evaluation yet. Item 92: the application's own resume (application.resume_id,
+ * the file the stored matching score was computed from; rule 5): its storage path and type, for the PDF only (the
+ * JSON page never returns them).
  */
 export async function findSheetApplication(applicationId, db = pool) {
   const { rows } = await db.query(
@@ -22,7 +24,8 @@ export async function findSheetApplication(applicationId, db = pool) {
             m.matched_skills as "matchedSkills",
             (select min(s.created_at) from public.interview_schedule s
               where s.application_id = a.application_id) as "firstInterviewAt",
-            sv.job_title as "sourceJobTitle", sc.company_name as "sourceCompanyName"
+            sv.job_title as "sourceJobTitle", sc.company_name as "sourceCompanyName",
+            r.file_path as "resumePath", r.mime_type as "resumeMimeType"
        from public.application a
        join public.applicant p on p.applicant_id = a.applicant_id
        join public.user_account u on u.user_account_id = p.user_account_id
@@ -33,6 +36,7 @@ export async function findSheetApplication(applicationId, db = pool) {
        left join public.application src on src.application_id = fe.ratings_source_application_id
        left join public.job_vacancy sv on sv.job_vacancy_id = src.job_vacancy_id
        left join public.company sc on sc.company_id = sv.company_id
+       left join public.resume r on r.resume_id = a.resume_id
       where a.application_id = $1::uuid`,
     [applicationId],
   );

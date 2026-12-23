@@ -35,6 +35,8 @@
 #   Q (Juan's path): For training -> For requirements -> not hired -> rematch offers VR -> accept -> for_endorsement
 #     -> Notify Q at VR (an accepted offer, outside the place limit) = the endorsement, one notice -> every stage
 #     -> Deployed -> VR filled. Packet of Q's VR item downloaded.
+#   Item 92 (Dec 24, 2026): the endorsement packet is removed; section 5 downloads the score sheet PDF (the sheet,
+#     then the application's own resume) instead, and checks that the packet route answers 404.
 
 param(
   [Parameter(Mandatory = $true)] [string]$HrEmail,
@@ -93,7 +95,7 @@ function Req([string]$Method, [string]$Path, $Token, $Body = $null) {
   }
 }
 
-# GET a file: status, bytes, Content-Type and Content-Disposition (the endorsement packet).
+# GET a file: status, bytes, Content-Type, Content-Disposition and X-Resume (item 92: the score sheet PDF).
 function Get-File([string]$Path, [string]$Token) {
   $client = New-Object System.Net.Http.HttpClient
   $client.Timeout = [TimeSpan]::FromMinutes(3)
@@ -103,7 +105,8 @@ function Get-File([string]$Path, [string]$Token) {
     $bytes = $resp.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
     $type = if ($resp.Content.Headers.ContentType) { $resp.Content.Headers.ContentType.MediaType } else { "" }
     $disposition = if ($resp.Content.Headers.ContentDisposition) { $resp.Content.Headers.ContentDisposition.ToString() } else { "" }
-    return [pscustomobject]@{ Status = [int]$resp.StatusCode; Bytes = $bytes; Type = $type; Disposition = $disposition }
+    $xResume = if ($resp.Headers.Contains("X-Resume")) { ($resp.Headers.GetValues("X-Resume") -join ",") } else { "" }
+    return [pscustomobject]@{ Status = [int]$resp.StatusCode; Bytes = $bytes; Type = $type; Disposition = $disposition; XResume = $xResume }
   } finally { $client.Dispose() }
 }
 
@@ -486,22 +489,24 @@ Step "Q deployed at VR -> VR filled (1 of 1)" ($r.Status -eq 200 -and $r.Json.da
 $vpItems = @((Req Get "/api/admin/endorsements/$($vp.vacancyId)" $hrTok).Json.data.endorsements | ForEach-Object { $_.items } | Where-Object { $_ })
 Check "VP Outcomes view lists P only (Q not hired is left out)" ($vpItems.Count -eq 1 -and $vpItems[0].applicationId -eq $app.P) ($vpItems | ConvertTo-Json -Compress)
 
-# ---------------------------------------------------------------- 5. packets (decision 21; decision 33: by application)
-$f = Get-File "/api/admin/applications/$($app.QR)/packet" $hrTok
+# ---------------------------------------------------------------- 5. score sheet PDFs (item 92: replace the packet)
+$f = Get-File "/api/admin/applications/$($app.QR)/score-sheet.pdf" $hrTok
 $head = if ($f.Bytes.Length -ge 5) { [Text.Encoding]::ASCII.GetString($f.Bytes, 0, 5) } else { "" }
 $pdfText = [Text.Encoding]::ASCII.GetString($f.Bytes)
 $pages = ([regex]::Matches($pdfText, "/Type\s*/Page[^s]")).Count
-Check "HR downloads Q's VR packet: 200, application/pdf, starts with %PDF-" ($f.Status -eq 200 -and $f.Type -eq "application/pdf" -and $head -eq "%PDF-") "got $($f.Status) $($f.Type) '$head'"
-Check "Packet file name: <LastName>_<FirstName>_<JobTitle>_Endorsement.pdf" ($f.Disposition -match 'filename="?Applicant-Q_P2-Test_ZZ-Check-P2-[0-9-]+-VR_Endorsement\.pdf') "got '$($f.Disposition)'"
-Check "Packet = cover + resume pages (at least 2 pages)" ($pages -ge 2) "got $pages page objects"
-$f = Get-File "/api/admin/applications/$($app.P)/packet" $hrTok
-Check "HR downloads P's VP packet (hired, Deployed) -> 200 PDF" ($f.Status -eq 200 -and $f.Type -eq "application/pdf") "got $($f.Status)"
-$f = Get-File "/api/admin/applications/$($app.Q)/packet" $hrTok
-Check "HR downloads Q's VP packet (not_hired) -> 200 PDF" ($f.Status -eq 200 -and $f.Type -eq "application/pdf") "got $($f.Status)"
-$f = Get-File "/api/admin/applications/$($app.QR)/packet" $tok.Q
-Check "An applicant token on the packet -> 403" ($f.Status -eq 403) "got $($f.Status)"
-$f = Get-File "/api/admin/applications/$([guid]::NewGuid())/packet" $hrTok
+Check "HR downloads Q's VR score sheet PDF: 200, application/pdf, starts with %PDF-" ($f.Status -eq 200 -and $f.Type -eq "application/pdf" -and $head -eq "%PDF-") "got $($f.Status) $($f.Type) '$head'"
+Check "Score sheet file name: <LastName>_<FirstName>_<JobTitle>_ScoreSheet.pdf" ($f.Disposition -match 'filename="?Applicant-Q_P2-Test_ZZ-Check-P2-[0-9-]+-VR_ScoreSheet\.pdf') "got '$($f.Disposition)'"
+Check "Score sheet PDF = sheet + the PDF resume's pages (at least 2 pages), X-Resume: added" ($pages -ge 2 -and $f.XResume -eq "added") "got $pages page objects, X-Resume '$($f.XResume)'"
+$f = Get-File "/api/admin/applications/$($app.P)/score-sheet.pdf" $hrTok
+Check "HR downloads P's VP score sheet PDF (hired, Deployed) -> 200 PDF" ($f.Status -eq 200 -and $f.Type -eq "application/pdf") "got $($f.Status)"
+$f = Get-File "/api/admin/applications/$($app.Q)/score-sheet.pdf" $hrTok
+Check "HR downloads Q's VP score sheet PDF (not_hired) -> 200 PDF" ($f.Status -eq 200 -and $f.Type -eq "application/pdf") "got $($f.Status)"
+$f = Get-File "/api/admin/applications/$($app.QR)/score-sheet.pdf" $tok.Q
+Check "An applicant token on the score sheet PDF -> 403" ($f.Status -eq 403) "got $($f.Status)"
+$f = Get-File "/api/admin/applications/$([guid]::NewGuid())/score-sheet.pdf" $hrTok
 Check "An unknown application -> 404" ($f.Status -eq 404) "got $($f.Status)"
+$f = Get-File "/api/admin/applications/$($app.QR)/packet" $hrTok
+Check "Item 92: the endorsement packet route is gone -> 404" ($f.Status -eq 404) "got $($f.Status)"
 
 # ---------------------------------------------------------------- 6. dashboard tile
 $d = (Req Get "/api/admin/dashboard" $hrTok).Json.data

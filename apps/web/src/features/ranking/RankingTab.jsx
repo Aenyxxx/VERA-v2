@@ -1,4 +1,4 @@
-import { APPLICANT_TYPE_LABELS, APPLICATION_STATUS, PACKET_STATUSES, successProbabilityFor } from "@vera/shared";
+import { APPLICANT_TYPE_LABELS, APPLICATION_STATUS, successProbabilityFor } from "@vera/shared";
 import { BarChart3, FileText, Send } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
@@ -13,7 +13,6 @@ import { Checkbox } from "@/components/ui/checkbox";
 
 import { useRanking } from "./api";
 import { NotifyDialog } from "./NotifyDialog";
-import { PacketButton } from "./PacketButton";
 import { ScoreBreakdownDialog } from "./ScoreBreakdownDialog";
 
 /** A score cell: the chip with its bar underneath (design 09; the bar only repeats the shown value). */
@@ -34,8 +33,8 @@ const NOTIFIABLE = [APPLICATION_STATUS.PASSED, APPLICATION_STATUS.FOR_ENDORSEMEN
  * one list, in the API's RANK-03 order. Passed applicants can be selected for Notify, at most the places left in the
  * endorsement; the top passed ones are preselected (decision support: HR may pick others). Decision 39-3: Notify also
  * endorses them (one batch with the final interview); For endorsement rows (already holding a place) can be selected
- * too, outside the place limit. Decision 33: the endorsement packet is downloaded here (Download on passed rows,
- * PACKET_STATUSES), not from Endorsement Outcomes.
+ * too, outside the place limit. Item 92 (owner, Dec 24): no Download on the rows (decision 33's endorsement packet is
+ * removed); each row's Score sheet opens the sheet, whose Download PDF carries the resume.
  */
 export function RankingTab({ vacancyId }) {
   const ranking = useRanking(vacancyId);
@@ -139,13 +138,6 @@ export function RankingTab({ vacancyId }) {
           Score sheet
         </Link>
       ),
-    },
-    {
-      // Decision 33: the endorsement packet for every applicant who passed (final ≥ passing) and is passed or later.
-      id: "packet",
-      header: () => <span className="sr-only">Endorsement packet</span>,
-      enableSorting: false,
-      cell: ({ row }) => (row.original.passed && PACKET_STATUSES.includes(row.original.status) ? <PacketButton row={row.original} /> : null),
     },
   ];
 

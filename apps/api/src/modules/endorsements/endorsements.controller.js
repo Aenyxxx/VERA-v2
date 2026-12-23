@@ -8,7 +8,6 @@ import {
   removeFromEndorsement,
   scheduleFinalInterview,
 } from "./endorsements.service.js";
-import { getEndorsementPacket } from "./packet.service.js";
 
 // GET /api/admin/endorsements
 export async function list(req, res) {
@@ -38,18 +37,6 @@ export async function finalInterview(req, res) {
 // POST /api/admin/endorsement-items/:id/advance { to } (decision 37C)
 export async function advance(req, res) {
   res.json({ data: await advanceStage(req.auth.userId, req.valid.params.id, req.valid.body) });
-}
-
-// GET /api/admin/applications/:id/packet → the PDF itself (decisions 21, 33), never stored or cached
-export async function packet(req, res) {
-  const { fileName, bytes } = await getEndorsementPacket(req.valid.params.id);
-  res.set({
-    "Content-Type": "application/pdf",
-    "Content-Disposition": `attachment; filename="${fileName}"`,
-    "Access-Control-Expose-Headers": "Content-Disposition",
-    "Cache-Control": "no-store",
-  });
-  res.send(Buffer.from(bytes));
 }
 
 // POST /api/admin/endorsement-items/:id/remove (decision 39-3: only at the final interview)

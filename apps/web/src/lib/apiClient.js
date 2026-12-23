@@ -26,7 +26,8 @@ const LONG_REQUESTS = [
   ["POST", /^\/admin\/interviews\/[^/]+\/reschedule\/approve$/],
   ["GET", /^\/admin\/reports(\/deployed)?(\?|$)/], // the 60 s report queries
   ["GET", /^\/admin\/reports\/(export|deployed)\.csv(\?|$)/],
-  ["GET", /^\/admin\/applications\/[^/]+\/(packet|score-sheet\.pdf)$/], // storage downloads
+  // storage downloads: the score sheet PDF with the resume and the Word resume (item 92; the packet is removed)
+  ["GET", /^\/admin\/applications\/[^/]+\/score-sheet(\.pdf|\/resume)$/],
   // an account create or change: a Supabase Auth admin write (30 s) plus the token check, the transaction and the
   // clean-up (create / edit / status of staff and client accounts; an applicant account's status bans or unbans)
   ["POST", /^\/admin\/users$/],
@@ -119,7 +120,10 @@ export const api = {
   put: async (path, body) => (await request("PUT", path, body))?.data,
   patch: async (path, body) => (await request("PATCH", path, body))?.data,
   delete: async (path) => (await request("DELETE", path))?.data,
-  /** GET a file → { blob, filename } (filename from Content-Disposition; errors like every other call). */
+  /**
+   * GET a file → { blob, filename, headers } (filename from Content-Disposition; `headers` = the response's Headers,
+   * e.g. the score sheet's X-Resume, item 92; errors like every other call).
+   */
   download: async (path) => {
     const response = await request("GET", path, undefined, { raw: true });
     const disposition = response.headers.get("Content-Disposition") ?? "";
@@ -130,7 +134,7 @@ export const api = {
     } catch {
       throw networkError();
     }
-    return { blob, filename };
+    return { blob, filename, headers: response.headers };
   },
 };
 

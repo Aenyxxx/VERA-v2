@@ -17,13 +17,7 @@ export function useRanking(vacancyId) {
   });
 }
 
-/**
- * GET /api/admin/applications/:id/packet → { blob, filename } (decisions 21, 33: the endorsement packet, downloaded from
- * the Ranking tab; HR only, built on request).
- */
-export function downloadPacket(applicationId) {
-  return api.download(`/admin/applications/${applicationId}/packet`);
-}
+// Item 92: downloadPacket removed with the endorsement packet (the score sheet's Download PDF replaces it).
 
 /**
  * POST /api/admin/vacancies/:id/notify { applicationIds, message, finalInterviewAt, finalInterviewDetails } →

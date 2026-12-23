@@ -137,7 +137,7 @@ describe("apiClient", () => {
     ["GET", "/admin/reports/deployed?from=2026-12-01"],
     ["GET", "/admin/reports/export.csv?from=2026-12-01"],
     ["GET", "/admin/reports/deployed.csv"],
-    ["GET", "/admin/applications/a1/packet"],
+    ["GET", "/admin/applications/a1/score-sheet/resume"], // item 92: the Word resume (replaces the packet's row)
     ["GET", "/admin/applications/a1/score-sheet.pdf"],
     // an Auth admin write (30 s) + the token check, the transaction and the clean-up
     ["POST", "/admin/users"],
@@ -156,6 +156,7 @@ describe("apiClient", () => {
     ["GET", "/applicant/profile"],
     ["GET", "/applicant/employment"],
     ["GET", "/admin/applications/a1/score-sheet"],
+    ["GET", "/admin/applications/a1/packet"], // item 92: the removed packet route is no longer a long download
     ["POST", "/admin/interviews/email-preview"],
     ["GET", "/admin/email-log/export.csv"],
     ["GET", "/admin/users"],
@@ -205,7 +206,7 @@ describe("apiClient", () => {
         },
       }),
     );
-    await expect(api.download("/admin/applications/a1/packet")).rejects.toMatchObject({ status: 0, code: "NETWORK" });
+    await expect(api.download("/admin/applications/a1/score-sheet.pdf")).rejects.toMatchObject({ status: 0, code: "NETWORK" });
   });
 
   it("item 87: an expired token whose refresh failed on the network → NETWORK; the API is not called and nobody is signed out", async () => {
@@ -223,29 +224,24 @@ describe("apiClient", () => {
     expect(supabase.auth.signOut).toHaveBeenCalledOnce();
   });
 
-  it("download returns the file and its name from Content-Disposition, with the token (endorsement packet)", async () => {
+  it("download returns the file, its name from Content-Disposition and the headers (X-Resume), with the token (score sheet PDF)", async () => {
     const blob = new Blob(["%PDF-"], { type: "application/pdf" });
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue({
-        ok: true,
-        status: 200,
-        headers: new Headers({ "Content-Disposition": 'attachment; filename="Cruz_Ana_Cashier_Endorsement.pdf"' }),
-        blob: async () => blob,
-      }),
-    );
-    await expect(api.download("/admin/applications/a1/packet")).resolves.toEqual({ blob, filename: "Cruz_Ana_Cashier_Endorsement.pdf" });
+    const headers = new Headers({ "Content-Disposition": 'attachment; filename="Cruz_Ana_Cashier_ScoreSheet.pdf"', "X-Resume": "added" });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, status: 200, headers, blob: async () => blob }));
+    const file = await api.download("/admin/applications/a1/score-sheet.pdf");
+    expect(file).toEqual({ blob, filename: "Cruz_Ana_Cashier_ScoreSheet.pdf", headers });
+    expect(file.headers.get("X-Resume")).toBe("added");
     expect(fetch).toHaveBeenCalledWith(
-      "http://api.test/api/admin/applications/a1/packet",
+      "http://api.test/api/admin/applications/a1/score-sheet.pdf",
       expect.objectContaining({ method: "GET", headers: { Authorization: "Bearer tok-123" } }),
     );
   });
 
   it("download errors are ApiErrors like every other call", async () => {
-    vi.stubGlobal("fetch", respond(409, { error: { code: "CONFLICT", message: "The resume file could not be added." } }));
-    await expect(api.download("/admin/applications/a1/packet")).rejects.toMatchObject({
+    vi.stubGlobal("fetch", respond(409, { error: { code: "CONFLICT", message: "This application has no evaluation yet." } }));
+    await expect(api.download("/admin/applications/a1/score-sheet.pdf")).rejects.toMatchObject({
       status: 409,
-      message: "The resume file could not be added.",
+      message: "This application has no evaluation yet.",
     });
   });
 });

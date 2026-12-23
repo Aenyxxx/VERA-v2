@@ -1,4 +1,5 @@
 // Supabase Storage (private buckets: resumes, documents, endorsements, photos). Tables store the path only.
+// Item 92: nothing writes to `endorsements` (the packet was never stored and is removed); old files stay untouched.
 import { isConnectionProblem } from "./connectionErrors.js";
 import { AppError, connectionProblem } from "./errors.js";
 import { logger } from "./logger.js";
@@ -42,7 +43,7 @@ export async function removeFiles(bucket, paths) {
   if (error) throw fail("remove", error);
 }
 
-/** A private file's bytes, read by the API itself (the endorsement packet, decision 21; never sent as a link). */
+/** A private file's bytes, read by the API itself (the score sheet PDF's photo and resume, item 92; never a link). */
 export async function downloadFile(bucket, path) {
   const { data, error } = await supabaseAdmin.storage.from(bucket).download(path);
   if (error) throw fail("download", error);

@@ -10,6 +10,7 @@
 // move FORWARD only, and every allowed move asks first: the three stage steps open the Move confirm (focus on Cancel;
 // Move disabled while the request runs; Cancel / Escape / an error put the card back and the focus on it), the other
 // moves their existing dialog with the same sentence (their errors stay in the dialog). Item 81's 6 s Undo is gone.
+// Item 92: the Printable pages menu lists each batch's score sheet PDFs (the batch page stays in a card's Details).
 // The List's features live on the board: the Printable pages menu, each card's Details (rank, type, batch, final
 // interview, instructions, remarks, Schedule final interview / Change time), the existing dialogs' texts and toasts.
 // Item 89: the board fits the window (measured, again on resize and page changes) and each column scrolls its own
@@ -165,7 +166,7 @@ const ENDORSEMENT_VIEW = {
         row("item-old", "a-old", "Odi Lim", "for_hiring", 7),
       ],
     },
-    // a batch whose applicants all left: it keeps its Printable page (the List showed it with no row)
+    // a batch whose applicants all left: still in the Printable pages menu (item 92: "No applicants left in this batch")
     { endorsementId: "e0", sentAt: "2030-10-01T06:00:00.000Z", items: [] },
   ],
 };
@@ -314,16 +315,53 @@ describe("Application board: page and states", () => {
     expect(api.list).not.toHaveBeenCalled(); // no applicant list is searched any more
   });
 
-  it("item 85: Printable pages lists every endorsement batch (an empty one too) with its printable page", async () => {
+  // Item 92 (owner, Dec 24): the menu lists each batch's score sheet PDFs instead of the batch's printable page (which
+  // stays in a card's Details, below). Its entries are the items the endorsement page returns: everyone still with
+  // the client or deployed (the API leaves out not hired, training failed and removed applicants).
+  const BATCH_E1 = [
+    ["Ana Reyes", "a-ana"],
+    ["Hana Uy", "a-hana"],
+    ["Carla Tan", "a-carla"],
+    ["Jo Lee", "a-jo"], // deployed (hired)
+    ["Fay Go", "a-fay"],
+    ["Bea Cruz", "a-bea"],
+    ["Odi Lim", "a-old"],
+  ];
+
+  it("item 92: Printable pages lists every batch (an empty one too) with its applicants' score sheet PDFs, no printable page", async () => {
     const user = userEvent.setup();
     renderBoard();
     await screen.findByText("Ana Reyes");
     await user.click(screen.getByRole("button", { name: "Printable pages" }));
-    const items = within(await screen.findByRole("menu")).getAllByRole("menuitem");
-    expect(items.map((i) => [i.textContent, i.getAttribute("href")])).toEqual([
-      ["Endorsement sent Oct 10, 2030, 2:00 PM", `/admin/endorsements/${VACANCY_ID}/print/e1`],
-      ["Endorsement sent Oct 1, 2030, 2:00 PM", `/admin/endorsements/${VACANCY_ID}/print/e0`],
-    ]);
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).getAllByRole("group")).toHaveLength(2);
+    expect(within(menu).getByText("Endorsement sent Oct 10, 2030, 2:00 PM")).toBeInTheDocument();
+    expect(within(menu).getByText("Endorsement sent Oct 1, 2030, 2:00 PM")).toBeInTheDocument();
+    const items = within(menu).getAllByRole("menuitem");
+    expect(items.map((i) => i.textContent)).toEqual([...BATCH_E1.map(([name]) => `Score sheet PDF: ${name}`), "No applicants left in this batch"]);
+    expect(items.at(-1)).toHaveAttribute("aria-disabled", "true");
+    for (const item of items) expect(item).not.toHaveAttribute("href");
+    expect(menu.querySelector('a[href*="/print/"]')).toBeNull();
+    expect(api.download).not.toHaveBeenCalled(); // opening the menu downloads nothing
+  });
+
+  it("item 92: each Score sheet PDF entry downloads that applicant's PDF (sheet + resume), with no 409 or error", async () => {
+    const user = userEvent.setup();
+    URL.createObjectURL = vi.fn(() => "blob:sheet");
+    URL.revokeObjectURL = vi.fn();
+    api.download.mockImplementation(async () => ({ blob: new Blob(["%PDF-"]), filename: "x_ScoreSheet.pdf", headers: new Headers({ "X-Resume": "added" }) }));
+    renderBoard();
+    await screen.findByText("Ana Reyes");
+    for (const [name, applicationId] of BATCH_E1) {
+      await user.click(screen.getByRole("button", { name: "Printable pages" }));
+      await user.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: `Score sheet PDF: ${name}` }));
+      await vi.waitFor(() => expect(api.download).toHaveBeenLastCalledWith(`/admin/applications/${applicationId}/score-sheet.pdf`));
+      await vi.waitFor(() => expect(screen.getByRole("button", { name: "Printable pages" })).not.toHaveAttribute("aria-busy"));
+    }
+    expect(api.download).toHaveBeenCalledTimes(BATCH_E1.length);
+    expect(URL.createObjectURL).toHaveBeenCalledTimes(BATCH_E1.length);
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(toast.warning).not.toHaveBeenCalled();
   });
 
   it("decisions 33 and 39-2 (from the List): no Download packet and no rematch button anywhere on the page", async () => {

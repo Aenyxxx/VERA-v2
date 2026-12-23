@@ -17,8 +17,8 @@ import { usePhotoRequirements } from "./usePhotoRequirements";
 /**
  * Decision 48 (p3): the applicant's profile photo on My Profile. Choose or drop a JPG or PNG (≤ 2 MB, ≥ 400 × 400 px);
  * the browser prepares it (upright, EXIF removed, JPG) and shows it in the avatar; Upload photo saves it after a
- * confirm (decision 49). Remove (confirm) brings the initials back. The photo appears on the endorsement packet and
- * the printable endorsement the client receives, and in HR's lists.
+ * confirm (decision 49). Remove (confirm) brings the initials back. The photo appears on the score sheet PDF (item 92;
+ * it replaced the endorsement packet) and the printable endorsement the client receives, and in HR's lists.
  * Item 78: browse and a drop first show the Photo requirements card (browse → Choose photo opens the file picker; a
  * dropped photo waits for Use this photo). The hidden input is out of the Tab order; a file reaching it another way
  * opens the card holding it.

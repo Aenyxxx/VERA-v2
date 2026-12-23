@@ -8,7 +8,6 @@ import {
   finalInterview,
   list,
   outcome,
-  packet,
   print,
   remove,
   show,
@@ -16,7 +15,6 @@ import {
 } from "./endorsements.controller.js";
 import {
   advanceSchema,
-  applicationParams,
   endorsementParams,
   finalInterviewSchema,
   itemParams,
@@ -37,7 +35,7 @@ endorsementsRouter.post("/endorsement-items/:id/final-interview", validate({ par
 endorsementsRouter.post("/endorsement-items/:id/advance", validate({ params: itemParams, body: advanceSchema }), advance);
 endorsementsRouter.post("/endorsement-items/:id/training-failed", validate({ params: itemParams, body: noBody }), trainingFailed);
 endorsementsRouter.patch("/endorsement-items/:id/outcome", validate({ params: itemParams, body: outcomeSchema }), outcome);
-// Decision 33: the packet is downloaded from the Ranking tab, by application (replaces /endorsement-items/:id/packet).
-endorsementsRouter.get("/applications/:id/packet", validate({ params: applicationParams }), packet);
+// Item 92: GET /applications/:id/packet (decisions 21, 33) removed → 404. The score sheet PDF with the resume replaces
+// the endorsement packet (modules/score-sheet).
 // Decision 39-3: Remove at the final interview (by item; replaces /applications/:id/remove-from-endorsement → 404)
 endorsementsRouter.post("/endorsement-items/:id/remove", validate({ params: itemParams, body: removeSchema }), remove);

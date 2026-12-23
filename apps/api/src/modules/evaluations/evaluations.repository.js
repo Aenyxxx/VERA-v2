@@ -55,7 +55,7 @@ export async function listRatings(applicationId, db = pool) {
 
 /**
  * Decision 54: the source interview's own ratings with the section and wording of each item, whatever the
- * Competency Profile holds now (reuse, the rematch scan and accept, and the packet read these, never the active
+ * Competency Profile holds now (reuse, the rematch scan and accept, and the score sheet read these, never the active
  * profile). An item never moves to another section, so the section is the one it was rated in. Ordered by section,
  * then the item's current order.
  * The wording is the rating's own (competency_rating.competency_label, migration 20261206014000), never the item's
@@ -77,7 +77,7 @@ export async function listSourceRatings(applicationId, db = pool) {
 }
 
 /**
- * listSourceRatings rows as the rubric shape the evaluation page and the packet read
+ * listSourceRatings rows as the rubric shape the evaluation page and the score sheet read
  * ([{ sectionCode, sectionName, items: [{ competencyId, competencyName }] }]), the label as the item name.
  */
 export function ratedSections(sourceRatings) {

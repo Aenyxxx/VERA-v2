@@ -1,6 +1,8 @@
 // Competency score sheet page (decision 56, p11): the stored values with 2 decimals (A22), Avg with 1, the weights, the
 // data version line (audit M8), reused ratings, Print and Download PDF, Edit ratings only before an evaluation exists
 // and while it can be rated (evaluations are final), the Sheet contents checklist, the photo, and the phone layout.
+// Item 92: Download PDF = the sheet + the resume (X-Resume: added → one file; word → the Word resume as a second
+// download; missing → a warning; a lost connection → the item 87 message).
 import { COMPETENCY_SECTIONS } from "@vera/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
@@ -13,9 +15,10 @@ vi.mock("@/lib/apiClient", async (importOriginal) => ({
   api: { get: vi.fn(), download: vi.fn() },
   saveFile: vi.fn(),
 }));
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() } }));
 
 const { api, ApiError, saveFile } = await import("@/lib/apiClient");
+const { RESUME_MISSING_MESSAGE, RESUME_WORD_MESSAGE } = await import("@/features/score-sheet/api");
 const { toast } = await import("sonner");
 const { default: ScoreSheet } = await import("./ScoreSheet");
 
@@ -224,10 +227,73 @@ describe("Competency score sheet page", () => {
     await user.click(screen.getByRole("button", { name: "Download PDF" }));
     expect(api.download).toHaveBeenCalledWith("/admin/applications/a1/score-sheet.pdf");
     await vi.waitFor(() => expect(saveFile).toHaveBeenCalledWith(file));
+    expect(saveFile).toHaveBeenCalledTimes(1); // item 92: no X-Resume header → nothing more
+    expect(api.download).toHaveBeenCalledTimes(1);
 
     api.download.mockRejectedValueOnce(new ApiError(409, "CONFLICT", "This application has no evaluation yet."));
     await user.click(screen.getByRole("button", { name: "Download PDF" }));
     await vi.waitFor(() => expect(toast.error).toHaveBeenCalledWith("This application has no evaluation yet."));
+  });
+
+  /** Download PDF with the given X-Resume answer; returns the user. */
+  async function downloadWith(xResume, ...more) {
+    const user = userEvent.setup();
+    const pdf = { blob: new Blob(["%PDF-"]), filename: "Pena_Juan_Cashier_ScoreSheet.pdf", headers: new Headers({ "X-Resume": xResume }) };
+    api.download.mockResolvedValueOnce(pdf);
+    for (const next of more) next instanceof Error ? api.download.mockRejectedValueOnce(next) : api.download.mockResolvedValueOnce(next);
+    renderPage();
+    await article();
+    await user.click(screen.getByRole("button", { name: "Download PDF" }));
+    await vi.waitFor(() => expect(saveFile).toHaveBeenCalled());
+    await vi.waitFor(() => expect(screen.getByRole("button", { name: "Download PDF" })).toBeEnabled());
+    return pdf;
+  }
+
+  it("item 92: X-Resume added (the resume is inside the PDF) → one file, no message", async () => {
+    const pdf = await downloadWith("added");
+    expect(saveFile.mock.calls).toEqual([[pdf]]);
+    expect(api.download.mock.calls).toEqual([["/admin/applications/a1/score-sheet.pdf"]]);
+    for (const kind of ["error", "warning", "info"]) expect(toast[kind]).not.toHaveBeenCalled();
+  });
+
+  it("item 92: a Word resume → the PDF, then the Word file as a second download, and a note", async () => {
+    const word = { blob: new Blob(["PK"]), filename: "Pena_Juan_Cashier_Resume.docx", headers: new Headers() };
+    const pdf = await downloadWith("word", word);
+    expect(api.download.mock.calls).toEqual([["/admin/applications/a1/score-sheet.pdf"], ["/admin/applications/a1/score-sheet/resume"]]);
+    expect(saveFile.mock.calls).toEqual([[pdf], [word]]);
+    expect(toast.info).toHaveBeenCalledWith(RESUME_WORD_MESSAGE);
+    expect(RESUME_WORD_MESSAGE).toBe("The resume is a Word file, so it was downloaded as a second file.");
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("item 92: the resume could not be added (X-Resume: missing) → the sheet is saved and a warning says so", async () => {
+    const pdf = await downloadWith("missing");
+    expect(saveFile.mock.calls).toEqual([[pdf]]);
+    expect(api.download).toHaveBeenCalledTimes(1);
+    expect(toast.warning).toHaveBeenCalledWith(RESUME_MISSING_MESSAGE);
+    expect(RESUME_MISSING_MESSAGE).toBe("The score sheet was downloaded, but the resume could not be added. Check the resume in Resume Screening.");
+  });
+
+  it("item 92: a lost connection → the item 87 message; the Word file failing after the PDF says the PDF was saved", async () => {
+    const network = new ApiError(0, "NETWORK", "Can't reach VERA right now. Check your connection and try again.");
+    const user = userEvent.setup();
+    api.download.mockRejectedValueOnce(network);
+    renderPage();
+    await article();
+    await user.click(screen.getByRole("button", { name: "Download PDF" }));
+    await vi.waitFor(() => expect(toast.error).toHaveBeenCalledWith("Can't reach VERA right now. Check your connection and try again."));
+    expect(saveFile).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(screen.getByRole("button", { name: "Download PDF" })).toBeEnabled());
+
+    vi.clearAllMocks();
+    const pdf = { blob: new Blob(["%PDF-"]), filename: "Pena_Juan_Cashier_ScoreSheet.pdf", headers: new Headers({ "X-Resume": "word" }) };
+    api.download.mockResolvedValueOnce(pdf).mockRejectedValueOnce(network);
+    await user.click(screen.getByRole("button", { name: "Download PDF" }));
+    await vi.waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith("The score sheet was downloaded. The Word resume was not: Can't reach VERA right now. Check your connection and try again."),
+    );
+    expect(saveFile.mock.calls).toEqual([[pdf]]);
+    expect(toast.info).not.toHaveBeenCalled();
   });
 
   it("evaluated: no Edit ratings (an evaluation is final); Open evaluation goes to the read-only page", async () => {

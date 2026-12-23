@@ -1,9 +1,12 @@
 // Competency score sheet (decision 56, p11; A16 internal, A22 stored WSM-01 section scores, 2 dp): the source version
 // rule (owner, audit M8), labels from the ratings, reused ratings, stored scores only, the WSM-01 identity of the shown
-// section scores, the PDF (pdf-lib, WinAnsi via the packet's safeText, photo), and staff-only access.
-import { readFileSync } from "node:fs";
+// section scores, the PDF (pdf-lib, WinAnsi via safeText, photo), and staff-only access.
+// Item 92: the PDF = the sheet, then the application's own resume (PDF pages, an image page; a DOCX as a second
+// download; anything unreadable → the sheet alone, X-Resume: missing); the endorsement packet is gone (404).
+// Every resume here is made up (built with pdf-lib or a few bytes); no real resume is read.
+import { existsSync, readFileSync } from "node:fs";
 
-import { PDFDocument, PDFName, StandardFonts } from "pdf-lib";
+import { PDFDocument, PDFName, PDFString, StandardFonts } from "pdf-lib";
 import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -17,11 +20,13 @@ const { COMPETENCY_SECTIONS, interviewScore } = await import("@vera/shared");
 const { pool } = await import("../src/db/pool.js");
 const { supabaseAdmin } = await import("../src/lib/supabaseAdmin.js");
 const { downloadFile } = await import("../src/lib/storage.js");
-const { safeText } = await import("../src/modules/endorsements/packet.js");
-const { averageRating, getScoreSheet, scoreSheetFileName, sheetNumber } = await import("../src/modules/score-sheet/score-sheet.service.js");
-const { applicantFacts, buildScoreSheet, experienceLine, formatScore, sectionHeading, sectionSummary } = await import(
-  "../src/modules/score-sheet/scoreSheetPdf.js"
+const { AppError, connectionProblem } = await import("../src/lib/errors.js");
+const { logger } = await import("../src/lib/logger.js");
+const { averageRating, getScoreSheet, resumeFileName, scoreSheetFileName, sheetNumber } = await import(
+  "../src/modules/score-sheet/score-sheet.service.js"
 );
+const { appendResume, applicantFacts, buildScoreSheet, experienceLine, formatScore, safeText, sectionHeading, sectionSummary } =
+  await import("../src/modules/score-sheet/scoreSheetPdf.js");
 const { app } = await import("../src/app.js");
 
 const APP = "c1c1c1c1-0000-4000-8000-000000000001";
@@ -83,6 +88,8 @@ const ROW = {
   firstInterviewAt: "2026-12-02T01:00:00.000Z",
   sourceJobTitle: "Cashier",
   sourceCompanyName: "Kabayan Mart",
+  resumePath: null, // item 92: application.resume_id's file (none here; the resume tests set one)
+  resumeMimeType: null,
 };
 
 let role;
@@ -189,14 +196,24 @@ describe("GET /api/admin/applications/:id/score-sheet (decision 56; A16: staff o
     expect((await get(`/api/admin/applications/${APP}/score-sheet`)).status).toBe(200);
   });
 
-  it.each([["score-sheet"], ["score-sheet.pdf"]])("an applicant gets 403 on %s and nothing is read", async (path) => {
-    role = "applicant";
+  // Item 92: also a client token (owner, Dec 24: HR and admin only) and the Word resume route.
+  it.each([
+    ["applicant", "score-sheet"],
+    ["applicant", "score-sheet.pdf"],
+    ["applicant", "score-sheet/resume"],
+    ["client", "score-sheet"],
+    ["client", "score-sheet.pdf"],
+    ["client", "score-sheet/resume"],
+  ])("an %s gets 403 on %s and nothing is read", async (who, path) => {
+    role = who;
+    row = { ...ROW, resumePath: "p1/resume.pdf", resumeMimeType: "application/pdf" };
     const res = await get(`/api/admin/applications/${APP}/${path}`);
     expect(res.status).toBe(403);
     expect(sqlTexts().some((q) => q.includes('as "evaluatedApplicationId"'))).toBe(false);
+    expect(downloadFile).not.toHaveBeenCalled();
   });
 
-  it.each([["score-sheet"], ["score-sheet.pdf"]])("409 on %s when the application has no evaluation yet", async (path) => {
+  it.each([["score-sheet"], ["score-sheet.pdf"], ["score-sheet/resume"]])("409 on %s when the application has no evaluation yet", async (path) => {
     row = { ...ROW, evaluatedApplicationId: null, matchingScore: null, interviewScore: null, finalScore: null, sourceApplicationId: null };
     const res = await get(`/api/admin/applications/${APP}/${path}`);
     expect(res.status).toBe(409);
@@ -209,6 +226,8 @@ describe("GET /api/admin/applications/:id/score-sheet (decision 56; A16: staff o
     expect(unknown.body.error.message).toBe("Application not found.");
     expect((await get("/api/admin/applications/not-a-uuid/score-sheet")).status).toBe(400);
     expect((await get("/api/admin/applications/not-a-uuid/score-sheet.pdf")).status).toBe(400);
+    expect((await get("/api/admin/applications/not-a-uuid/score-sheet/resume")).status).toBe(400);
+    expect((await get(`/api/admin/applications/${UNKNOWN}/score-sheet/resume`)).status).toBe(404);
   });
 });
 
@@ -359,10 +378,11 @@ describe("GET /api/admin/applications/:id/score-sheet.pdf (pdf-lib, never stored
     expect(res.headers["content-type"]).toBe("application/pdf");
     expect(res.headers["content-disposition"]).toBe('attachment; filename="Pena_Juan_Cashier_ScoreSheet.pdf"');
     expect(res.headers["cache-control"]).toBe("no-store");
-    expect(res.headers["access-control-expose-headers"]).toBe("Content-Disposition");
+    expect(res.headers["access-control-expose-headers"]).toBe("Content-Disposition, X-Resume"); // item 92: + X-Resume
+    expect(res.headers["x-resume"]).toBe("missing"); // item 92: this row has no resume file
     expect(Buffer.from(res.body).subarray(0, 5).toString()).toBe("%PDF-");
     expect((await PDFDocument.load(res.body)).getPageCount()).toBe(1); // 15 items + 2 jobs fit one A4 page
-    expect(downloadFile).not.toHaveBeenCalled(); // no photo, nothing downloaded
+    expect(downloadFile).not.toHaveBeenCalled(); // no photo, no resume: nothing downloaded
   });
 
   it("decision 48: the photo is downloaded from photos and drawn; a failed download still gives the sheet", async () => {
@@ -422,14 +442,10 @@ describe("GET /api/admin/applications/:id/score-sheet.pdf (pdf-lib, never stored
 describe("never applicant-facing (A16)", () => {
   const source = (path) => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
 
-  it("the client packet, the notices, the emails and the applicant area never use the score sheet", () => {
-    for (const path of [
-      "modules/endorsements/packet.js",
-      "modules/endorsements/packet.service.js",
-      "domain/notify.js",
-      "lib/mailer.js",
-      "jobs/emailWorker.js",
-    ]) {
+  // Item 92: packet.js and packet.service.js are deleted (no longer in the list; checked gone below); the client area
+  // is checked too (owner, Dec 24: HR and admin only).
+  it("the notices, the emails, the applicant area and the client area never use the score sheet", () => {
+    for (const path of ["domain/notify.js", "lib/mailer.js", "jobs/emailWorker.js"]) {
       // no import of the module and no call of its functions (a comment may mention the sheet)
       expect(source(path)).not.toMatch(/modules\/score-sheet|score-sheet\.|buildScoreSheet|getScoreSheet|scoreSheetRouter/);
     }
@@ -438,5 +454,327 @@ describe("never applicant-facing (A16)", () => {
     expect(routes.match(/scoreSheetRouter/g)).toHaveLength(2); // the import and the admin mount only
     const applicantArea = routes.slice(routes.indexOf("const applicant = Router();"), routes.indexOf('routes.use("/applicant", applicant);'));
     expect(applicantArea).not.toContain("scoreSheet");
+    const clientArea = routes.slice(routes.indexOf("const clientArea = Router();"), routes.indexOf('routes.use("/client", clientArea);'));
+    expect(clientArea).toContain("clientArea.use(");
+    expect(clientArea).not.toContain("scoreSheet");
+  });
+
+  it("item 92: the endorsement packet's files are gone", () => {
+    for (const path of ["modules/endorsements/packet.js", "modules/endorsements/packet.service.js"]) {
+      expect(existsSync(new URL(`../src/${path}`, import.meta.url))).toBe(false);
+    }
+    expect(source("modules/endorsements/endorsements.routes.js")).not.toMatch(/\.get\([^)]*packet/);
+  });
+});
+
+// ---------------------------------------------------------------- item 92: the resume after the sheet
+
+const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+// Decision 48 fixtures reused: a real 1 × 1 PNG; a JPEG header (pdf-lib embeds JPEG bytes as they are, reading only
+// the frame header). The DOCX is a few made-up bytes (the API never opens it).
+const JPG_RESUME = Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x01, 0x90, 0x01, 0x90, 0x03, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1, 0xff, 0xd9]);
+const DOCX_RESUME = Buffer.from("PK\u0003\u0004 made-up word/document.xml");
+const LETTER = [612, 792];
+
+/** A made-up resume PDF of `pages` pages (size `size`), built with pdf-lib. */
+async function resumePdf(pages, size = [300, 400]) {
+  const doc = await PDFDocument.create();
+  for (let i = 0; i < pages; i++) doc.addPage(size).drawText(`Made-up resume page ${i + 1}`, { x: 20, y: 200, size: 12 });
+  return Buffer.from(await doc.save());
+}
+
+/**
+ * A made-up "password-protected" PDF: pdf-lib 1.17.1 cannot encrypt, so the trailer gets a Standard security handler
+ * /Encrypt dictionary (what PDF readers and pdf-lib's own isEncrypted check read); the page itself is plain text.
+ */
+async function encryptedPdf() {
+  const doc = await PDFDocument.create();
+  doc.addPage([300, 400]).drawText("Made-up resume", { x: 20, y: 200, size: 12 });
+  const encrypt = doc.context.obj({ Filter: "Standard", V: 1, R: 2, O: PDFString.of("o".repeat(32)), U: PDFString.of("u".repeat(32)), P: -44 });
+  doc.context.trailerInfo.Encrypt = doc.context.register(encrypt);
+  return Buffer.from(await doc.save({ useObjectStreams: false }));
+}
+
+const pageCount = async (bytes) => (await PDFDocument.load(bytes)).getPageCount();
+const pageSize = async (bytes, index) => {
+  const { width, height } = (await PDFDocument.load(bytes)).getPage(index).getSize();
+  return [Math.round(width * 100) / 100, Math.round(height * 100) / 100];
+};
+/** The image XObjects drawn on one page. */
+async function pageImages(bytes, index) {
+  const xObjects = (await PDFDocument.load(bytes)).getPage(index).node.Resources().get(PDFName.of("XObject"));
+  return xObjects ? xObjects.keys().length : 0;
+}
+/** The resume row: application.resume_id's file and type. */
+const withResume = (resumePath, resumeMimeType) => ({ ...ROW, resumePath, resumeMimeType });
+/** downloadFile answers the resume from `resumes` (a value or an Error to throw); photos are never asked here. */
+function resumeIn(storage) {
+  downloadFile.mockImplementation(async (bucket) => {
+    if (bucket !== "resumes") throw new Error(`unexpected bucket ${bucket}`);
+    if (storage instanceof Error) throw storage;
+    return storage;
+  });
+}
+
+describe("item 92: GET /score-sheet.pdf = the sheet, then the application's own resume", () => {
+  let warn;
+  beforeEach(() => {
+    warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+  });
+
+  it.each([[3], [10]])("a %i-page PDF resume: pages = 1 sheet page + every resume page, X-Resume: added", async (pages) => {
+    row = withResume("p1/resume-v2.pdf", "application/pdf");
+    resumeIn(await resumePdf(pages));
+    const started = Date.now();
+    const res = await getBytes(`/api/admin/applications/${APP}/score-sheet.pdf`);
+    expect(res.status).toBe(200);
+    expect(res.headers["x-resume"]).toBe("added");
+    expect(res.headers["content-disposition"]).toBe('attachment; filename="Pena_Juan_Cashier_ScoreSheet.pdf"');
+    expect(await pageCount(res.body)).toBe(1 + pages);
+    expect(await pageSize(res.body, 0)).toEqual([595.28, 841.89]); // the sheet: A4
+    expect(downloadFile).toHaveBeenCalledWith("resumes", "p1/resume-v2.pdf");
+    expect(Date.now() - started).toBeLessThan(10_000); // a 10-page join takes well under a second here
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("the resume is application.resume_id's file (the one the stored matching score was computed from), never the current one", async () => {
+    row = withResume("p1/resume-v2.pdf", "application/pdf");
+    resumeIn(await resumePdf(1));
+    await getBytes(`/api/admin/applications/${APP}/score-sheet.pdf`);
+    const sheetSql = sqlTexts().find((q) => q.includes('as "evaluatedApplicationId"'));
+    expect(sheetSql).toContain("left join public.resume r on r.resume_id = a.resume_id");
+    expect(sheetSql).toContain('r.file_path as "resumePath", r.mime_type as "resumeMimeType"');
+    expect(sheetSql).not.toContain("is_current");
+  });
+
+  it("a Letter-size resume keeps its own page size after the A4 sheet", async () => {
+    row = withResume("p1/resume.pdf", "application/pdf");
+    resumeIn(await resumePdf(2, LETTER));
+    const res = await getBytes(`/api/admin/applications/${APP}/score-sheet.pdf`);
+    expect(await pageCount(res.body)).toBe(3);
+    expect(await pageSize(res.body, 0)).toEqual([595.28, 841.89]);
+    expect(await pageSize(res.body, 1)).toEqual(LETTER);
+    expect(await pageSize(res.body, 2)).toEqual(LETTER);
+  });
+
+  it.each([
+    ["PNG", PNG_PHOTO, "image/png", "p1/resume.png"],
+    ["JPG", JPG_RESUME, "image/jpeg", "p1/resume.jpg"],
+  ])("a %s resume: one A4 image page after the sheet (placed as stored), X-Resume: added", async (_, bytes, mime, path) => {
+    row = withResume(path, mime);
+    resumeIn(bytes);
+    const res = await getBytes(`/api/admin/applications/${APP}/score-sheet.pdf`);
+    expect(res.status).toBe(200);
+    expect(res.headers["x-resume"]).toBe("added");
+    expect(await pageCount(res.body)).toBe(2);
+    expect(await pageImages(res.body, 0)).toBe(0); // no photo on this sheet
+    expect(await pageImages(res.body, 1)).toBe(1);
+    expect(await pageSize(res.body, 1)).toEqual([595.28, 841.89]);
+  });
+
+  it("a Word (DOCX) resume: the sheet alone, X-Resume: word, and the file is not downloaded for the PDF", async () => {
+    row = withResume("p1/resume.docx", DOCX_MIME);
+    resumeIn(DOCX_RESUME);
+    const res = await getBytes(`/api/admin/applications/${APP}/score-sheet.pdf`);
+    expect(res.status).toBe(200);
+    expect(res.headers["x-resume"]).toBe("word");
+    expect(await pageCount(res.body)).toBe(1);
+    expect(downloadFile).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("an encrypted (password-protected) PDF resume is never copied: the sheet alone, X-Resume: missing", async () => {
+    row = withResume("p1/resume.pdf", "application/pdf");
+    const locked = await encryptedPdf();
+    await expect(PDFDocument.load(locked)).rejects.toThrow(/encrypted/); // the fixture really reads as encrypted
+    resumeIn(locked);
+    const res = await getBytes(`/api/admin/applications/${APP}/score-sheet.pdf`);
+    expect(res.status).toBe(200);
+    expect(res.headers["x-resume"]).toBe("missing");
+    expect(await pageCount(res.body)).toBe(1);
+    expect(warn).toHaveBeenCalledWith({ applicationId: APP, reason: "encrypted", errorClass: null }, "score sheet: resume left out");
+  });
+
+  it.each([
+    ["no resume on the application", null, null, null, "no_file", null],
+    ["the file is missing in storage", "p1/gone.pdf", "application/pdf", new AppError(500, "INTERNAL", "The file could not be saved. Please try again."), "download_failed", "AppError"],
+    ["the PDF bytes cannot be read", "p1/broken.pdf", "application/pdf", Buffer.from("%PDF-1.7 made-up broken file"), "unreadable", "TypeError"],
+    // pdf-lib's PNG reader throws a plain string: the log says "string", never the text
+    ["the image bytes cannot be read", "p1/broken.png", "image/png", Buffer.from("not an image"), "unreadable", "string"],
+    ["another stored type (WebP)", "p1/resume.webp", "image/webp", Buffer.from("RIFF made-up WEBP"), "unsupported_type", null],
+    ["another stored type (old Word .doc)", "p1/resume.doc", "application/msword", Buffer.from("made-up doc"), "unsupported_type", null],
+  ])("%s: 200, the sheet alone, X-Resume: missing (never a 500)", async (_, path, mime, storage, reason, errorClass) => {
+    row = withResume(path, mime);
+    if (storage) resumeIn(storage);
+    const res = await getBytes(`/api/admin/applications/${APP}/score-sheet.pdf`);
+    expect(res.status).toBe(200);
+    expect(res.headers["content-type"]).toBe("application/pdf");
+    expect(res.headers["x-resume"]).toBe("missing");
+    expect(await pageCount(res.body)).toBe(1);
+    if (reason === "unsupported_type" || reason === "no_file") expect(downloadFile).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith({ applicationId: APP, reason, errorClass }, "score sheet: resume left out");
+  });
+
+  it("the log carries the id, the reason and the error class only: never a name, a file name, a path or bytes", async () => {
+    const error = vi.spyOn(logger, "error").mockImplementation(() => {});
+    row = withResume("p1/Juan-Pena-resume.pdf", "application/pdf");
+    resumeIn(Buffer.from("%PDF-1.7 made-up broken file"));
+    await getBytes(`/api/admin/applications/${APP}/score-sheet.pdf`);
+    expect(Object.keys(warn.mock.calls[0][0]).sort()).toEqual(["applicationId", "errorClass", "reason"]);
+    const logged = JSON.stringify([...warn.mock.calls, ...error.mock.calls]);
+    for (const text of ["Juan", "Pena", "Peña", "p1/", ".pdf", "made-up", "juan@vera.test"]) expect(logged).not.toContain(text);
+  });
+
+  it("storage cannot be reached (503): the download fails with the CONNECTION message (item 87), no half file", async () => {
+    row = withResume("p1/resume.pdf", "application/pdf");
+    resumeIn(connectionProblem());
+    const res = await get(`/api/admin/applications/${APP}/score-sheet.pdf`);
+    expect(res.status).toBe(503);
+    expect(res.body.error.code).toBe("CONNECTION");
+  });
+
+  // Item 92 (owner addition 5): the board's Printable pages menu lists the batch items the endorsement page returns,
+  // i.e. the applications still with the client or deployed. The sheet has no status rule (only "has an evaluation"),
+  // and every endorsed application was evaluated, so none of them can get a 409.
+  it.each([
+    "endorsed",
+    "final_interview_scheduled",
+    "for_hiring",
+    "for_training",
+    "for_requirements",
+    "for_orientation",
+    "hired",
+  ])("an endorsed application at %s gets its PDF (no status rule, no 409)", async (status) => {
+    row = { ...withResume("p1/resume.pdf", "application/pdf"), status };
+    resumeIn(await resumePdf(1));
+    const res = await getBytes(`/api/admin/applications/${APP}/score-sheet.pdf`);
+    expect(res.status).toBe(200);
+    expect(res.headers["x-resume"]).toBe("added");
+  });
+
+  // Replaces packet.test.js "decision 54: a source with no rating in a section → 409, no resume downloaded".
+  it("a ratings source with no rating in a section → 409 (never a partial sheet); nothing is downloaded", async () => {
+    row = withResume("p1/resume.pdf", "application/pdf");
+    ratings = ratingRows().filter((r) => r.sectionCode !== "C");
+    resumeIn(await resumePdf(1));
+    const res = await get(`/api/admin/applications/${APP}/score-sheet.pdf`);
+    expect(res.status).toBe(409);
+    expect(res.body.error.message).toBe("The evaluation does not have a rating in every Competency Profile section.");
+    expect(downloadFile).not.toHaveBeenCalled();
+  });
+
+  // Replaces packet.test.js "decision 48: unreadable photo bytes never block the packet (built without a photo)".
+  it("unreadable photo bytes never block the PDF: built without the photo, the resume still added", async () => {
+    row = { ...withResume("p1/resume.pdf", "application/pdf"), photoPath: "p1/photo.png" };
+    const resume = await resumePdf(1);
+    downloadFile.mockImplementation(async (bucket) => (bucket === "photos" ? Buffer.from("not an image") : resume));
+    const res = await getBytes(`/api/admin/applications/${APP}/score-sheet.pdf`);
+    expect(res.status).toBe(200);
+    expect(await pageImages(res.body, 0)).toBe(0);
+    expect(await pageCount(res.body)).toBe(2);
+    expect(res.headers["x-resume"]).toBe("added");
+  });
+
+  it("the admin gets the joined PDF too", async () => {
+    role = "admin";
+    row = withResume("p1/resume.pdf", "application/pdf");
+    resumeIn(await resumePdf(2));
+    const res = await getBytes(`/api/admin/applications/${APP}/score-sheet.pdf`);
+    expect(res.status).toBe(200);
+    expect(await pageCount(res.body)).toBe(3);
+  });
+
+  it("the JSON page never returns the resume's path or type", async () => {
+    row = withResume("p1/resume-v2.pdf", "application/pdf");
+    const res = await get(`/api/admin/applications/${APP}/score-sheet`);
+    expect(res.status).toBe(200);
+    const body = JSON.stringify(res.body.data);
+    for (const text of ["resumePath", "resumeMimeType", "p1/resume-v2.pdf"]) expect(body).not.toContain(text);
+    expect(downloadFile).not.toHaveBeenCalled();
+  });
+
+  it("rule 1: downloading writes nothing (no insert, update or delete; no status change)", async () => {
+    row = withResume("p1/resume.pdf", "application/pdf");
+    resumeIn(await resumePdf(1));
+    await getBytes(`/api/admin/applications/${APP}/score-sheet.pdf`);
+    await getBytes(`/api/admin/applications/${APP}/score-sheet/resume`);
+    expect(sqlTexts().length).toBeGreaterThan(0);
+    for (const q of sqlTexts()) expect(q).not.toMatch(/^\s*(insert|update|delete|begin)\b|vera\.actor_id/i);
+  });
+
+  it("appendResume: an unreadable file gives back the sheet's own bytes unchanged (never part of a resume)", async () => {
+    const sheet = await buildScoreSheet(await getScoreSheet(APP));
+    const result = await appendResume(sheet, { bytes: Buffer.from("%PDF-1.7 made-up broken file"), type: "pdf" });
+    expect(result).toEqual({ bytes: sheet, added: false, reason: "unreadable", errorClass: "TypeError" });
+    expect(result.bytes).toBe(sheet);
+  });
+});
+
+describe("item 92: GET /score-sheet/resume (the Word resume's second download)", () => {
+  beforeEach(() => {
+    vi.spyOn(logger, "warn").mockImplementation(() => {});
+  });
+
+  it("HR gets the DOCX itself as an attachment, named after the sheet, never cached", async () => {
+    row = withResume("p1/resume.docx", DOCX_MIME);
+    resumeIn(DOCX_RESUME);
+    const res = await getBytes(`/api/admin/applications/${APP}/score-sheet/resume`);
+    expect(res.status).toBe(200);
+    expect(res.headers["content-type"]).toBe(DOCX_MIME);
+    expect(res.headers["content-disposition"]).toBe('attachment; filename="Pena_Juan_Cashier_Resume.docx"');
+    expect(res.headers["cache-control"]).toBe("no-store");
+    expect(res.headers["access-control-expose-headers"]).toBe("Content-Disposition");
+    expect(Buffer.from(res.body).equals(DOCX_RESUME)).toBe(true);
+    expect(downloadFile).toHaveBeenCalledWith("resumes", "p1/resume.docx");
+  });
+
+  it("the admin gets it too; any of the 4 resume types is served with its own type and extension", async () => {
+    role = "admin";
+    row = withResume("p1/resume.pdf", "application/pdf");
+    const pdf = await resumePdf(1);
+    resumeIn(pdf);
+    const res = await getBytes(`/api/admin/applications/${APP}/score-sheet/resume`);
+    expect(res.status).toBe(200);
+    expect(res.headers["content-type"]).toBe("application/pdf");
+    expect(res.headers["content-disposition"]).toBe('attachment; filename="Pena_Juan_Cashier_Resume.pdf"');
+    expect(Buffer.from(res.body).equals(pdf)).toBe(true);
+  });
+
+  it("no resume or a file missing in storage → 404 with a readable message; another type → 409; storage down → 503", async () => {
+    row = withResume(null, null);
+    let res = await get(`/api/admin/applications/${APP}/score-sheet/resume`);
+    expect([res.status, res.body.error.message]).toEqual([404, "The resume file could not be found."]);
+
+    row = withResume("p1/gone.docx", DOCX_MIME);
+    resumeIn(new AppError(500, "INTERNAL", "The file could not be saved. Please try again."));
+    res = await get(`/api/admin/applications/${APP}/score-sheet/resume`);
+    expect([res.status, res.body.error.message]).toEqual([404, "The resume file could not be found."]);
+
+    row = withResume("p1/resume.webp", "image/webp");
+    res = await get(`/api/admin/applications/${APP}/score-sheet/resume`);
+    expect([res.status, res.body.error.message]).toEqual([409, "This resume file type cannot be downloaded."]);
+
+    row = withResume("p1/resume.docx", DOCX_MIME);
+    resumeIn(connectionProblem());
+    res = await get(`/api/admin/applications/${APP}/score-sheet/resume`);
+    expect([res.status, res.body.error.code]).toEqual([503, "CONNECTION"]);
+  });
+
+  it("file names: letters, digits, '-' and '_' only, then the extension", () => {
+    const name = resumeFileName({ lastName: "Dela Cruz", firstName: "Ña'ma", position: "Cashier / POS" }, "docx");
+    expect(name).toBe("Dela-Cruz_Nama_Cashier--POS_Resume.docx");
+    expect(name.replace(/\.docx$/, "")).toMatch(/^[A-Za-z0-9_-]+$/);
+    expect(scoreSheetFileName({ lastName: "Peña", firstName: "Ana", position: "Cashier" }).replace(/\.pdf$/, "")).toMatch(/^[A-Za-z0-9_-]+$/);
+  });
+});
+
+describe("item 92: the endorsement packet is gone", () => {
+  it("GET /api/admin/applications/:id/packet → 404 (and the older route by endorsement item), nothing read or downloaded", async () => {
+    const res = await get(`/api/admin/applications/${APP}/packet`);
+    expect(res.status).toBe(404);
+    expect((await get(`/api/admin/endorsement-items/${APP}/packet`)).status).toBe(404);
+    expect(sqlTexts().some((q) => q.includes('as "evaluatedApplicationId"') || q.includes("public.resume r"))).toBe(false);
+    expect(downloadFile).not.toHaveBeenCalled();
   });
 });

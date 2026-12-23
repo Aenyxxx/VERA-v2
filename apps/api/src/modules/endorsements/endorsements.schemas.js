@@ -4,7 +4,6 @@ import { z } from "zod";
 export const vacancyParams = z.object({ vacancyId: z.uuid("Vacancy not found") });
 export const endorsementParams = z.object({ endorsementId: z.uuid("Endorsement not found") });
 export const itemParams = z.object({ id: z.uuid("Endorsement item not found") });
-export const applicationParams = z.object({ id: z.uuid("Application not found") });
 
 // The client's decision for one applicant with the client (FR-END-07). Remarks are HR-only. The client interview
 // time is no longer sent here: it is the final interview (decision 14, finalInterviewSchema).

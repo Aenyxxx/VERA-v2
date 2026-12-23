@@ -1,12 +1,7 @@
 // SQL for Endorsement Management and client outcomes (S16; PRD FR-END-05..09). HR only: company and scores allowed.
 // Functions that write take the transaction client first. pg returns numeric as strings, so scores go through
 // Number(). Any $n used twice in one statement carries the same explicit cast.
-import {
-  APPLICATION_STATUS as A,
-  INTERVIEW_STATUS,
-  VACANCY_STATUS as V,
-  WITH_CLIENT_STATUSES,
-} from "@vera/shared";
+import { APPLICATION_STATUS as A, VACANCY_STATUS as V, WITH_CLIENT_STATUSES } from "@vera/shared";
 
 import { pool } from "../../db/pool.js";
 
@@ -259,39 +254,8 @@ export async function setFinalInterview(client, { itemId, scheduledAt, details }
   );
 }
 
-/**
- * Decision 21: what the endorsement packet needs (HR only, read-only). The interview score is the application's OWN
- * evaluation (Oct 19: no section scores on the cover); the ratings source and its interview date come from the
- * original interview; the resume is the application's own resume_id (the file that was matched and verified).
- * Decision 33: read by application id (Ranking tab), with the status and `passed` that decide whether a packet is
- * allowed (PACKET_STATUSES).
- */
-export async function findPacketData(applicationId, db = pool) {
-  const { rows } = await db.query(
-    `select a.application_id as "applicationId", a.status, fe.passed,
-            p.first_name as "firstName", p.middle_name as "middleName", p.last_name as "lastName", p.suffix,
-            v.job_vacancy_id as "vacancyId", v.job_title as "jobTitle",
-            fe.interview_score as "interviewScore",
-            fe.ratings_source_application_id as "sourceApplicationId",
-            coalesce(
-              (select s.scheduled_at from public.interview_schedule s
-                where s.application_id = fe.ratings_source_application_id and s.status = $2::public.interview_status
-                order by s.attempt_number desc limit 1),
-              sfe.computed_at
-            ) as "interviewDate",
-            r.file_path as "resumePath", p.photo_path as "photoPath", -- decision 48: cover photo (null = none)
-            r.mime_type as "resumeMimeType", r.original_filename as "resumeFileName" -- decision 43: PDF, DOCX, JPG or PNG
-       from public.application a
-       join public.applicant p on p.applicant_id = a.applicant_id
-       join public.job_vacancy v on v.job_vacancy_id = a.job_vacancy_id
-       left join public.final_evaluation fe on fe.application_id = a.application_id
-       left join public.final_evaluation sfe on sfe.application_id = fe.ratings_source_application_id
-       left join public.resume r on r.resume_id = a.resume_id
-      where a.application_id = $1::uuid`,
-    [applicationId, INTERVIEW_STATUS.COMPLETED],
-  );
-  return rows[0] ?? null;
-}
+// Item 92: findPacketData (decisions 21, 33) removed with the endorsement packet; the score sheet reads the resume
+// (score-sheet.repository.js findSheetApplication).
 
 /** Hired applications of the vacancy (decides "filled": hired = slots, FR-END-09). */
 export async function countHired(client, vacancyId) {

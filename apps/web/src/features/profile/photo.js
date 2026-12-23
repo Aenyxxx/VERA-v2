@@ -25,7 +25,8 @@ function loadImage(url) {
 /**
  * Decision 48: the photo as it is uploaded. The browser draws the image upright (a phone photo's rotation tag is
  * applied), checks the 400 × 400 minimum, scales the short side down to 1024 px, and saves it as a JPG on white.
- * Re-drawing drops all EXIF data (camera, GPS location), so none of it reaches the packet the client receives.
+ * Re-drawing drops all EXIF data (camera, GPS location), so none of it reaches the score sheet PDF the client receives
+ * (item 92; it replaced the endorsement packet).
  * @param {File} file a file that passed photoProblem
  * @returns {Promise<{ blob: Blob, previewUrl: string }>} the caller revokes previewUrl
  * @throws {Error} with a PHOTO_ERRORS message
